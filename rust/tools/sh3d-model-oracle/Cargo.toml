@@ -1,0 +1,12 @@
+[package]
+name = "sh3d-model-oracle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = "1.0.145"
+sh3d-core = { path = "../../crates/sh3d-core" }
+sh3d-io = { path = "../../crates/sh3d-io" }

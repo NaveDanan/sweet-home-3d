@@ -1,0 +1,30 @@
+[package]
+name = "sh3d-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+earcutr.workspace = true
+geo.workspace = true
+glam.workspace = true
+image.workspace = true
+rayon = "1.12.0"
+sh3d-content = { path = "../sh3d-content" }
+sh3d-core = { path = "../sh3d-core" }
+sh3d-import = { path = "../sh3d-import" }
+sh3d-scene = { path = "../sh3d-scene" }
+thiserror.workspace = true
+fontdb = "0.23.0"
+ttf-parser = "0.25.1"
+rustybuzz = "0.20.1"
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Registry"] }
+
+[dev-dependencies]
+sh3d-io = { path = "../sh3d-io" }
+tempfile = "3.23.0"
+zip.workspace = true

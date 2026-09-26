@@ -1,0 +1,47 @@
+[
+  {
+    "region": "full",
+    "pixels": 863808,
+    "maeRgb": 48.262,
+    "rmseRgb": 81.413,
+    "psnrDb": 9.917,
+    "globalSsim": 0.343607,
+    "pixelsMaxDeltaGt10Pct": 75.108
+  },
+  {
+    "region": "chrome",
+    "pixels": 82368,
+    "maeRgb": 16.321,
+    "rmseRgb": 39.763,
+    "psnrDb": 16.141,
+    "globalSsim": 0.651975,
+    "pixelsMaxDeltaGt10Pct": 36.438
+  },
+  {
+    "region": "catalog",
+    "pixels": 177633,
+    "maeRgb": 24.65,
+    "rmseRgb": 41.76,
+    "psnrDb": 15.716,
+    "globalSsim": 0.065272,
+    "pixelsMaxDeltaGt10Pct": 97.015
+  },
+  {
+    "region": "plan",
+    "pixels": 440262,
+    "maeRgb": 72.203,
+    "rmseRgb": 106.814,
+    "psnrDb": 7.558,
+    "globalSsim": 0.038057,
+    "pixelsMaxDeltaGt10Pct": 75.808
+  },
+  {
+    "region": "view3d",
+    "pixels": 131763,
+    "maeRgb": 25.943,
+    "rmseRgb": 36.15,
+    "psnrDb": 16.969,
+    "globalSsim": 0.386636,
+    "pixelsMaxDeltaGt10Pct": 79.654
+  }
+]

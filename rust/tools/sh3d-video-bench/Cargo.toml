@@ -1,0 +1,14 @@
+[package]
+name = "sh3d-video-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+sh3d-core = { path = "../../crates/sh3d-core" }
+sh3d-io = { path = "../../crates/sh3d-io" }
+sh3d-photo = { path = "../../crates/sh3d-photo" }
+sh3d-scene = { path = "../../crates/sh3d-scene" }
+sh3d-video = { path = "../../crates/sh3d-video" }

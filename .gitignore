@@ -1,0 +1,101 @@
+# Rust build output
+/rust/target/
+/rust/target-*/
+
+# Rust benchmark and profiling artifacts
+/rust/bench-*.log
+/rust/bench-*.out
+/rust/bench-*.start.txt
+/rust/build-*.log
+/rust/perf-*.csv
+/rust/perf-*.log
+/rust/perf-*.out
+/rust/perf-*.png
+/rust/visual-*.log
+/rust/visual-*.out
+/rust/visual-*.png
+/rust/tmp_*.txt
+/rust/gpu3d-bench-fixture.sh3d
+
+# Sweet Home 3D project documents
+*.sh3d
+
+# Legacy Java application (Ant) build and distribution output
+/sweethome3d-code-r9047-trunk/SweetHome3D/build/
+/sweethome3d-code-r9047-trunk/SweetHome3D/deploy/
+/sweethome3d-code-r9047-trunk/SweetHome3D/install/
+
+# Unreal Engine generated files
+/unreal/**/Binaries/
+/unreal/**/DerivedDataCache/
+/unreal/**/Intermediate/
+/unreal/**/Saved/
+/unreal/**/.vs/
+/rust/unreal/**/Binaries/
+/rust/unreal/**/DerivedDataCache/
+/rust/unreal/**/Intermediate/
+/rust/unreal/**/Saved/
+/rust/unreal/**/Packaged/
+/rust/unreal/**/.ticket*-backup/
+/rust/unreal/**/Build/Windows/FileOpenOrder/
+
+# Local verification artifacts
+/.scratch/
+/.codex/
+/rust/tmp/
+/.scratch/**/*.log
+/.scratch/**/*.exe
+/.scratch/**/*.png
+/.scratch/**/*.jpg
+/.scratch/**/*.json
+/.scratch/**/*.txt
+/cargo run -p sh3d-app -- CUsersnave.txt
+
+# Source-only GitHub repository
+*.exe
+*.dll
+*.pdb
+*.lib
+*.obj
+*.o
+*.a
+*.so
+*.dylib
+*.jar
+*.class
+*.zip
+*.7z
+*.rar
+*.sh3f
+*.sh3d
+*.uasset
+*.umap
+*.glb
+*.blend
+*.mesh
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+*.ico
+*.webp
+*.tif
+*.tiff
+*.mp3
+*.wav
+*.mp4
+*.mov
+*.ttf
+*.otf
+*.woff
+*.woff2
+
+# Local tools and generated verification output
+.tools/
+output/
+/tmp/
+/video-verify-temp/
+.playwright-mcp/
+.pyc
+*.zip

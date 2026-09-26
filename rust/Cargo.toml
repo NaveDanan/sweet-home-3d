@@ -1,0 +1,126 @@
+[workspace]
+members = [
+    "crates/sh3d-core",
+    "crates/sh3d-catalog",
+    "crates/sh3d-command",
+    "crates/sh3d-content",
+    "crates/sh3d-export",
+    "crates/sh3d-help",
+    "crates/sh3d-i18n",
+    "crates/sh3d-io",
+    "crates/sh3d-import",
+    "crates/sh3d-photo",
+    "crates/sh3d-platform",
+    "crates/sh3d-plugin",
+    "crates/sh3d-render",
+    "crates/sh3d-recovery",
+    "crates/sh3d-scene",
+    "crates/sh3d-unreal",
+    "crates/sh3d-viewport-fixture",
+    "crates/sh3d-undo",
+    "crates/sh3d-video",
+    "crates/sh3d-workshop",
+    "crates/sh3d-app",
+    "tools/sh3d-model-oracle",
+    "tools/sh3d-video-bench",
+    "tools/sh3d-unreal-smoke-viewer",
+    "tools/sh3d-unreal-acceptance",
+]
+resolver = "2"
+
+[workspace.package]
+version = "1.5.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+rust-version = "1.95"
+
+[workspace.dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+# "links" is what makes `egui::Context::open_url` reach the system browser;
+# without it every external link in the app fails silently with a log warning.
+eframe = { version = "0.36.1", default-features = false, features = ["accesskit", "default_fonts", "links", "wgpu"] }
+earcutr = "0.5.0"
+egui-wgpu = "0.36.1"
+egui_extras = { version = "0.36.1", default-features = false, features = ["image"] }
+geo = "0.31.0"
+glam = { version = "0.33.3", features = ["serde"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png"] }
+java-properties = "2.0.0"
+rfd = "0.17.2"
+rustc-hash = "2.1.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.145"
+svgtypes = "0.15.3"
+thiserror = "2.0.17"
+wgpu = "30.0.0"
+zip = { version = "8.3.0", default-features = false, features = ["deflate"] }
+
+# Keep normal `cargo run` builds debuggable while optimizing the CPU-heavy
+# rendering path. Incremental codegen and limited debug info preserve useful
+# edit/build cycles and stack traces without paying the full opt-level-0 cost.
+[profile.dev]
+opt-level = 1
+debug = 1
+incremental = true
+
+# Third-party crates are stable between edits and dominate geometry, image,
+# compression, and GUI hot paths, so compile them once with release codegen.
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.sh3d-app]
+opt-level = 2
+
+[profile.dev.package.sh3d-core]
+opt-level = 3
+
+[profile.dev.package.sh3d-photo]
+opt-level = 3
+
+[profile.dev.package.sh3d-render]
+opt-level = 3
+
+[profile.dev.package.sh3d-scene]
+opt-level = 3
+
+# Tests retain workspace assertions and debug information, but execute hot
+# rendering code with the same optimization level used by the application.
+[profile.test]
+opt-level = 1
+debug = 1
+incremental = true
+
+[profile.test.package."*"]
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = false
+
+[profile.test.package.sh3d-app]
+opt-level = 2
+
+[profile.test.package.sh3d-core]
+opt-level = 3
+
+[profile.test.package.sh3d-photo]
+opt-level = 3
+
+[profile.test.package.sh3d-render]
+opt-level = 3
+
+[profile.test.package.sh3d-scene]
+opt-level = 3
+
+# Benchmarks remain release-like while retaining enough symbols for profilers.
+[profile.bench]
+opt-level = 3
+debug = 1
+debug-assertions = false
+overflow-checks = false
+
+[profile.bench.package."*"]
+opt-level = 3
+debug = false

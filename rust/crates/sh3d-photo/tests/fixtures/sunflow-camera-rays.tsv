@@ -1,0 +1,9 @@
+# Sunflow 0.07.3i CameraLens.getRay oracle. Directions are normalized as Camera.getRay does.
+# lens width height x y lens_x lens_y origin_x origin_y origin_z direction_x direction_y direction_z
+Pinhole	5	3	0	0	0.5	0.5	0	0	0	-0.6509445549	-0.3905667329	-0.6509445549
+Pinhole	5	3	2	1	0.5	0.5	0	0	0	0	0	-1
+ThinLens	5	3	2	1	0.75	0.5	0.5	0	0	-0.001999996	0	-0.999998
+Fisheye	4	3	2	1.5	0.5	0.5	0	0	0	0	0	-1
+Fisheye	4	3	1	2	0.5	0.5	0	0	0	-0.5	0.3333333333	-0.7993052539
+Spherical	4	2	0	0	0.5	0.5	0	0	0	0	0	1
+Spherical	4	3	1.25	1.75	0.5	0.5	0	0	0	-0.2391176184	0.9659258263	-0.09904576054

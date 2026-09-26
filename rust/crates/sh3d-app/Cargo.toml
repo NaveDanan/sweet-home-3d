@@ -1,0 +1,66 @@
+[package]
+name = "sh3d-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"] }
+eframe.workspace = true
+fontdb = "0.23.0"
+ttf-parser = "0.25.1"
+earcutr.workspace = true
+egui-wgpu.workspace = true
+egui_extras.workspace = true
+glam.workspace = true
+image.workspace = true
+rfd.workspace = true
+raw-window-handle = "0.6.2"
+serde.workspace = true
+sha2 = "0.10.9"
+serde_json.workspace = true
+tempfile = "3.23.0"
+thiserror.workspace = true
+wgpu.workspace = true
+zip.workspace = true
+sh3d-core = { path = "../sh3d-core" }
+sh3d-catalog = { path = "../sh3d-catalog" }
+sh3d-command = { path = "../sh3d-command" }
+sh3d-content = { path = "../sh3d-content" }
+sh3d-export = { path = "../sh3d-export" }
+sh3d-help = { path = "../sh3d-help" }
+sh3d-i18n = { path = "../sh3d-i18n" }
+sh3d-import = { path = "../sh3d-import" }
+sh3d-io = { path = "../sh3d-io" }
+sh3d-photo = { path = "../sh3d-photo" }
+sh3d-platform = { path = "../sh3d-platform" }
+sh3d-plugin = { path = "../sh3d-plugin" }
+sh3d-render = { path = "../sh3d-render" }
+sh3d-recovery = { path = "../sh3d-recovery" }
+sh3d-scene = { path = "../sh3d-scene" }
+sh3d-unreal = { path = "../sh3d-unreal" }
+sh3d-undo = { path = "../sh3d-undo" }
+sh3d-video = { path = "../sh3d-video" }
+sh3d-workshop = { path = "../sh3d-workshop" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+    "Win32_Storage_Xps",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_JobObjects",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+sh3d-unreal-smoke-viewer = { path = "../../tools/sh3d-unreal-smoke-viewer" }

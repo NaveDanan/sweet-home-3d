@@ -1,0 +1,11 @@
+[package]
+name = "sh3d-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+uuid = { version = "1.18.1", features = ["serde", "v4"] }

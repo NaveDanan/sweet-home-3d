@@ -1,0 +1,3 @@
+# Import Fab Assets Through Neutral Files
+
+Link to Fab in the system browser and let users explicitly import downloaded GLB/glTF static furniture and PBR image files; do not implement an unsupported Fab client, consume uncooked `.uasset` files, or bundle Epic content with the GPL application. Add furniture to the Furniture Catalog and expose its base-color images in the Textures Catalog while keeping technical maps attached but hidden. Embed imports in portable homes with an Asset Licence Manifest, review them before sharing and on a recipient's first open, remember decisions locally per asset and licence, quarantine declined content behind placeholders, and keep UE-only assets out of the wgpu fallback.

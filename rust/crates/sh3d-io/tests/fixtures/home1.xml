@@ -1,0 +1,118 @@
+<?xml version='1.0'?>
+<home version='7200' name='home1.sh3d' camera='topCamera' wallHeight='250.0'>
+  <property name='com.eteks.sweethome3d.SweetHome3D.CatalogPaneDividerLocation' value='201'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.ColumnWidths' value='64,26,33,27,24'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.FrameHeight' value='825'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.FrameWidth' value='983'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.FrameX' value='0'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.FrameY' value='25'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.FurnitureViewportY' value='0'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.MainPaneDividerLocation' value='197'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.PlanPaneDividerLocation' value='269'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.PlanScale' value='0.6425604'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.PlanViewportX' value='0'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.PlanViewportY' value='149'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.ScreenHeight' value='1415'/>
+  <property name='com.eteks.sweethome3d.SweetHome3D.ScreenWidth' value='2517'/>
+  <property name='com.eteks.sweethome3d.swing.PhotoPanel.PhotoDialogX' value='1038'/>
+  <property name='com.eteks.sweethome3d.swing.PhotoPanel.PhotoDialogY' value='45'/>
+  <property name='com.eteks.sweethome3d.swing.VideoPanel.VideoDialogX' value='1523'/>
+  <property name='com.eteks.sweethome3d.swing.VideoPanel.VideoDialogY' value='49'/>
+  <furnitureVisibleProperty name='NAME'/>
+  <furnitureVisibleProperty name='WIDTH'/>
+  <furnitureVisibleProperty name='DEPTH'/>
+  <furnitureVisibleProperty name='HEIGHT'/>
+  <furnitureVisibleProperty name='VISIBLE'/>
+  <environment groundColor='004C5B4C' skyColor='00CCE4FC' lightColor='00D0D0D0' observerCameraElevationAdjusted='false' ceillingLightColor='00D0D0D0' photoWidth='400' photoHeight='210' photoAspectRatio='VIEW_3D_RATIO' photoQuality='2' videoWidth='176' videoAspectRatio='RATIO_4_3' videoQuality='0' videoFrameRate='12'>
+    <observerCamera attribute='cameraPath' id='observerCamera-4d2fc99a-63a5-4ab6-928d-db7d77e1c2bf' lens='NORMAL' x='647.18396' y='-359.3497' z='170.0' yaw='6.923602' pitch='0.1113494' fieldOfView='1.0995574' time='1321704000294'/>
+    <observerCamera attribute='cameraPath' id='observerCamera-6d9f3c66-30fd-441a-bff7-6f21f05bdec5' lens='NORMAL' x='636.92914' y='-345.17004' z='170.0' yaw='6.9036016' pitch='0.1113494' fieldOfView='1.0995574' time='1321704000294'/>
+  </environment>
+  <print headerFormat='My home' footerFormat='' paperWidth='595.0' paperHeight='842.0' paperTopMargin='18.0' paperLeftMargin='18.0' paperBottomMargin='41.0' paperRightMargin='18.0' paperOrientation='PORTRAIT'/>
+  <compass x='-150.0' y='50.0' diameter='100.0' northDirection='0.0' longitude='0.040724345' latitude='0.8528843' timeZone='Europe/Paris'/>
+  <observerCamera attribute='observerCamera' lens='PINHOLE' x='678.2309' y='-204.8929' z='170.0' yaw='6.9386106' pitch='0.09134885' fieldOfView='1.0995574' time='1321704000294'/>
+  <camera attribute='topCamera' lens='PINHOLE' x='13.538239' y='518.0675' z='812.81305' yaw='3.5166028' pitch='1.0' fieldOfView='1.0995575' time='1321704000294'/>
+  <camera attribute='storedCamera' id='camera-62d349b1-dd34-4f1f-bc7d-e631c6d0a19a' name='Top view' lens='PINHOLE' x='120.25102' y='467.95062' z='739.1845' yaw='3.5166028' pitch='1.0' fieldOfView='1.0995575' time='1321704000294'/>
+  <doorOrWindow id='doorOrWindow-b4e01718-c1e9-463a-8698-fbfe40085daf' name='Fenêtre fixe' x='1.3580575E-7' y='125.5' elevation='87.0' angle='4.712389' width='91.0' depth='10.0002' height='134.0' modelSize='2198' movable='false' cutOutShape='M0,0 v1 h1 v-1 z' boundToWall='false'/>
+  <doorOrWindow id='doorOrWindow-34b7a674-f565-4278-88a1-1dc63f2d6214' name='Fenêtre fixe' x='500.0' y='127.5' elevation='87.0' angle='1.5707964' width='91.0' depth='10.0002' height='134.0' modelSize='2198' movable='false' cutOutShape='M0,0 v1 h1 v-1 z'/>
+  <doorOrWindow id='doorOrWindow-59e79bc4-c742-4f7b-aff6-0c34724b48e5' name='Porte' x='197.66669' y='129.75' angle='1.5707964' width='91.5' depth='13.533534' height='208.5' modelSize='13950' movable='false' wallThickness='0.51724136' wallDistance='0.06896552' cutOutShape='M0,0 v1 h1 v-1 z'>
+    <sash xAxis='0.05464481' yAxis='0.5862069' width='0.89071035' startAngle='0.0' endAngle='-1.5707964'/>
+  </doorOrWindow>
+  <doorOrWindow id='doorOrWindow-3b917967-86a5-4d68-9412-79da5bca1a1e' catalogId='eTeks#roundedDoor' name='Porte arrondie' creator='eTeks' x='395.25' y='3.3333163' width='91.5' depth='19.333584' height='208.5' modelSize='42778' movable='false' wallThickness='0.51724136' wallDistance='0.06896552' cutOutShape='M0,1 v-0.788 a0.5,0.2 0 1,1 1,0 v0.788 z'>
+    <sash xAxis='0.05464481' yAxis='0.5862069' width='0.89071035' startAngle='0.0' endAngle='-1.5707964'/>
+  </doorOrWindow>
+  <doorOrWindow id='doorOrWindow-26cb60a9-ad9b-459d-8f52-bdc03264c08e' catalogId='eTeks#fixedTriangleWindow85x85' name='Fenêtre fixe triangulaire ' creator='eTeks' x='500.0' y='152.36307' elevation='282.0' angle='1.5707964' width='35.0' depth='10.00025' height='35.0' modelSize='2618' movable='false' cutOutShape='M0,0 v1 h1 z'/>
+  <doorOrWindow id='doorOrWindow-1bf9bc88-1b52-4fa1-ba9d-ef90869bfc19' catalogId='eTeks#fixedTriangleWindow85x85' name='Fenêtre fixe triangulaire ' creator='eTeks' x='500.0' y='102.51593' elevation='282.0' angle='1.5707964' width='35.0' depth='10.00025' height='35.0' modelMirrored='true' modelSize='2618' movable='false' cutOutShape='M0,0 v1 h1 z'/>
+  <pieceOfFurniture id='pieceOfFurniture-4f0d7888-192a-421c-94f6-4397115a1217' catalogId='eTeks#texturableBox' name='Box' creator='eTeks' x='228.5' y='31.50792' width='50.0' depth='50.0' height='100.0' modelSize='1661'>
+    <material name='top'>
+      <texture name='Pebbles' catalogId='eTeks#pebbles' width='20.0' height='20.0'/>
+    </material>
+  </pieceOfFurniture>
+  <wall id='wall-cc13058b-c71d-4caa-afbd-4f09e6852b41' wallAtStart='wall-af2c9872-89a1-4b62-a1a7-5b4832364609' wallAtEnd='wall-f83502b5-a1eb-4527-b170-924a39d52de7' xStart='0.0' yStart='0.0' xEnd='500.0' yEnd='0.0' height='250.0' thickness='10.0'/>
+  <wall id='wall-af2c9872-89a1-4b62-a1a7-5b4832364609' wallAtStart='wall-16831433-18ba-4a4d-b885-0aaa7a912515' wallAtEnd='wall-cc13058b-c71d-4caa-afbd-4f09e6852b41' xStart='0.0' yStart='250.0' xEnd='0.0' yEnd='0.0' height='250.0' thickness='10.0'/>
+  <wall id='wall-19c477f7-cde9-433d-8d99-1c76d41ade42' xStart='200.0' yStart='0.0' xEnd='200.0' yEnd='250.0' height='250.0' thickness='7.0'/>
+  <wall id='wall-f83502b5-a1eb-4527-b170-924a39d52de7' wallAtStart='wall-cc13058b-c71d-4caa-afbd-4f09e6852b41' wallAtEnd='wall-595b8360-1bff-4ba4-945a-c94cb7c938f2' xStart='500.0' yStart='0.0' xEnd='500.0' yEnd='125.0' height='250.0' heightAtEnd='375.0' thickness='10.0' pattern='hatchUp'/>
+  <wall id='wall-595b8360-1bff-4ba4-945a-c94cb7c938f2' wallAtStart='wall-f83502b5-a1eb-4527-b170-924a39d52de7' wallAtEnd='wall-0c17c811-597b-4d57-bb96-f8c5095b85cb' xStart='500.0' yStart='125.0' xEnd='500.0' yEnd='253.11255' height='375.0' heightAtEnd='250.0' thickness='10.0' pattern='hatchUp'/>
+  <wall id='wall-0c17c811-597b-4d57-bb96-f8c5095b85cb' wallAtStart='wall-595b8360-1bff-4ba4-945a-c94cb7c938f2' wallAtEnd='wall-16831433-18ba-4a4d-b885-0aaa7a912515' xStart='500.0' yStart='253.11255' xEnd='200.0' yEnd='250.0' height='250.0' thickness='10.0' arcExtent='0.6981317' pattern='hatchUp'/>
+  <wall id='wall-16831433-18ba-4a4d-b885-0aaa7a912515' wallAtStart='wall-0c17c811-597b-4d57-bb96-f8c5095b85cb' wallAtEnd='wall-af2c9872-89a1-4b62-a1a7-5b4832364609' xStart='200.0' yStart='250.0' xEnd='0.0' yEnd='250.0' height='250.0' thickness='10.0' pattern='hatchUp'/>
+  <room id='room-644f5eb2-8cbb-418f-95c2-6c1c48b25572' areaVisible='true' floorColor='FF988C77'>
+    <point x='5.0' y='5.0'/>
+    <point x='5.0' y='245.0'/>
+    <point x='196.5' y='245.0'/>
+    <point x='196.5' y='176.15356'/>
+    <point x='200.025' y='176.15356'/>
+    <point x='200.025' y='83.34643'/>
+    <point x='196.5' y='83.34643'/>
+    <point x='196.5' y='5.0'/>
+  </room>
+  <room id='room-79edafc7-8112-4699-9216-bf0f4213e592' areaVisible='true' floorColor='FF988C77'>
+    <point x='349.0425' y='-0.025'/>
+    <point x='349.0425' y='5.0'/>
+    <point x='203.5' y='5.0'/>
+    <point x='203.5' y='83.34643'/>
+    <point x='199.975' y='83.34643'/>
+    <point x='199.975' y='176.15356'/>
+    <point x='203.5' y='176.15356'/>
+    <point x='203.5' y='249.0265'/>
+    <point x='217.61961' y='253.85768'/>
+    <point x='233.7282' y='258.68027'/>
+    <point x='250.01164' y='262.87463'/>
+    <point x='266.44568' y='266.43445'/>
+    <point x='283.00522' y='269.35434'/>
+    <point x='299.6655' y='271.62994'/>
+    <point x='316.4015' y='273.2578'/>
+    <point x='333.18823' y='274.23553'/>
+    <point x='350.00003' y='274.56158'/>
+    <point x='366.81186' y='274.23553'/>
+    <point x='383.5984' y='273.25784'/>
+    <point x='400.33456' y='271.62994'/>
+    <point x='416.99487' y='269.35434'/>
+    <point x='433.55438' y='266.43445'/>
+    <point x='449.98822' y='262.87466'/>
+    <point x='466.27188' y='258.68027'/>
+    <point x='482.38046' y='253.85768'/>
+    <point x='495.0' y='249.53975'/>
+    <point x='495.0' y='5.0'/>
+    <point x='495.0' y='5.0'/>
+    <point x='441.4575' y='5.0'/>
+    <point x='441.4575' y='-0.025'/>
+  </room>
+  <polyline id='polyline-533ddec5-5086-4d9f-b812-98a71ff7daae' thickness='5.0' joinStyle='CURVED' elevation='0.0' color='00000000'>
+    <point x='-211.47412' y='201.04213'/>
+    <point x='-121.47412' y='201.04213'/>
+    <point x='-182.21954' y='221.48883'/>
+    <point x='-158.81113' y='243.98883'/>
+  </polyline>
+  <dimensionLine id='dimensionLine-76e17522-11d5-4bcd-8a22-5288e02c5f4f' xStart='-5.0' yStart='255.0' elevationStart='250.0' xEnd='-5.0' yEnd='-5.0' elevationEnd='250.0' offset='-38.5' visibleIn3D='true'>
+    <textStyle attribute='lengthStyle' fontSize='18.0'/>
+  </dimensionLine>
+  <dimensionLine id='dimensionLine-bcbf3bf3-efd4-4ffb-9c58-49f98a90c324' xStart='-5.0' yStart='255.0' xEnd='505.0' yEnd='255.0' offset='40.25717' visibleIn3D='true'>
+    <textStyle attribute='lengthStyle' fontSize='18.0'/>
+  </dimensionLine>
+  <dimensionLine id='dimensionLine-d9a43d84-03e9-4f91-88a5-b45395f275d9' xStart='505.45795' yStart='257.3233' xEnd='505.45795' yEnd='257.3233' elevationEnd='250.0' offset='38.5' pitch='5.4977875' color='FFD6BA00' visibleIn3D='true'>
+    <textStyle attribute='lengthStyle' fontSize='18.0'/>
+  </dimensionLine>
+  <label id='label-1ed33091-a461-431f-9eb1-3980cfde9d0d' x='-163.5' y='186.80698' pitch='0.0'>
+    <textStyle fontSize='24.0' bold='true' italic='true'/>
+    <text>My home</text>
+  </label>
+</home>

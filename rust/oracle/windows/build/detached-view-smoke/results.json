@@ -1,0 +1,16 @@
+[
+  {
+    "application": "java-original",
+    "detachedOwner": "main",
+    "restoredBounds": "120,120 800x600",
+    "capture": "D:\\pythonprojects\\sweet-home-3d\\rust\\oracle\\windows\\build\\detached-view-smoke\\java-original-detached.png",
+    "captureSha256": "E52E0BDADCC6D9D1E8FCB8198C556C1BA58CFCC4FD5AC294B666EAA3EA9C4F20"
+  },
+  {
+    "application": "rust-port",
+    "detachedOwner": "main",
+    "restoredBounds": "120,120 800x600",
+    "capture": "D:\\pythonprojects\\sweet-home-3d\\rust\\oracle\\windows\\build\\detached-view-smoke\\rust-port-detached.png",
+    "captureSha256": "F16227DA733E4788D288899CBCE91596FE1E1396BE0DC35ED5EDE3848C653B99"
+  }
+]

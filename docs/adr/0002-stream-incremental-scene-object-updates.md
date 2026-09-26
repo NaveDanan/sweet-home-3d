@@ -1,0 +1,3 @@
+# Stream Incremental Scene Object Updates
+
+Replace manifest polling for live updates with a versioned Windows named-pipe control channel and memory-mapped large payloads, while retaining complete file snapshots for startup and recovery. Represent each Scene Object with stable identity, local geometry, mutable state, and content-addressed Visual Assets; use runtime-built Unreal static meshes, movable furniture components, selective instancing, in-place state and material-parameter changes, and fresh mesh swaps only for Geometry Updates. Coalesce superseded geometry work, allow independent object application during interaction, and require convergence within the 100 ms State Update and 250 ms Geometry Update budgets.

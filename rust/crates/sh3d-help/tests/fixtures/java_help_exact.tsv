@@ -1,0 +1,85 @@
+url	tips.html#anchor	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html#anchor	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html	false	true
+url	./tips.html	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html	false	true
+url	../en/./tips.html#%61nchor	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html#%61nchor	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html	false	true
+url	tips.html?query=1	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html?query=1	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html?query=1	false	false
+url	mailto:help@example.com	mailto:help@example.com	mailto:help@example.com	false	false
+url	file:/C:/Program%20Files/SweetHome3D/help.html#topic	file:/C:/Program%20Files/SweetHome3D/help.html#topic	file:/C:/Program%20Files/SweetHome3D/help.html	false	true
+url	https://www.sweethome3d.com:443/a/../b	https://www.sweethome3d.com:443/a/../b	https://www.sweethome3d.com:443/a/../b	true	false
+anchor_history	3	1	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html#one	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html#one	jar:file:/D:/pythonprojects/sweet-home-3d/sweethome3d-code-r9047-trunk/SweetHome3D/install/SweetHome3D-7.5.jar!/com/eteks/sweethome3d/viewcontroller/resources/help/en/tips.html#two	true	true
+http_index	https://docs.example/help/en/index.html	0	-1	true	false	false
+adversarial_search	bg	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	bg	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	bg	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	bg	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	cs	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	cs	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	cs	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	cs	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	de	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	de	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	de	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	de	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	el	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	el	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	el	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	el	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	en	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	en	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	en	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	en	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	es	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	es	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	es	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	es	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	fr	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	fr	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	fr	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	fr	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	it	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	it	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	it	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	it	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	ja	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	ja	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	ja	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	ja	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	hu	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	hu	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	hu	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	hu	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	nl	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	nl	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	nl	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	nl	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	pl	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	pl	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	pl	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	pl	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	pt	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	pt	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	pt	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	pt	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	pt_BR	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	pt_BR	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	pt_BR	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	pt_BR	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	ru	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	ru	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	ru	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	ru	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	sv	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	sv	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	sv	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	sv	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	vi	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	vi	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	vi	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	vi	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	zh_CN	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	zh_CN	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	zh_CN	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	zh_CN	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1
+adversarial_search	zh_TW	0	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/index.html	Index needle	2
+adversarial_search	zh_TW	1	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/beta.html	Beta	1
+adversarial_search	zh_TW	2	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/alpha.html	Alpha	1
+adversarial_search	zh_TW	3	file:/D:/pythonprojects/sweet-home-3d/rust/oracle/java/build/help-adversarial/gamma.html	Gamma	1

@@ -1,0 +1,21 @@
+[package]
+name = "sh3d-command"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[dependencies]
+geo.workspace = true
+glam.workspace = true
+serde.workspace = true
+sh3d-core = { path = "../sh3d-core" }
+sh3d-undo = { path = "../sh3d-undo" }
+
+[build-dependencies]
+serde_json = "1.0.145"
+
+[dev-dependencies]
+serde_json = "1.0.145"
+sh3d-io = { path = "../sh3d-io" }

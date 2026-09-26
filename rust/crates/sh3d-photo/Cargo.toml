@@ -1,0 +1,18 @@
+[package]
+name = "sh3d-photo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono = { version = "0.4.42", default-features = false, features = ["std"] }
+chrono-tz = "0.10.4"
+glam.workspace = true
+sh3d-core = { path = "../sh3d-core" }
+sh3d-scene = { path = "../sh3d-scene" }
+thiserror.workspace = true
+
+[dev-dependencies]
+sh3d-io = { path = "../sh3d-io" }
+zip.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "sh3d-i18n"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+icu_collator = "2.1.1"
+icu_locale_core = "2.1.1"
+java-properties.workspace = true
+thiserror.workspace = true
+zip.workspace = true

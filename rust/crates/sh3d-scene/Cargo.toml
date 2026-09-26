@@ -1,0 +1,21 @@
+[package]
+name = "sh3d-scene"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+earcutr.workspace = true
+flate2 = "1.1.9"
+geo.workspace = true
+glam.workspace = true
+image.workspace = true
+sh3d-content = { path = "../sh3d-content" }
+sh3d-core = { path = "../sh3d-core" }
+sh3d-import = { path = "../sh3d-import" }
+svgtypes.workspace = true
+
+[dev-dependencies]
+sh3d-io = { path = "../sh3d-io" }
+zip.workspace = true

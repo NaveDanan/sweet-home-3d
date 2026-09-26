@@ -1,0 +1,18 @@
+[package]
+name = "sh3d-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+getrandom = "0.3.4"
+java-properties.workspace = true
+sha2 = "0.10.9"
+sh3d-command = { path = "../sh3d-command" }
+sh3d-core = { path = "../sh3d-core" }
+sh3d-io = { path = "../sh3d-io" }
+sh3d-undo = { path = "../sh3d-undo" }
+tempfile = "3.27.0"
+thiserror.workspace = true
+zip.workspace = true

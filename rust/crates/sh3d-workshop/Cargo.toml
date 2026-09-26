@@ -1,0 +1,25 @@
+[package]
+name = "sh3d-workshop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+avif-rust = "0.0.6"
+base64 = "0.22.1"
+glam.workspace = true
+# The recommended TRELLIS.2 export path writes its atlases through
+# `EXT_texture_webp`, so WebP decoding is required to read generated assets.
+image = { workspace = true, features = ["webp"] }
+meshopt-rs = { version = "0.1.2", features = ["experimental"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+# The bundle the workshop writes has to be readable by the application's own
+# model importer, so the pipeline test round-trips through it.
+sh3d-import = { path = "../sh3d-import" }
+tempfile = "3.23.0"
