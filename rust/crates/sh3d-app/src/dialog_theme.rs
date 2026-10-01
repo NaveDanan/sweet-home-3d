@@ -377,6 +377,11 @@ impl<'open> DialogWindow<'open> {
             min_size,
             initial_dialog_position(ctx, id, size, initial_position),
         );
+        if ctx.input(|input| input.raw.viewports.contains_key(&egui::ViewportId(id))) {
+            // Creation hints must not become commands that compete with a
+            // native move/resize. The viewport owns its live bounds.
+            builder.inner_size = None;
+        }
         if java_style {
             builder = builder.with_decorations(false).with_resizable(false);
         }
@@ -534,6 +539,9 @@ fn initial_dialog_position(
     size: Vec2,
     requested: Option<egui::Pos2>,
 ) -> Option<egui::Pos2> {
+    if ctx.input(|input| input.raw.viewports.contains_key(&egui::ViewportId(id))) {
+        return None;
+    }
     let key = id.with("dialog_position");
     if let Some(position) = ctx.data(|data| data.get_temp::<egui::Pos2>(key)) {
         return Some(position);
@@ -1901,6 +1909,38 @@ mod tests {
         let context = egui::Context::default();
         context.set_theme(egui::Theme::Light);
         context
+    }
+
+    #[test]
+    fn moving_a_live_dialog_does_not_send_a_position_command_back_to_windows() {
+        let ctx = context();
+        let id = egui::Id::new("moving-dialog");
+        let size = vec2(640.0, 480.0);
+        let mut builder =
+            dialog_viewport_builder("Dialog", size, Vec2::ZERO, Some(pos2(100.0, 100.0)));
+        for position in [pos2(110.0, 110.0), pos2(120.0, 120.0), pos2(130.0, 130.0)] {
+            ctx.data_mut(|data| data.insert_temp(id.with("dialog_position"), position));
+            let mut input = egui::RawInput::default();
+            input.viewports.insert(
+                egui::ViewportId(id),
+                egui::ViewportInfo {
+                    outer_rect: Some(Rect::from_min_size(position, size)),
+                    inner_rect: Some(Rect::from_min_size(position, size)),
+                    ..Default::default()
+                },
+            );
+            let _ = ctx.run_ui(input, |ui| {
+                let position = initial_dialog_position(ui.ctx(), id, size, None);
+                let (commands, _) =
+                    builder.patch(dialog_viewport_builder("Dialog", size, Vec2::ZERO, position));
+                assert!(
+                    !commands
+                        .iter()
+                        .any(|cmd| matches!(cmd, egui::ViewportCommand::OuterPosition(_))),
+                    "the dialog builder fights the native drag: {commands:?}"
+                );
+            });
+        }
     }
 
     #[test]

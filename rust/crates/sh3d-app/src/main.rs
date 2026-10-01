@@ -3485,16 +3485,11 @@ impl SweetHome3dApp {
         self.detached_3d_view_initialized = true;
         let bounds = WindowRect::new(bounds.min.x, bounds.min.y, bounds.width(), bounds.height());
         if self.detached_3d_initial_bounds_pending {
-            let target = self.detached_3d_placement;
-            let position_matches = target.location_by_platform
-                || ((bounds.x - target.bounds.x).abs() <= 1.0
-                    && (bounds.y - target.bounds.y).abs() <= 1.0);
-            let size_matches = (bounds.width - target.bounds.width).abs() <= 1.0
-                && (bounds.height - target.bounds.height).abs() <= 1.0;
-            if !position_matches || !size_matches {
-                return;
-            }
+            // The root applies the initial outer bounds once after this first
+            // viewport callback. Windows may round or constrain them, so an
+            // exact-match retry would keep fighting every native move/resize.
             self.detached_3d_initial_bounds_pending = false;
+            return;
         }
         self.detached_3d_placement.bounds = bounds;
         detached_view::persist_bounds(&mut self.home, bounds);
@@ -13367,11 +13362,7 @@ impl SweetHome3dApp {
                 }
                 PrimitiveGeometry::Polyline { points_cm, closed } => {
                     let points = points_cm.iter().copied().map(to_screen).collect::<Vec<_>>();
-                    let shape = if *closed {
-                        egui::Shape::closed_line(points.clone(), stroke)
-                    } else {
-                        egui::Shape::line(points.clone(), stroke)
-                    };
+                    let shape = sh3d_app::plan_paint::outline(points.clone(), *closed, stroke);
                     if let Some(style) = primitive
                         .style
                         .stroke
@@ -13416,42 +13407,20 @@ impl SweetHome3dApp {
                         painter.add(shape);
                     }
                     if selected {
-                        painter.add(if *closed {
-                            egui::Shape::closed_line(points, selection_stroke)
-                        } else {
-                            egui::Shape::line(points, selection_stroke)
-                        });
+                        painter.add(sh3d_app::plan_paint::outline(points, *closed, selection_stroke));
                     }
                 }
                 PrimitiveGeometry::Polygon { points_cm } => {
                     let points = points_cm.iter().copied().map(to_screen).collect::<Vec<_>>();
                     if let Some(fill) = fill {
-                        let coordinates = points_cm
-                            .iter()
-                            .flat_map(|point| [f64::from(point.x), f64::from(point.y)])
-                            .collect::<Vec<_>>();
-                        if let Ok(indices) = earcutr::earcut(&coordinates, &[], 2) {
-                            if primitive.layer == sh3d_render::PlanLayer::OtherLevels {
-                                // Union triangulation includes very thin triangles.
-                                // Fill them directly, without per-triangle AA miters.
-                                let mut mesh = egui::Mesh::default();
-                                for point in &points { mesh.colored_vertex(*point, fill); }
-                                mesh.indices.extend(indices.into_iter().map(|index| index as u32));
-                                painter.add(egui::Shape::mesh(mesh));
-                            } else { for triangle in indices.chunks_exact(3) {
-                                painter.add(egui::Shape::convex_polygon(
-                                    triangle.iter().map(|&index| points[index]).collect(),
-                                    fill,
-                                    Stroke::NONE,
-                                ));
-                            } }
-                        }
+                        painter.add(sh3d_app::plan_paint::polygon_fill(&points, fill));
                     }
                     if let Some(raster_fill) = primitive.style.raster_fill.as_ref() {
                         self.paint_plan_raster_fill(painter, transform, points_cm, raster_fill);
                     }
-                    painter.add(egui::Shape::closed_line(
+                    painter.add(sh3d_app::plan_paint::outline(
                         points.clone(),
+                        true,
                         if selected { selection_stroke } else { stroke },
                     ));
                 }
@@ -21825,9 +21794,19 @@ impl eframe::App for SweetHome3dApp {
                 });
             let _ = ensure_detached_window_owner(&detached_title);
             if apply_initial_bounds {
+                // The Win32 API takes physical pixels; viewport rectangles
+                // and the persisted placement use egui points.
+                let scale = ui.ctx().pixels_per_point();
+                let bounds = self.detached_3d_placement.bounds;
+                let physical_bounds = WindowRect::new(
+                    bounds.x * scale,
+                    bounds.y * scale,
+                    bounds.width * scale,
+                    bounds.height * scale,
+                );
                 let _ = set_detached_window_outer_bounds(
                     &detached_title,
-                    self.detached_3d_placement.bounds,
+                    physical_bounds,
                     self.detached_3d_placement.location_by_platform,
                 );
                 ui.ctx().request_repaint_after(ACTIVE_WORKER_POLL_INTERVAL);
@@ -28987,6 +28966,36 @@ mod app_tests {
             "false"
         );
         assert!(!app.home.modified);
+    }
+
+    #[test]
+    fn detached_initial_placement_stops_after_native_window_reports_rounded_bounds() {
+        let mut app = SweetHome3dApp::default();
+        let requested = WindowRect::new(120.0, 140.0, 800.0, 600.0);
+        app.last_attached_3d_bounds = Some(requested);
+        assert!(app.detach_3d_view());
+        // Native decorations, DPI rounding, and minimum sizes may prevent an
+        // exact match. Initialization must still stop before the user moves.
+        app.update_detached_window_info(&egui::ViewportInfo {
+            outer_rect: Some(Rect::from_min_size(
+                Pos2::new(121.6, 140.8), Vec2::new(803.2, 604.8),
+            )),
+            native_pixels_per_point: Some(1.25),
+            ..Default::default()
+        });
+        assert!(
+            !app.detached_3d_initial_bounds_pending,
+            "native placement would be reapplied every frame"
+        );
+        assert_eq!(app.detached_3d_placement.bounds, requested);
+        let moved = WindowRect::new(320.0, 240.0, 900.0, 640.0);
+        app.update_detached_window_info(&egui::ViewportInfo {
+            outer_rect: Some(Rect::from_min_size(
+                Pos2::new(moved.x, moved.y), Vec2::new(moved.width, moved.height),
+            )),
+            ..Default::default()
+        });
+        assert_eq!(app.detached_3d_placement.bounds, moved);
     }
 
     #[test]

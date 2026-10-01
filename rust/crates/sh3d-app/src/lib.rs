@@ -20,6 +20,7 @@ pub mod page_setup_dialog;
 pub mod picker_history;
 pub mod plan_dialog_localization;
 pub mod plan_gesture_feedback;
+pub mod plan_paint;
 pub mod plan_property_dialog;
 pub mod print_preview;
 mod preview_mesh;
