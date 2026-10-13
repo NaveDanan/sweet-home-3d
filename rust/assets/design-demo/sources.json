@@ -1,0 +1,110 @@
+[
+  {
+    "file": "models\\textures\\wood-base.png",
+    "asset": "european_walnut_veneer_04",
+    "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+    "license": "CC0-1.0",
+    "sha256": "751355b7a11d463695c650ea05b6814ae0b8e39cbe7e34ee3038a40ca3f2d847"
+  },
+  {
+    "file": "models\\textures\\wood-normal.png",
+    "asset": "european_walnut_veneer_04",
+    "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+    "license": "CC0-1.0",
+    "sha256": "fbe0b141ed32c6707824779a8cf7a523ec1aae256796f95e2b9f66f2bd645e9a"
+  },
+  {
+    "file": "models\\textures\\wood-roughness.png",
+    "asset": "european_walnut_veneer_04",
+    "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+    "license": "CC0-1.0",
+    "sha256": "818f6f3b9ac07ca0c07dc0de2da357316fbd0c183c316d0a63e255e8bbbf1f8c"
+  },
+  {
+    "file": "models\\textures\\wood-ao.png",
+    "asset": "european_walnut_veneer_04",
+    "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+    "license": "CC0-1.0",
+    "sha256": "f30da8b6b4f45461e1955f2ea83a723cabfef4f1630a9dae725ca8857dccf343"
+  },
+  {
+    "file": "models\\textures\\floor-base.png",
+    "asset": "wood_floor",
+    "source": "https://polyhaven.com/a/wood_floor",
+    "license": "CC0-1.0",
+    "sha256": "71050a1d2cccfbd50e7d18bbb443e51576ef50a28f4106770dc1553169e9184c"
+  },
+  {
+    "file": "models\\textures\\floor-normal.png",
+    "asset": "wood_floor",
+    "source": "https://polyhaven.com/a/wood_floor",
+    "license": "CC0-1.0",
+    "sha256": "70e1a41420a161bb7dd046b1e6c5e5d4cbacb681f1731279c06ffd54855682c6"
+  },
+  {
+    "file": "models\\textures\\floor-roughness.png",
+    "asset": "wood_floor",
+    "source": "https://polyhaven.com/a/wood_floor",
+    "license": "CC0-1.0",
+    "sha256": "4a9f632f8ce6db0c80ee70a9bcfb8e4d7afa03f4ae9e1becf0b1fcfc95136747"
+  },
+  {
+    "file": "models\\textures\\floor-ao.png",
+    "asset": "wood_floor",
+    "source": "https://polyhaven.com/a/wood_floor",
+    "license": "CC0-1.0",
+    "sha256": "867502dc06194e26a739617d70e8cb1dd5da5a3cc71467d8938023ef1fb6a625"
+  },
+  {
+    "file": "models\\textures\\herringbone-base.png",
+    "asset": "herringbone_parquet",
+    "source": "https://polyhaven.com/a/herringbone_parquet",
+    "license": "CC0-1.0",
+    "sha256": "ad7894b9d9189652d89ff0a1553909d2143db017fb2686ed56e5bb7db54745c2"
+  },
+  {
+    "file": "models\\textures\\herringbone-normal.png",
+    "asset": "herringbone_parquet",
+    "source": "https://polyhaven.com/a/herringbone_parquet",
+    "license": "CC0-1.0",
+    "sha256": "c7e03fae4aa752ba4524ba703ea78930254ef2a3bf32eb6bbe6e80bf6927c8b6"
+  },
+  {
+    "file": "models\\textures\\herringbone-roughness.png",
+    "asset": "herringbone_parquet",
+    "source": "https://polyhaven.com/a/herringbone_parquet",
+    "license": "CC0-1.0",
+    "sha256": "7745f009122f91a255efdbfbea8714b5e47537cb57ac2f9e100550037a58db91"
+  },
+  {
+    "file": "models\\textures\\herringbone-ao.png",
+    "asset": "herringbone_parquet",
+    "source": "https://polyhaven.com/a/herringbone_parquet",
+    "license": "CC0-1.0",
+    "sha256": "b93305da5c5b12a11326c0bf6fe8e34c02a5f71eb323ec9b827af5fec400e6bf"
+  },
+  {
+    "file": "models\\textures\\marble-base.jpg",
+    "asset": "Marble012",
+    "source": "https://ambientcg.com/view?id=Marble012",
+    "download": "https://ambientcg.com/get?file=Marble012_2K-JPG.zip",
+    "license": "CC0-1.0",
+    "sha256": "1e1ef2d556dcda237181590b4a7543a66ea49223ccf2d455000e05f37e8a8ec5"
+  },
+  {
+    "file": "models\\textures\\marble-normal.jpg",
+    "asset": "Marble012",
+    "source": "https://ambientcg.com/view?id=Marble012",
+    "download": "https://ambientcg.com/get?file=Marble012_2K-JPG.zip",
+    "license": "CC0-1.0",
+    "sha256": "0e295859c9e55ba2dd147aed37a674aba90decaf91d3622d5aa8386441020649"
+  },
+  {
+    "file": "models\\textures\\marble-roughness.jpg",
+    "asset": "Marble012",
+    "source": "https://ambientcg.com/view?id=Marble012",
+    "download": "https://ambientcg.com/get?file=Marble012_2K-JPG.zip",
+    "license": "CC0-1.0",
+    "sha256": "d4a906a9739f30f386914a8b8393e64100f340851dc50328e5b91e24fa95ce7a"
+  }
+]

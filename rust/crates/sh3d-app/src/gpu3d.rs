@@ -24,6 +24,12 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const DEFAULT_MSAA_SAMPLES: u32 = 4;
 const GPU_BENCHMARK_WINDOW: usize = 240;
 
+#[cfg(test)]
+mod furniture_check;
+
+#[cfg(test)]
+mod wall_material_check;
+
 #[derive(Clone)]
 pub(crate) struct Gpu3dViewport {
     shared: Arc<Mutex<Shared>>,
@@ -39,6 +45,10 @@ pub(crate) enum Gpu3dStatus {
 
 #[derive(Clone)]
 pub(crate) struct Gpu3dFrame {
+    pub wall_view: sh3d_render::wall_view::WallViewState,
+    pub furniture_models: Arc<sh3d_scene::SceneFurnitureModels>,
+    pub base_furniture_placements: Arc<BTreeMap<sh3d_core::ObjectId, Mat4>>,
+    pub base_furniture_models: Arc<sh3d_scene::SceneFurnitureModels>,
     pub scene_key: [u64; 7],
     pub scene: Arc<RasterScene>,
     pub graph: Arc<SceneGraph>,
@@ -75,6 +85,13 @@ impl Default for Gpu3dViewport {
 
 impl Gpu3dViewport {
     pub(crate) fn configure(&self, render_state: Option<&egui_wgpu::RenderState>) {
+        if std::env::var_os("SH3D_REPRO_BULK_WALL_FINISH").is_some()
+            && let Some(state) = render_state
+        {
+            state.device.set_device_lost_callback(|reason, message| {
+                eprintln!("[DEBUG-wall-bulk] device_lost reason={reason:?} message={message}");
+            });
+        }
         let mut shared = self
             .shared
             .lock()
@@ -212,6 +229,10 @@ impl GpuVideoContext {
                     &self.device,
                     &self.queue,
                     &Gpu3dFrame {
+                        wall_view: Default::default(),
+                        furniture_models: Arc::default(),
+                        base_furniture_placements: Arc::default(),
+                        base_furniture_models: Arc::default(),
                         scene_key,
                         scene: Arc::clone(&scene),
                         graph: Arc::clone(&graph),
@@ -442,8 +463,16 @@ struct GpuRenderer {
 }
 
 struct GpuGeometry {
+    view_objects: Vec<(String, u32)>,
+    last_wall_view: Option<sh3d_render::wall_view::WallViewState>,
+    scene: Arc<RasterScene>,
+    furniture: Vec<GpuFurnitureRange>,
+    lighting: RasterLightingRig,
+    atlas_locations: Vec<AtlasLocation>,
+    texture_alpha: Vec<bool>,
     key: [u64; 7],
     vertex_buffer: wgpu::Buffer,
+    object_transform_buffer: wgpu::Buffer,
     background_index_buffer: wgpu::Buffer,
     background_index_count: u32,
     opaque_index_buffer: wgpu::Buffer,
@@ -472,6 +501,209 @@ struct GpuGeometry {
     _point_buffer: wgpu::Buffer,
 }
 
+struct GpuFurnitureRange {
+    id: sh3d_core::ObjectId,
+    object_index: u32,
+    first_vertex: usize,
+    vertices: Vec<GpuVertex>,
+    base_placement: Mat4,
+    placement: Mat4,
+    instance: Option<sh3d_scene::SceneFurnitureModelInstance>,
+    state_overridden: bool,
+}
+
+fn furniture_placement(frame: &Gpu3dFrame, id: &sh3d_core::ObjectId) -> Option<Mat4> {
+    frame
+        .furniture_models
+        .instances
+        .iter()
+        .find(|instance| &instance.source_id == id)
+        .map(|instance| instance.placement)
+        .or_else(|| {
+            frame
+                .furniture_state
+                .object(id)
+                .map(|object| object.transform.matrix())
+        })
+}
+
+fn furniture_ranges(frame: &Gpu3dFrame, vertices: &[GpuVertex]) -> Vec<GpuFurnitureRange> {
+    let objects = frame
+        .furniture_state
+        .objects
+        .iter()
+        .map(|object| (sh3d_render::raster_group_id(&object.id), &object.id))
+        .collect::<BTreeMap<_, _>>();
+    frame
+        .scene
+        .triangle_groups
+        .iter()
+        .filter_map(|group| {
+            let id = objects.get(&group.group)?;
+            let placement = frame
+                .base_furniture_placements
+                .get(*id)
+                .copied()
+                .or_else(|| furniture_placement(frame, id))?;
+            let first_vertex = (frame.scene.background_triangles.len() + group.first_triangle) * 3;
+            Some(GpuFurnitureRange {
+                id: (*id).clone(),
+                object_index: 0,
+                first_vertex,
+                vertices: vertices[first_vertex..first_vertex + group.triangle_count * 3].to_vec(),
+                base_placement: placement,
+                placement,
+                instance: frame
+                    .base_furniture_models
+                    .instances
+                    .iter()
+                    .find(|instance| &instance.source_id == *id)
+                    .cloned(),
+                state_overridden: false,
+            })
+        })
+        .collect()
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuObjectTransform {
+    placement: [[f32; 4]; 4],
+    normals: [[f32; 4]; 4],
+    flags: [f32; 4],
+}
+
+impl GpuObjectTransform {
+    fn new(delta: Mat4) -> Self {
+        Self {
+            placement: delta.to_cols_array_2d(),
+            normals: delta.inverse().transpose().to_cols_array_2d(),
+            flags: [f32::from(delta.determinant() < 0.0), 0.0, 0.0, 0.0],
+        }
+    }
+}
+
+fn same_furniture_appearance(
+    before: &sh3d_scene::SceneFurnitureModelInstance,
+    after: &sh3d_scene::SceneFurnitureModelInstance,
+    size_dependent_uvs: bool,
+) -> bool {
+    before.normalization == after.normalization
+        && before.cull_face == after.cull_face
+        && before.back_face_shown == after.back_face_shown
+        && before.color_override == after.color_override
+        && before.shininess_override == after.shininess_override
+        && before.material_overrides == after.material_overrides
+        && (before.piece_size_cm == after.piece_size_cm || !size_dependent_uvs)
+        && before.texture_override_mapping == after.texture_override_mapping
+}
+
+fn update_furniture_buffers(
+    queue: &wgpu::Queue,
+    geometry: &mut GpuGeometry,
+    frame: &Gpu3dFrame,
+) -> Result<(), String> {
+    for range in &mut geometry.furniture {
+        let Some(placement) = furniture_placement(frame, &range.id) else {
+            continue;
+        };
+        let instance = frame
+            .furniture_models
+            .instances
+            .iter()
+            .find(|instance| instance.source_id == range.id);
+        let appearance_changed =
+            range
+                .instance
+                .as_ref()
+                .zip(instance)
+                .is_some_and(|(before, after)| {
+                    !same_furniture_appearance(
+                        before,
+                        after,
+                        frame
+                            .furniture_models
+                            .has_size_dependent_texture_coordinates(after),
+                    )
+                });
+        if appearance_changed {
+            let scene =
+                RasterScene::furniture_instance_geometry(&frame.furniture_models, &range.id)
+                    .ok_or("furniture State Update lost its model")?;
+            let prepared = prepare_geometry_with_atlas(
+                &scene,
+                &geometry.lighting,
+                wgpu::Limits::default(),
+                AtlasImage {
+                    width: geometry.atlas_size[0],
+                    height: geometry.atlas_size[1],
+                    layers: geometry._atlas_texture.depth_or_array_layers(),
+                    rgba: Vec::new(),
+                    locations: geometry.atlas_locations.clone(),
+                },
+                &geometry.texture_alpha,
+                &geometry.scene.textures,
+            )?;
+            if prepared.vertices.len() != range.vertices.len() {
+                return Err("furniture State Update unexpectedly changed topology".into());
+            }
+            range.vertices = prepared.vertices;
+            for vertex in &mut range.vertices {
+                vertex.object_index = range.object_index;
+            }
+            range.base_placement = placement;
+            range.instance = instance.cloned();
+            queue.write_buffer(
+                &geometry.vertex_buffer,
+                (range.first_vertex * std::mem::size_of::<GpuVertex>()) as u64,
+                bytemuck::cast_slice(&range.vertices),
+            );
+        }
+        if placement == range.placement && !appearance_changed {
+            continue;
+        }
+        let delta = placement * range.base_placement.inverse();
+        let mut transform = GpuObjectTransform::new(delta);
+        transform.flags[1] = f32::from(frame.wall_view.hides(range.id.as_str()));
+        queue.write_buffer(
+            &geometry.object_transform_buffer,
+            (range.object_index as usize * std::mem::size_of::<GpuObjectTransform>()) as u64,
+            bytemuck::bytes_of(&transform),
+        );
+        // Transparent triangles must sort using the moved centers, even when
+        // the camera stays still.
+        for triangle in &mut geometry.transparent_triangles {
+            let first = triangle.indices[0] as usize;
+            if first >= range.first_vertex && first + 2 < range.first_vertex + range.vertices.len()
+            {
+                let first = first - range.first_vertex;
+                let base_center = range.vertices[first..first + 3]
+                    .iter()
+                    .map(|vertex| Vec3::from_array(vertex.position))
+                    .sum::<Vec3>()
+                    / 3.0;
+                triangle.center_world = delta.transform_point3(base_center);
+            }
+        }
+        geometry.last_transparency_view_bits = None;
+        range.placement = placement;
+        range.state_overridden = true;
+        if std::env::var_os("SH3D_FRAME_PROFILE").is_some() {
+            eprintln!(
+                "SH3D_GPU3D_STATE object={} transform_bytes={} vertex_bytes={}",
+                range.id,
+                std::mem::size_of::<GpuObjectTransform>(),
+                if appearance_changed {
+                    range.vertices.len() * std::mem::size_of::<GpuVertex>()
+                } else {
+                    0
+                }
+            );
+        }
+    }
+    Ok(())
+}
+
 struct RenderTarget {
     size: [u32; 2],
     resolve_texture: wgpu::Texture,
@@ -485,11 +717,12 @@ struct RenderTarget {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GpuRenderKey {
+    wall_view: u64,
     scene_key: [u64; 7],
     furniture_state: u64,
     target_size: [u32; 2],
     world_to_view: [u32; 16],
-    camera: [u32; 3],
+    camera: [u32; 5],
     drawing_mode: u8,
     clear_color: [u32; 4],
 }
@@ -498,6 +731,7 @@ impl GpuRenderKey {
     fn new(frame: &Gpu3dFrame, target_size: [u32; 2], clear_color: Vec4) -> Self {
         Self {
             scene_key: frame.scene_key,
+            wall_view: frame.wall_view.hash64(),
             furniture_state: frame.furniture_state.semantic_hash64(),
             target_size,
             world_to_view: frame.camera.world_to_view.to_cols_array().map(f32::to_bits),
@@ -505,6 +739,8 @@ impl GpuRenderKey {
                 frame.camera.horizontal_field_of_view_radians.to_bits(),
                 frame.camera.near_clip_cm.to_bits(),
                 frame.camera.far_clip_cm.to_bits(),
+                frame.camera.projection_offset[0].to_bits(),
+                frame.camera.projection_offset[1].to_bits(),
             ],
             drawing_mode: match frame.drawing_mode {
                 SceneDrawingMode::Fill => 0,
@@ -529,6 +765,8 @@ struct GpuVertex {
     texture_rect: [f32; 4],
     barycentric: [f32; 3],
     flags: [f32; 4],
+    object_index: u32,
+    texture_layer: u32,
 }
 
 #[repr(C)]
@@ -538,6 +776,7 @@ struct CameraUniform {
     camera_world: [f32; 4],
     ambient: [f32; 4],
     projection: [f32; 4],
+    projection_offset: [f32; 4],
     atlas_size: [f32; 4],
     counts: [u32; 4],
 }
@@ -590,12 +829,14 @@ struct AtlasLocation {
     origin_y: u32,
     width: u32,
     height: u32,
+    layer: u32,
 }
 
 #[derive(Debug)]
 struct AtlasImage {
     width: u32,
     height: u32,
+    layers: u32,
     rgba: Vec<u8>,
     locations: Vec<AtlasLocation>,
 }
@@ -619,7 +860,7 @@ impl GpuRenderer {
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
                     count: None,
@@ -632,6 +873,7 @@ impl GpuRenderer {
                 },
                 buffer_layout_entry(3, wgpu::ShaderStages::FRAGMENT, false),
                 buffer_layout_entry(4, wgpu::ShaderStages::FRAGMENT, false),
+                buffer_layout_entry(5, wgpu::ShaderStages::VERTEX, false),
             ],
         });
         let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -815,7 +1057,19 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             .as_ref()
             .is_none_or(|geometry| geometry.key != frame.scene_key)
         {
-            self.geometry = Some(self.upload_geometry(device, queue, frame)?);
+            if let Some(geometry) = self.geometry.as_mut()
+                && Arc::ptr_eq(&geometry.scene, &frame.scene)
+            {
+                update_furniture_buffers(queue, geometry, frame)?;
+                geometry.key = frame.scene_key;
+            } else if let Some(geometry) = self.geometry.as_mut()
+                && patch_geometry(queue, geometry, frame, device.limits())?
+            {
+                geometry.key = frame.scene_key;
+            } else {
+                self.geometry = Some(self.upload_geometry(device, queue, frame)?);
+                update_furniture_buffers(queue, self.geometry.as_mut().unwrap(), frame)?;
+            }
             self.last_render_key = None;
         }
         if self
@@ -825,6 +1079,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         {
             self.target = Some(self.create_target(device, target_size));
             self.last_render_key = None;
+        }
+        if let Some(geometry) = self.geometry.as_mut() {
+            if geometry.last_wall_view.as_ref() != Some(&frame.wall_view) {
+                for (id, index) in &geometry.view_objects {
+                    let hidden = f32::from(frame.wall_view.hides(id));
+                    queue.write_buffer(
+                        &geometry.object_transform_buffer,
+                        u64::from(*index) * std::mem::size_of::<GpuObjectTransform>() as u64 + 132,
+                        bytemuck::bytes_of(&hidden),
+                    );
+                }
+                geometry.last_wall_view = Some(frame.wall_view.clone());
+                self.last_render_key = None;
+            }
         }
         if !render {
             return Ok(false);
@@ -859,6 +1127,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 frame.camera.near_clip_cm,
                 frame.camera.far_clip_cm,
             ],
+            projection_offset: [frame.camera.projection_offset[0], frame.camera.projection_offset[1], 0.0, 0.0],
             atlas_size: [
                 geometry.atlas_size[0] as f32,
                 geometry.atlas_size[1] as f32,
@@ -1054,13 +1323,114 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         frame: &Gpu3dFrame,
     ) -> Result<GpuGeometry, String> {
         let lighting = RasterLightingRig::from_scene(&frame.graph);
-        let prepared = prepare_geometry(&frame.scene, &lighting, device.limits())?;
+        let mut prepared = prepare_geometry(&frame.scene, &lighting, device.limits())?;
+        let mut furniture = furniture_ranges(frame, &prepared.vertices);
+        for (index, range) in furniture.iter_mut().enumerate() {
+            range.object_index = index as u32 + 1;
+            for vertex in &mut range.vertices {
+                vertex.object_index = range.object_index;
+            }
+            for vertex in &mut prepared.vertices
+                [range.first_vertex..range.first_vertex + range.vertices.len()]
+            {
+                vertex.object_index = range.object_index;
+            }
+        }
+        let mut view_objects = furniture
+            .iter()
+            .map(|range| (range.id.as_str().to_owned(), range.object_index))
+            .collect::<Vec<_>>();
+        let mut next_index = furniture.len() as u32 + 1;
+        for node in frame.graph.nodes_depth_first() {
+            let Some(id) = &node.source_id else {
+                continue;
+            };
+            let (prefix, ceiling) = match &node.kind {
+                sh3d_scene::SceneNodeKind::Wall(_) => ("architecture:wall:", None),
+                sh3d_scene::SceneNodeKind::Room(room) => (
+                    "architecture:room:",
+                    Some(node.transform.translation_cm.y + room.ceiling_height_cm * 0.5),
+                ),
+                _ => continue,
+            };
+            let index = next_index;
+            next_index += 1;
+            view_objects.push((format!("{prefix}{id}"), index));
+            let ceiling_index = if ceiling.is_some() {
+                let value = next_index;
+                next_index += 1;
+                view_objects.push((format!("architecture:ceiling:{id}"), value));
+                value
+            } else {
+                0
+            };
+            for group in frame
+                .scene
+                .triangle_groups
+                .iter()
+                .filter(|group| group.group == sh3d_render::raster_group_id(id))
+            {
+                for triangle_index in
+                    group.first_triangle..group.first_triangle + group.triangle_count
+                {
+                    let is_ceiling = ceiling.is_some_and(|height| {
+                        frame.scene.triangles[triangle_index]
+                            .vertices
+                            .iter()
+                            .all(|v| v.position_world_cm.y > height)
+                    });
+                    let first = (frame.scene.background_triangles.len() + triangle_index) * 3;
+                    for vertex in &mut prepared.vertices[first..first + 3] {
+                        vertex.object_index = if is_ceiling { ceiling_index } else { index };
+                    }
+                }
+            }
+        }
+        let traces = sh3d_render::wall_view::wall_trace_scene(&frame.graph, &frame.scene);
+        let mut trace_geometry = prepare_geometry(&traces, &lighting, device.limits())?;
+        for node in frame.graph.nodes_depth_first() {
+            if !matches!(node.kind, sh3d_scene::SceneNodeKind::Wall(_)) {
+                continue;
+            }
+            let Some(id) = &node.source_id else {
+                continue;
+            };
+            let index = next_index;
+            next_index += 1;
+            view_objects.push((format!("architecture:wall-trace:{id}"), index));
+            let group_id = sh3d_render::raster_group_id(&sh3d_render::wall_view::wall_trace_id(id));
+            for group in traces
+                .triangle_groups
+                .iter()
+                .filter(|group| group.group == group_id)
+            {
+                for vertex in &mut trace_geometry.vertices
+                    [group.first_triangle * 3..(group.first_triangle + group.triangle_count) * 3]
+                {
+                    vertex.object_index = index;
+                }
+            }
+        }
+        let trace_offset = prepared.vertices.len() as u32;
+        prepared.vertices.extend(trace_geometry.vertices);
+        prepared.opaque_indices.extend(
+            trace_geometry
+                .opaque_indices
+                .into_iter()
+                .map(|i| i + trace_offset),
+        );
+        let object_transform_buffer = create_buffer_init(
+            device,
+            "sh3d furniture transforms",
+            &vec![GpuObjectTransform::new(Mat4::IDENTITY); next_index as usize],
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        );
         let atlas_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sh3d GPU 3D texture atlas"),
             size: wgpu::Extent3d {
                 width: prepared.atlas.width,
                 height: prepared.atlas.height,
-                depth_or_array_layers: 1,
+                depth_or_array_layers: prepared.atlas.layers,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -1085,10 +1455,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             wgpu::Extent3d {
                 width: prepared.atlas.width,
                 height: prepared.atlas.height,
-                depth_or_array_layers: 1,
+                depth_or_array_layers: prepared.atlas.layers,
             },
         );
-        let atlas_view = atlas_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let atlas_view = atlas_texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
         let directional = nonempty_slice(
             &prepared.directional,
             GpuDirectionalLight {
@@ -1141,6 +1514,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: point_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: object_transform_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -1196,12 +1573,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             "transparent line indices",
         )?;
         Ok(GpuGeometry {
+            view_objects,
+            last_wall_view: None,
+            scene: Arc::clone(&frame.scene),
+            furniture,
+            object_transform_buffer,
+            lighting: lighting.clone(),
+            atlas_locations: prepared.atlas.locations.clone(),
+            texture_alpha: texture_alpha(&frame.scene),
             key: frame.scene_key,
             vertex_buffer: create_buffer_init(
                 device,
                 "sh3d GPU 3D triangle vertices",
                 &nonempty_slice(&prepared.vertices, GpuVertex::zeroed()),
-                wgpu::BufferUsages::VERTEX,
+                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             ),
             background_index_buffer: create_buffer_init(
                 device,
@@ -1340,7 +1725,255 @@ fn prepare_geometry(
     lighting: &RasterLightingRig,
     limits: wgpu::Limits,
 ) -> Result<PreparedGeometry, String> {
-    let atlas = build_atlas(&scene.textures, limits.max_texture_dimension_2d)?;
+    let atlas = build_scene_atlas(scene, &limits)?;
+    prepare_geometry_with_atlas(
+        scene,
+        lighting,
+        limits,
+        atlas,
+        &texture_alpha(scene),
+        &scene.textures,
+    )
+}
+
+/// Reuse the atlas, index buffers and all unaffected vertex ranges for appearance
+/// or geometry edits that retain the scene's triangle layout.
+fn patch_geometry(
+    queue: &wgpu::Queue,
+    geometry: &mut GpuGeometry,
+    frame: &Gpu3dFrame,
+    limits: wgpu::Limits,
+) -> Result<bool, String> {
+    let before = &geometry.scene;
+    let after = &frame.scene;
+    if color_texture_indices(after).any(|index| {
+        geometry
+            .atlas_locations
+            .get(index)
+            .is_none_or(|location| location.width == 0)
+    }) {
+        // An appearance edit can start using a previously technical-only map.
+        // Upload that image before applying its new UV binding.
+        return Ok(false);
+    }
+    // Architecture changes also replace cached trace geometry and its view indices.
+    // Furniture-only edits retain the existing fast transform path above.
+    if before.triangle_groups != after.triangle_groups
+        || before.triangle_groups.is_empty()
+        || before.triangles.len() != after.triangles.len()
+        || before.textures != after.textures
+        || before.background_triangles != after.background_triangles
+        || before.line_segments != after.line_segments
+        || geometry.lighting != RasterLightingRig::from_scene(&frame.graph)
+    {
+        return Ok(false);
+    }
+    let mut patches = Vec::new();
+    // Bindings emitted by the raster projection are ordered by triangle key.
+    // An external producer may not follow that convention; use the general
+    // upload path in that case rather than silently omitting its bindings.
+    for scene in [before, after] {
+        if !scene
+            .texture_bindings
+            .windows(2)
+            .all(|p| p[0].triangle_key <= p[1].triangle_key)
+            || !scene
+                .material_bindings
+                .windows(2)
+                .all(|p| p[0].triangle_key <= p[1].triangle_key)
+        {
+            return Ok(false);
+        }
+    }
+    let mut covered = 0;
+    for group in &after.triangle_groups {
+        if group.first_triangle != covered {
+            return Ok(false);
+        }
+        covered += group.triangle_count;
+        let old = &before.triangles[group.first_triangle..covered];
+        let new = &after.triangles[group.first_triangle..covered];
+        if new.is_empty() {
+            continue;
+        }
+        if old.first().unwrap().key != new.first().unwrap().key
+            || old.last().unwrap().key != new.last().unwrap().key
+        {
+            return Ok(false);
+        }
+        let first_key = new.first().unwrap().key;
+        let last_key = new.last().unwrap().key;
+        let texture_slice = |scene: &RasterScene| {
+            let first = scene
+                .texture_bindings
+                .partition_point(|b| b.triangle_key < first_key);
+            let end = scene
+                .texture_bindings
+                .partition_point(|b| b.triangle_key <= last_key);
+            first..end
+        };
+        let material_slice = |scene: &RasterScene| {
+            let first = scene
+                .material_bindings
+                .partition_point(|b| b.triangle_key < first_key);
+            let end = scene
+                .material_bindings
+                .partition_point(|b| b.triangle_key <= last_key);
+            first..end
+        };
+        let textures = &after.texture_bindings[texture_slice(after)];
+        let materials = &after.material_bindings[material_slice(after)];
+        let first_vertex = (after.background_triangles.len() + group.first_triangle) * 3;
+        let overridden = geometry
+            .furniture
+            .iter()
+            .any(|range| range.first_vertex == first_vertex && range.state_overridden);
+        if !overridden
+            && old == new
+            && before.texture_bindings[texture_slice(before)] == *textures
+            && before.material_bindings[material_slice(before)] == *materials
+        {
+            continue;
+        }
+        if !geometry
+            .furniture
+            .iter()
+            .any(|range| range.first_vertex == first_vertex)
+        {
+            return Ok(false);
+        }
+        let subset = RasterScene {
+            triangles: new.to_vec(),
+            texture_bindings: textures.to_vec(),
+            material_bindings: materials.to_vec(),
+            ..RasterScene::default()
+        };
+        let mut prepared = prepare_geometry_with_atlas(
+            &subset,
+            &geometry.lighting,
+            limits.clone(),
+            AtlasImage {
+                width: geometry.atlas_size[0],
+                height: geometry.atlas_size[1],
+                layers: geometry._atlas_texture.depth_or_array_layers(),
+                rgba: Vec::new(),
+                locations: geometry.atlas_locations.clone(),
+            },
+            &geometry.texture_alpha,
+            &after.textures,
+        )?;
+        let end_vertex = first_vertex + prepared.vertices.len();
+        let old_transparent = geometry
+            .transparent_triangles
+            .iter()
+            .filter(|triangle| (first_vertex..end_vertex).contains(&(triangle.indices[0] as usize)))
+            .map(|triangle| triangle.indices[0] - first_vertex as u32)
+            .collect::<Vec<_>>();
+        if old_transparent
+            != prepared
+                .transparent_triangles
+                .iter()
+                .map(|triangle| triangle.indices[0])
+                .collect::<Vec<_>>()
+        {
+            return Ok(false);
+        }
+        if let Some(range) = geometry
+            .furniture
+            .iter()
+            .find(|range| range.first_vertex == first_vertex)
+        {
+            for vertex in &mut prepared.vertices {
+                vertex.object_index = range.object_index;
+            }
+        }
+        patches.push((first_vertex, prepared));
+    }
+    if covered != after.triangles.len() {
+        return Ok(false);
+    }
+    // Overridden ranges are included even when the two raster snapshots match:
+    // an undo may restore the snapshot after intervening material/position edits.
+    for (first_vertex, prepared) in &patches {
+        queue.write_buffer(
+            &geometry.vertex_buffer,
+            (first_vertex * std::mem::size_of::<GpuVertex>()) as u64,
+            bytemuck::cast_slice(&prepared.vertices),
+        );
+        for triangle in &prepared.transparent_triangles {
+            let first = triangle.indices[0] + *first_vertex as u32;
+            if let Some(old) = geometry
+                .transparent_triangles
+                .iter_mut()
+                .find(|old| old.indices[0] == first)
+            {
+                old.center_world = triangle.center_world;
+            }
+        }
+        for range in &mut geometry.furniture {
+            if range.first_vertex == *first_vertex {
+                range.vertices.clone_from(&prepared.vertices);
+            }
+        }
+    }
+    for range in &mut geometry.furniture {
+        if let Some(placement) = furniture_placement(frame, &range.id) {
+            range.base_placement = placement;
+            range.placement = placement;
+            range.instance = frame
+                .furniture_models
+                .instances
+                .iter()
+                .find(|instance| instance.source_id == range.id)
+                .cloned();
+            range.state_overridden = false;
+        }
+    }
+    queue.write_buffer(
+        &geometry.object_transform_buffer,
+        0,
+        bytemuck::cast_slice(&vec![
+            GpuObjectTransform::new(Mat4::IDENTITY);
+            geometry.furniture.len() + 1
+        ]),
+    );
+    geometry.scene = Arc::clone(after);
+    geometry.last_transparency_view_bits = None;
+    geometry.last_wall_view = None;
+    if std::env::var_os("SH3D_FRAME_PROFILE").is_some() {
+        eprintln!(
+            "SH3D_GPU3D_PATCH groups={} vertices={}",
+            patches.len(),
+            patches
+                .iter()
+                .map(|(_, prepared)| prepared.vertices.len())
+                .sum::<usize>()
+        );
+    }
+    Ok(true)
+}
+
+fn texture_alpha(scene: &RasterScene) -> Vec<bool> {
+    scene
+        .textures
+        .iter()
+        .map(|texture| {
+            texture
+                .rgba
+                .chunks_exact(4)
+                .any(|pixel| pixel[3] < sh3d_render::OPAQUE_TEXTURE_ALPHA)
+        })
+        .collect()
+}
+
+fn prepare_geometry_with_atlas(
+    scene: &RasterScene,
+    lighting: &RasterLightingRig,
+    _limits: wgpu::Limits,
+    atlas: AtlasImage,
+    texture_alpha: &[bool],
+    source_textures: &[RasterTexture],
+) -> Result<PreparedGeometry, String> {
     let texture_bindings = scene
         .texture_bindings
         .iter()
@@ -1351,16 +1984,6 @@ fn prepare_geometry(
         .iter()
         .map(|binding| (binding.triangle_key, binding))
         .collect::<BTreeMap<_, _>>();
-    let texture_alpha = scene
-        .textures
-        .iter()
-        .map(|texture| {
-            texture
-                .rgba
-                .chunks_exact(4)
-                .any(|pixel| pixel[3] != u8::MAX)
-        })
-        .collect::<Vec<_>>();
     let mut vertices = Vec::with_capacity(
         scene
             .triangles
@@ -1384,6 +2007,8 @@ fn prepare_geometry(
                 texture_rect,
                 barycentric: barycentric(index),
                 flags: [f32::from(triangle.texture_index.is_some()), 1.0, 0.0, 0.0],
+                object_index: 0,
+                texture_layer: texture_layer(triangle.texture_index, &atlas.locations),
             });
         }
         background_indices.extend([first, first + 1, first + 2]);
@@ -1397,6 +2022,8 @@ fn prepare_geometry(
         let texture_index = binding.map(|binding| binding.texture_index);
         let texture_rect = texture_rect(texture_index, &atlas.locations);
         let material = material.copied().unwrap_or(RasterMaterialBinding {
+            base_color_encoding: Default::default(),
+            optical_surface: None,
             triangle_key: triangle.key,
             ambient_rgb: triangle.color.truncate(),
             specular_rgb: Vec3::ZERO,
@@ -1408,7 +2035,10 @@ fn prepare_geometry(
             metallic_texture_index: None,
             occlusion_texture_index: None,
             emissive_texture_index: None,
+            emissive_color_linear: None,
             opacity_texture_index: None,
+            height_texture_index: None,
+            thin_translucent: false,
         });
         for (index, vertex) in triangle.vertices.iter().enumerate() {
             vertices.push(GpuVertex {
@@ -1434,11 +2064,23 @@ fn prepare_geometry(
                 texture_rect,
                 barycentric: barycentric(index),
                 flags: [f32::from(texture_index.is_some()), 0.0, 1.0, 0.0],
+                object_index: 0,
+                texture_layer: texture_layer(texture_index, &atlas.locations),
             });
         }
         let indices = [first, first + 1, first + 2];
-        let transparent =
-            triangle.color.w < 1.0 || texture_index.is_some_and(|index| texture_alpha[index]);
+        let transparent = triangle.color.w < 1.0
+            || binding.is_some_and(|binding| {
+                texture_alpha[binding.texture_index]
+                    && !source_textures
+                        .get(binding.texture_index)
+                        .is_some_and(|texture| {
+                            sh3d_render::texture_region_is_opaque(
+                                texture,
+                                binding.texture_coordinates,
+                            )
+                        })
+            });
         if transparent {
             transparent_triangles.push(TransparentTriangle {
                 indices,
@@ -1470,6 +2112,8 @@ fn prepare_geometry(
                 texture_rect,
                 barycentric: [0.0; 3],
                 flags: [f32::from(line.texture_index.is_some()), 0.0, 0.0, 1.0],
+                object_index: 0,
+                texture_layer: texture_layer(line.texture_index, &atlas.locations),
             });
         }
         let indices = [first, first + 1];
@@ -1649,11 +2293,69 @@ fn requested_msaa_samples() -> u32 {
         .unwrap_or(DEFAULT_MSAA_SAMPLES)
 }
 
+fn color_texture_indices(scene: &RasterScene) -> impl Iterator<Item = usize> + '_ {
+    scene
+        .texture_bindings
+        .iter()
+        .map(|binding| binding.texture_index)
+        .chain(
+            scene
+                .line_segments
+                .iter()
+                .filter_map(|line| line.texture_index),
+        )
+        .chain(
+            scene
+                .background_triangles
+                .iter()
+                .filter_map(|triangle| triangle.texture_index),
+        )
+}
+
+fn build_scene_atlas(scene: &RasterScene, limits: &wgpu::Limits) -> Result<AtlasImage, String> {
+    // This shader samples color only. Normal and metallic/roughness maps stay
+    // in the scene for Unreal and photo rendering, without using atlas space.
+    let indices = color_texture_indices(scene).collect::<std::collections::BTreeSet<_>>();
+    let textures = indices
+        .iter()
+        .map(|&index| {
+            scene
+                .textures
+                .get(index)
+                .ok_or_else(|| format!("missing color texture {index}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut atlas = build_atlas_refs(
+        &textures,
+        limits.max_texture_dimension_2d,
+        limits.max_texture_array_layers,
+    )?;
+    let mut locations = vec![AtlasLocation::default(); scene.textures.len()];
+    for (index, location) in indices.into_iter().zip(&atlas.locations) {
+        locations[index] = *location;
+    }
+    atlas.locations = locations;
+    Ok(atlas)
+}
+
+#[cfg(test)]
 fn build_atlas(textures: &[RasterTexture], max_dimension: u32) -> Result<AtlasImage, String> {
+    build_atlas_refs(&textures.iter().collect::<Vec<_>>(), max_dimension, 256)
+}
+
+fn build_atlas_refs(
+    textures: &[&RasterTexture],
+    max_dimension: u32,
+    max_layers: u32,
+) -> Result<AtlasImage, String> {
+    if max_dimension == 0 || max_layers == 0 {
+        return Err("GPU has no texture array capacity".into());
+    }
     if textures.is_empty() {
         return Ok(AtlasImage {
             width: 1,
             height: 1,
+            layers: 1,
             rgba: vec![u8::MAX; 4],
             locations: Vec::new(),
         });
@@ -1673,57 +2375,110 @@ fn build_atlas(textures: &[RasterTexture], max_dimension: u32) -> Result<AtlasIm
             ));
         }
     }
-    let mut order = (0..textures.len()).collect::<Vec<_>>();
-    order.sort_by_key(|index| std::cmp::Reverse(textures[*index].height));
-    let widest = textures
+    // Separate imports may carry identical pixels under different content keys.
+    // Hash once, then compare bytes so a hash collision cannot alias materials.
+    use std::hash::{Hash, Hasher};
+    let mut unique: Vec<&RasterTexture> = Vec::new();
+    let mut buckets: BTreeMap<(u32, u32, u64), Vec<usize>> = BTreeMap::new();
+    let mut remap = Vec::with_capacity(textures.len());
+    for texture in textures {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        texture.rgba.hash(&mut hash);
+        let bucket = buckets
+            .entry((texture.width, texture.height, hash.finish()))
+            .or_default();
+        let index = bucket
+            .iter()
+            .copied()
+            .find(|&index| unique[index].rgba == texture.rgba)
+            .unwrap_or_else(|| {
+                let index = unique.len();
+                unique.push(texture);
+                bucket.push(index);
+                index
+            });
+        remap.push(index);
+    }
+    let mut order = (0..unique.len()).collect::<Vec<_>>();
+    order.sort_by_key(|&index| std::cmp::Reverse((unique[index].height, unique[index].width)));
+    let widest = unique
         .iter()
         .map(|texture| texture.width + 2)
         .max()
         .unwrap_or(1);
-    let area = textures.iter().fold(0_u64, |sum, texture| {
+    let area = unique.iter().fold(0_u64, |sum, texture| {
         sum.saturating_add(u64::from(texture.width + 2) * u64::from(texture.height + 2))
     });
     let estimate = (area as f64).sqrt().ceil() as u32;
-    let mut atlas_width = widest.max(estimate).next_power_of_two().min(max_dimension);
-    loop {
-        if let Some((height, locations)) = shelf_pack(textures, &order, atlas_width)
-            && height <= max_dimension
-        {
-            let atlas_height = height.max(1).next_power_of_two();
-            if atlas_height <= max_dimension {
-                let mut rgba = vec![0_u8; atlas_width as usize * atlas_height as usize * 4];
-                for (texture, location) in textures.iter().zip(&locations) {
-                    copy_texture_with_wrap_padding(texture, *location, atlas_width, &mut rgba);
-                }
-                return Ok(AtlasImage {
-                    width: atlas_width,
-                    height: atlas_height,
-                    rgba,
-                    locations,
-                });
-            }
-        }
-        if atlas_width >= max_dimension {
-            return Err("scene textures don't fit in one GPU atlas".to_owned());
-        }
-        atlas_width = atlas_width.saturating_mul(2).min(max_dimension);
+    let mut widths = vec![
+        widest,
+        widest.max(estimate).min(max_dimension),
+        max_dimension,
+    ];
+    let mut width = widest.next_power_of_two();
+    while width < max_dimension {
+        widths.push(width);
+        width = width.saturating_mul(2);
     }
+    widths.sort_unstable();
+    widths.dedup();
+    // Exact page extents avoid turning each padded 4096px map into an 8192px
+    // allocation. Pick the smallest array; no source texture is resampled.
+    let packed = widths
+        .into_iter()
+        .filter_map(|width| shelf_pack(&unique, &order, width, max_dimension, max_layers))
+        .min_by_key(|(width, height, layers, _)| {
+            (
+                u64::from(*width) * u64::from(*height) * u64::from(*layers),
+                *layers,
+            )
+        })
+        .ok_or_else(|| format!("scene textures exceed the GPU's {max_layers} atlas pages"))?;
+    let (width, height, layers, locations) = packed;
+    let length = usize::try_from(u64::from(width) * u64::from(height) * u64::from(layers) * 4)
+        .map_err(|_| "GPU texture array is too large for host memory")?;
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(length)
+        .map_err(|_| "not enough host memory to upload GPU texture pages")?;
+    rgba.resize(length, 0_u8);
+    let page_bytes = width as usize * height as usize * 4;
+    for (texture, location) in unique.iter().zip(&locations) {
+        let start = location.layer as usize * page_bytes;
+        copy_texture_with_wrap_padding(
+            texture,
+            *location,
+            width,
+            &mut rgba[start..start + page_bytes],
+        );
+    }
+    Ok(AtlasImage {
+        width,
+        height,
+        layers,
+        rgba,
+        locations: remap.into_iter().map(|index| locations[index]).collect(),
+    })
 }
 
 fn shelf_pack(
-    textures: &[RasterTexture],
+    textures: &[&RasterTexture],
     order: &[usize],
     atlas_width: u32,
-) -> Option<(u32, Vec<AtlasLocation>)> {
+    max_height: u32,
+    max_layers: u32,
+) -> Option<(u32, u32, u32, Vec<AtlasLocation>)> {
     let mut locations = vec![AtlasLocation::default(); textures.len()];
     let mut x = 0_u32;
     let mut y = 0_u32;
     let mut row_height = 0_u32;
+    let mut layer = 0_u32;
+    let mut used_width = 1_u32;
+    let mut used_height = 1_u32;
     for index in order {
         let texture = &textures[*index];
         let width = texture.width + 2;
         let height = texture.height + 2;
-        if width > atlas_width {
+        if width > atlas_width || height > max_height {
             return None;
         }
         if x > 0 && x + width > atlas_width {
@@ -1731,16 +2486,28 @@ fn shelf_pack(
             x = 0;
             row_height = 0;
         }
+        if y.saturating_add(height) > max_height {
+            layer += 1;
+            if layer >= max_layers {
+                return None;
+            }
+            x = 0;
+            y = 0;
+            row_height = 0;
+        }
         locations[*index] = AtlasLocation {
             origin_x: x + 1,
             origin_y: y + 1,
             width: texture.width,
             height: texture.height,
+            layer,
         };
         x += width;
         row_height = row_height.max(height);
+        used_width = used_width.max(x);
+        used_height = used_height.max(y + height);
     }
-    Some((y.saturating_add(row_height), locations))
+    Some((used_width, used_height, layer + 1, locations))
 }
 
 fn copy_texture_with_wrap_padding(
@@ -1760,6 +2527,10 @@ fn copy_texture_with_wrap_padding(
             atlas[destination..destination + 4].copy_from_slice(&texture.rgba[source..source + 4]);
         }
     }
+}
+
+fn texture_layer(texture_index: Option<usize>, locations: &[AtlasLocation]) -> u32 {
+    texture_index.map_or(0, |index| locations[index].layer)
 }
 
 fn texture_rect(texture_index: Option<usize>, locations: &[AtlasLocation]) -> [f32; 4] {
@@ -1820,7 +2591,7 @@ fn create_scene_pipeline(
     sample_count: u32,
     label: &'static str,
 ) -> wgpu::RenderPipeline {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
+    const ATTRIBUTES: [wgpu::VertexAttribute; 12] = wgpu::vertex_attr_array![
         0 => Float32x3,
         1 => Float32x3,
         2 => Float32x2,
@@ -1830,7 +2601,9 @@ fn create_scene_pipeline(
         6 => Float32x4,
         7 => Float32x4,
         8 => Float32x3,
-        9 => Float32x4
+        9 => Float32x4,
+        10 => Uint32,
+        11 => Uint32
     ];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -1934,10 +2707,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn back_face_normals_invalidate_appearance_when_mirroring_preserves_cull_face() {
+        struct PanelResolver;
+        impl sh3d_scene::ModelContentResolver for PanelResolver {
+            fn resolve_model(&self, _: &str) -> Result<sh3d_scene::ResolvedModelContent, String> {
+                Ok(sh3d_scene::ResolvedModelContent::new(
+                    "panel.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec(),
+                    Default::default(), 42,
+                ))
+            }
+        }
+        let mut home = sh3d_core::Home::default();
+        let mut piece = sh3d_core::HomePieceOfFurniture::new("panel", "Panel", 80., 40., 60.);
+        piece.model = Some(sh3d_core::ContentProperty("panel.obj".into()));
+        home.furniture.push(piece);
+        let before = sh3d_scene::project_furniture_models(
+            &home, &PanelResolver, &sh3d_scene::FurnitureModelOptions::default(),
+        );
+        home.furniture[0].model_mirrored = true;
+        home.furniture[0].back_face_shown = true;
+        let after = sh3d_scene::project_furniture_models(
+            &home, &PanelResolver, &sh3d_scene::FurnitureModelOptions::default(),
+        );
+        assert_eq!(before.instances[0].cull_face, after.instances[0].cull_face);
+        assert!(!same_furniture_appearance(&before.instances[0], &after.instances[0], false),
+            "retained vertices cannot reuse normals from the opposite authored side");
+    }
+
+    #[test]
     fn oversized_geometry_is_rejected_before_wgpu_buffer_creation() {
         let error =
             checked_buffer_size::<GpuVertex>(2_089_884, 256 * 1024 * 1024, "vertices").unwrap_err();
-        assert!(error.contains("292583760"), "{error}");
+        assert!(
+            error.contains(&(2_089_884_u64 * std::mem::size_of::<GpuVertex>() as u64).to_string()),
+            "{error}"
+        );
         assert!(error.contains("268435456"), "{error}");
     }
 
@@ -1977,6 +2781,115 @@ mod tests {
     fn atlas_rejects_invalid_texture_storage() {
         let error = build_atlas(&[texture(2, 2, vec![0; 4])], 64).unwrap_err();
         assert!(error.contains("invalid dimensions"));
+    }
+
+    #[test]
+    fn generated_pbr_maps_do_not_overflow_the_color_atlas() {
+        let mut scene = RasterScene::default();
+        // Scaled-down version of two 4096px maps with an 8192px device limit.
+        scene.textures = vec![
+            texture(4, 4, vec![255; 4 * 4 * 4]),
+            texture(4, 4, vec![128; 4 * 4 * 4]),
+        ];
+        scene
+            .texture_bindings
+            .push(sh3d_render::RasterTextureBinding {
+                triangle_key: 0,
+                texture_index: 0,
+                texture_coordinates: [glam::Vec2::ZERO; 3],
+            });
+        let lighting = RasterLightingRig {
+            ambient_rgb: Vec3::ONE,
+            directional: vec![],
+            points: vec![],
+        };
+        let prepared = prepare_geometry(
+            &scene,
+            &lighting,
+            wgpu::Limits {
+                max_texture_dimension_2d: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("unused metallic/roughness map forced CPU fallback: {e}"));
+        assert_eq!(prepared.atlas.locations[0].width, 4);
+        assert_eq!(
+            prepared.atlas.locations.len(),
+            2,
+            "source texture indices remain stable"
+        );
+        assert_eq!(prepared.atlas.locations[1].width, 0);
+    }
+
+    #[test]
+    fn multiple_furniture_color_maps_keep_gpu_rendering() {
+        let mut scene = RasterScene::default();
+        // Two separately imported 4K color maps, scaled to an 8px device limit.
+        // Both fit individually; padding prevents them sharing a single image.
+        scene.textures = vec![texture(4, 4, vec![255; 64]), texture(4, 4, vec![128; 64])];
+        for texture_index in 0..2 {
+            scene
+                .texture_bindings
+                .push(sh3d_render::RasterTextureBinding {
+                    triangle_key: texture_index as u64,
+                    texture_index,
+                    texture_coordinates: [glam::Vec2::ZERO; 3],
+                });
+        }
+        let lighting = RasterLightingRig {
+            ambient_rgb: Vec3::ONE,
+            directional: vec![],
+            points: vec![],
+        };
+        let prepared = prepare_geometry(
+            &scene,
+            &lighting,
+            wgpu::Limits {
+                max_texture_dimension_2d: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("multiple imported cabinets forced CPU fallback: {e}"));
+        assert_eq!(prepared.atlas.layers, 2);
+        assert_ne!(
+            prepared.atlas.locations[0].layer,
+            prepared.atlas.locations[1].layer
+        );
+        assert_eq!([prepared.atlas.width, prepared.atlas.height], [6, 6]);
+        for location in prepared.atlas.locations {
+            assert_eq!([location.width, location.height], [4, 4]);
+        }
+    }
+
+    #[test]
+    fn atlas_pages_share_identical_pixels_and_preserve_distinct_maps() {
+        let textures = [
+            texture(4, 4, vec![255; 64]),
+            texture(4, 4, vec![128; 64]),
+            texture(4, 4, vec![255; 64]),
+        ];
+        let refs = textures.iter().collect::<Vec<_>>();
+        let atlas = build_atlas_refs(&refs, 8, 2).unwrap();
+        assert_eq!(atlas.layers, 2);
+        assert_eq!(atlas.locations[0], atlas.locations[2]);
+        for (texture, location) in textures.iter().zip(&atlas.locations) {
+            for y in 0..texture.height {
+                for x in 0..texture.width {
+                    let offset = (((location.layer * atlas.height + location.origin_y + y)
+                        * atlas.width
+                        + location.origin_x
+                        + x)
+                        * 4) as usize;
+                    let original = ((y * texture.width + x) * 4) as usize;
+                    assert_eq!(
+                        &atlas.rgba[offset..offset + 4],
+                        &texture.rgba[original..original + 4]
+                    );
+                }
+            }
+        }
+        let error = build_atlas_refs(&refs, 8, 1).unwrap_err();
+        assert!(error.contains("1 atlas pages"), "{error}");
     }
 
     #[test]
@@ -2022,9 +2935,468 @@ mod tests {
     }
 
     #[test]
+    fn wall_views_reuse_gpu_resources_and_restore_the_original_image() {
+        fn block_on<F: std::future::Future>(future: F) -> F::Output {
+            struct WakeThread(std::thread::Thread);
+            impl std::task::Wake for WakeThread {
+                fn wake(self: Arc<Self>) {
+                    self.0.unpark();
+                }
+            }
+            let waker = std::task::Waker::from(Arc::new(WakeThread(std::thread::current())));
+            let mut context = std::task::Context::from_waker(&waker);
+            let mut future = std::pin::pin!(future);
+            loop {
+                match future.as_mut().poll(&mut context) {
+                    std::task::Poll::Ready(value) => return value,
+                    std::task::Poll::Pending => std::thread::park(),
+                }
+            }
+        }
+        use sh3d_render::wall_view::{WallViewMode, WallViewTopology};
+        let project = std::env::var_os("SH3D_WALL_VIEW_CHECK_HOME");
+        let mut home = if let Some(path) = &project {
+            sh3d_io::read_home(std::fs::File::open(path).unwrap())
+                .unwrap()
+                .home
+        } else {
+            sh3d_io::read_home_xml(
+                &br#"<home wallHeight='260'>
+              <wall id='front' xStart='0' yStart='0' xEnd='400' yEnd='0' thickness='20'/>
+              <wall id='right' xStart='400' yStart='0' xEnd='400' yEnd='300' thickness='20'/>
+              <wall id='back' xStart='400' yStart='300' xEnd='0' yEnd='300' thickness='20'/>
+              <wall id='left' xStart='0' yStart='300' xEnd='0' yEnd='0' thickness='20'/>
+              <wall id='partition' xStart='200' yStart='0' xEnd='200' yEnd='300' thickness='10'/>
+            </home>"#[..],
+            )
+            .unwrap()
+            .home
+        };
+        home.environment.walls_alpha = 0.;
+        let graph = Arc::new(SceneGraph::from_home(&home));
+        let resolver = project
+            .as_ref()
+            .map(sh3d_scene::Sh3dArchiveModelResolver::new);
+        let models = Arc::new(
+            resolver
+                .as_ref()
+                .map(|resolver| {
+                    sh3d_scene::project_furniture_models(&home, resolver, &Default::default())
+                })
+                .unwrap_or_default(),
+        );
+        let surfaces = resolver.as_ref().map(|resolver| {
+            sh3d_scene::project_surface_textures(&home, &graph, resolver, &Default::default())
+        });
+        let scene = Arc::new(if let Some(surfaces) = surfaces {
+            RasterScene::from_scene_with_surface_textures(&graph, &models, &surfaces)
+        } else {
+            RasterScene::from_scene(&graph, &models)
+        });
+        let state = Arc::new(FurnitureSceneState::project(
+            &home, &graph, &models, None, false,
+        ));
+        let placements = Arc::new(
+            models
+                .instances
+                .iter()
+                .map(|instance| (instance.source_id.clone(), instance.placement))
+                .collect(),
+        );
+        let topology = WallViewTopology::new(&graph);
+        let minimum = home
+            .walls
+            .iter()
+            .flat_map(|wall| {
+                [
+                    Vec3::new(wall.x_start, 0., wall.y_start),
+                    Vec3::new(wall.x_end, 0., wall.y_end),
+                ]
+            })
+            .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+        let maximum = home
+            .walls
+            .iter()
+            .flat_map(|wall| {
+                [
+                    Vec3::new(wall.x_start, 260., wall.y_start),
+                    Vec3::new(wall.x_end, 260., wall.y_end),
+                ]
+            })
+            .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+        let center = (minimum + maximum) * 0.5;
+        let radius = (maximum - minimum).length().max(500.);
+        let eye = center + Vec3::new(0.65 * radius, 0.85 * radius, 0.76 * radius);
+        let mut frame = Gpu3dFrame {
+            wall_view: Default::default(),
+            furniture_models: Arc::clone(&models),
+            base_furniture_models: models,
+            base_furniture_placements: placements,
+            furniture_state: state,
+            scene,
+            graph,
+            scene_key: [1; 7],
+            camera: RasterCamera::new(
+                glam::camera::rh::view::look_at_mat4(eye, center, Vec3::Y),
+                0.9,
+            ),
+            drawing_mode: SceneDrawingMode::Fill,
+            clear_color: Vec4::new(0.78, 0.86, 0.94, 1.),
+            activity: "wall view test",
+        };
+        let instance = wgpu::Instance::default();
+        let adapter =
+            block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .unwrap();
+        let mut renderer = GpuRenderer::new_with_sample_count(&device, OFFSCREEN_FORMAT, 1);
+        let size = if project.is_some() {
+            [1280, 960]
+        } else {
+            [128, 128]
+        };
+        let original = renderer.render_rgba(&device, &queue, &frame, size).unwrap();
+        let vertex_buffer = renderer.geometry.as_ref().unwrap().vertex_buffer.clone();
+        let atlas = renderer.geometry.as_ref().unwrap()._atlas_texture.clone();
+        let transforms = renderer
+            .geometry
+            .as_ref()
+            .unwrap()
+            .object_transform_buffer
+            .clone();
+        let mut previous = original.clone();
+        let output = std::env::var_os("SH3D_WALL_VIEW_CHECK_OUTPUT").map(std::path::PathBuf::from);
+        if let Some(output) = &output {
+            std::fs::create_dir_all(output).unwrap();
+        }
+        for mode in [
+            WallViewMode::Full,
+            WallViewMode::Down,
+            WallViewMode::Cutaway,
+            WallViewMode::Full,
+        ] {
+            frame.wall_view =
+                topology.state(mode, home.selected_level_id.as_ref(), eye, &frame.wall_view);
+            let started = Instant::now();
+            let pixels = renderer.render_rgba(&device, &queue, &frame, size).unwrap();
+            eprintln!(
+                "WALL_VIEW {:?} render_readback_ms={:.3} triangles={}",
+                mode,
+                started.elapsed().as_secs_f64() * 1000.,
+                frame.scene.triangles.len()
+            );
+            if mode == WallViewMode::Full {
+                assert_eq!(pixels, original);
+            } else {
+                assert_ne!(pixels, previous);
+            }
+            assert_eq!(
+                vertex_buffer,
+                renderer.geometry.as_ref().unwrap().vertex_buffer
+            );
+            assert_eq!(atlas, renderer.geometry.as_ref().unwrap()._atlas_texture);
+            assert_eq!(
+                transforms,
+                renderer.geometry.as_ref().unwrap().object_transform_buffer
+            );
+            if let Some(output) = &output {
+                image::save_buffer(
+                    output.join(format!("gpu-{}.png", mode.label().to_lowercase())),
+                    &pixels,
+                    size[0],
+                    size[1],
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+            previous = pixels;
+        }
+        let started = Instant::now();
+        for step in 0..72 {
+            let angle = step as f32 * std::f32::consts::TAU / 72.;
+            let eye = center + Vec3::new(angle.sin() * radius, 0.85 * radius, angle.cos() * radius);
+            frame.camera.world_to_view = glam::camera::rh::view::look_at_mat4(eye, center, Vec3::Y);
+            frame.wall_view = topology.state(
+                WallViewMode::Cutaway,
+                home.selected_level_id.as_ref(),
+                eye,
+                &frame.wall_view,
+            );
+            renderer.render_rgba(&device, &queue, &frame, size).unwrap();
+            assert_eq!(
+                vertex_buffer,
+                renderer.geometry.as_ref().unwrap().vertex_buffer
+            );
+        }
+        eprintln!(
+            "WALL_VIEW orbit_72_frames_mean_render_readback_ms={:.3}",
+            started.elapsed().as_secs_f64() * 1000. / 72.
+        );
+    }
+
+    #[test]
+    fn furniture_updates_match_fresh_gpu_output_and_keep_buffers() {
+        fn block_on<F: std::future::Future>(future: F) -> F::Output {
+            struct WakeThread(std::thread::Thread);
+            impl std::task::Wake for WakeThread {
+                fn wake(self: Arc<Self>) {
+                    self.0.unpark();
+                }
+            }
+            let waker = std::task::Waker::from(Arc::new(WakeThread(std::thread::current())));
+            let mut context = std::task::Context::from_waker(&waker);
+            let mut future = std::pin::pin!(future);
+            loop {
+                match future.as_mut().poll(&mut context) {
+                    std::task::Poll::Ready(value) => return value,
+                    std::task::Poll::Pending => std::thread::park(),
+                }
+            }
+        }
+        let instance = wgpu::Instance::default();
+        let adapter =
+            block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let (device, queue) =
+            block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let mut home = sh3d_core::Home::default();
+        home.furniture.push(sh3d_core::HomePieceOfFurniture::new(
+            "chair", "Chair", 1.0, 1.0, 1.0,
+        ));
+        let graph = Arc::new(SceneGraph::from_home(&home));
+        let state = Arc::new(FurnitureSceneState::project(
+            &home,
+            &graph,
+            &sh3d_scene::SceneFurnitureModels::default(),
+            None,
+            false,
+        ));
+        let base = state.objects[0].transform.matrix();
+        let scene = Arc::new(RasterScene {
+            triangles: vec![sh3d_render::RasterTriangle {
+                key: 1,
+                color: Vec4::ONE,
+                cull_face: RasterCullFace::None,
+                vertices: [
+                    Vec3::new(-0.8, -0.5, -3.0),
+                    Vec3::new(0.0, 0.8, -3.0),
+                    Vec3::new(0.8, -0.5, -3.0),
+                ]
+                .map(|position_world_cm| sh3d_render::RasterVertex {
+                    position_world_cm,
+                    normal_world: Vec3::Z,
+                }),
+            }],
+            triangle_groups: vec![sh3d_render::RasterTriangleGroup {
+                group: sh3d_render::raster_group_id(&"chair".into()),
+                first_triangle: 0,
+                triangle_count: 1,
+            }],
+            ..RasterScene::default()
+        });
+        let mut frame = Gpu3dFrame {
+            wall_view: Default::default(),
+            furniture_models: Arc::default(),
+            base_furniture_models: Arc::default(),
+            base_furniture_placements: Arc::new(BTreeMap::from([("chair".into(), base)])),
+            scene_key: [1; 7],
+            scene,
+            graph,
+            furniture_state: state,
+            camera: RasterCamera::new(Mat4::IDENTITY, 1.0),
+            drawing_mode: SceneDrawingMode::Fill,
+            clear_color: Vec4::new(0.1, 0.2, 0.3, 1.0),
+            activity: "test",
+        };
+        let mut renderer = GpuRenderer::new_with_sample_count(&device, OFFSCREEN_FORMAT, 1);
+        let initial = renderer
+            .render_rgba(&device, &queue, &frame, [96, 96])
+            .unwrap();
+        let vertices = renderer.geometry.as_ref().unwrap().vertex_buffer.clone();
+        let atlas = renderer.geometry.as_ref().unwrap()._atlas_texture.clone();
+        frame.camera.projection_offset = [0.25, -0.25];
+        let shifted = renderer.render_rgba(&device, &queue, &frame, [96, 96]).unwrap();
+        let centroid = |rgba: &[u8]| {
+            let mut count = 0_u32;
+            let mut sum = [0.0_f32; 2];
+            for (index, pixel) in rgba.chunks_exact(4).enumerate() {
+                if u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2]) > 500 {
+                    count += 1;
+                    sum[0] += (index % 96) as f32;
+                    sum[1] += (index / 96) as f32;
+                }
+            }
+            assert!(count > 100);
+            (count, sum.map(|value| value / count as f32))
+        };
+        let (initial_count, initial_center) = centroid(&initial);
+        let (shifted_count, shifted_center) = centroid(&shifted);
+        assert_eq!(initial_count, shifted_count);
+        for axis in 0..2 {
+            assert!((shifted_center[axis] - initial_center[axis] + 12.0).abs() < 0.05);
+        }
+        assert_eq!(vertices, renderer.geometry.as_ref().unwrap().vertex_buffer);
+        frame.camera.projection_offset = [0.0; 2];
+        assert_eq!(initial, renderer.render_rgba(&device, &queue, &frame, [96, 96]).unwrap());
+        Arc::make_mut(&mut frame.furniture_state).objects[0]
+            .transform
+            .translation_cm
+            .x += 0.7;
+        frame.scene_key[0] += 1;
+        let moved = renderer
+            .render_rgba(&device, &queue, &frame, [96, 96])
+            .unwrap();
+        assert_ne!(initial, moved);
+        assert_eq!(vertices, renderer.geometry.as_ref().unwrap().vertex_buffer);
+        assert_eq!(atlas, renderer.geometry.as_ref().unwrap()._atlas_texture);
+        let mut complete = (*frame.scene).clone();
+        for vertex in &mut complete.triangles[0].vertices {
+            vertex.position_world_cm.x += 0.7;
+        }
+        complete.triangles[0].color = Vec4::new(0.8, 0.1, 0.2, 1.0);
+        frame.scene = Arc::new(complete);
+        frame.scene_key[0] += 1;
+        frame.base_furniture_placements = Arc::new(BTreeMap::from([(
+            "chair".into(),
+            frame.furniture_state.objects[0].transform.matrix(),
+        )]));
+        let patched = renderer
+            .render_rgba(&device, &queue, &frame, [96, 96])
+            .unwrap();
+        assert_eq!(vertices, renderer.geometry.as_ref().unwrap().vertex_buffer);
+        assert_eq!(atlas, renderer.geometry.as_ref().unwrap()._atlas_texture);
+        let mut fresh = GpuRenderer::new_with_sample_count(&device, OFFSCREEN_FORMAT, 1);
+        assert_eq!(
+            patched,
+            fresh
+                .render_rgba(&device, &queue, &frame, [96, 96])
+                .unwrap()
+        );
+
+        struct TriangleResolver;
+        impl sh3d_scene::ModelContentResolver for TriangleResolver {
+            fn resolve_model(&self, _: &str) -> Result<sh3d_scene::ResolvedModelContent, String> {
+                let bytes = b"v -1 -1 0\nv 0 1 0\nv 1 -1 0\nf 1 2 3\n".to_vec();
+                Ok(sh3d_scene::ResolvedModelContent::new(
+                    "triangle.obj",
+                    bytes,
+                    Default::default(),
+                    42,
+                ))
+            }
+        }
+        home.furniture[0].model = Some(sh3d_core::ContentProperty("triangle.obj".into()));
+        home.furniture[0].y = -3.0;
+        let models = Arc::new(sh3d_scene::project_furniture_models(
+            &home,
+            &TriangleResolver,
+            &sh3d_scene::FurnitureModelOptions::default(),
+        ));
+        frame.graph = Arc::new(SceneGraph::from_home(&home));
+        frame.furniture_models = Arc::clone(&models);
+        frame.base_furniture_models = Arc::clone(&models);
+        frame.base_furniture_placements = Arc::new(BTreeMap::from([(
+            "chair".into(),
+            models.instances[0].placement,
+        )]));
+        frame.furniture_state = Arc::new(FurnitureSceneState::project(
+            &home,
+            &frame.graph,
+            &models,
+            None,
+            false,
+        ));
+        frame.scene =
+            Arc::new(RasterScene::furniture_instance_geometry(&models, &"chair".into()).unwrap());
+        frame.scene_key[0] += 1;
+        let mut retained = GpuRenderer::new_with_sample_count(&device, OFFSCREEN_FORMAT, 1);
+        retained
+            .render_rgba(&device, &queue, &frame, [96, 96])
+            .unwrap();
+        let vertices = retained.geometry.as_ref().unwrap().vertex_buffer.clone();
+        let atlas = retained.geometry.as_ref().unwrap()._atlas_texture.clone();
+        for step in 0..7 {
+            match step {
+                0 => home.furniture[0].color = Some(0xCC2244),
+                1 => home.furniture[0].width *= 1.4,
+                2 => home.furniture[0].model_mirrored = true,
+                3 => home.furniture[0].shininess = Some(0.8),
+                4 => {
+                    home.furniture[0].color = None;
+                    home.furniture[0].model_mirrored = false;
+                }
+                5 => home.furniture[0].materials.push(sh3d_core::HomeMaterial {
+                    name: models.assets[0].materials[0].name.clone(),
+                    key: None,
+                    color: Some(0xff449922),
+                    texture: None,
+                    shininess: Some(0.25),
+                }),
+                _ => home.furniture[0].materials.clear(),
+            }
+            frame.furniture_models = Arc::new(frame.furniture_models.with_cached_state(&home));
+            frame.scene_key[0] += 1;
+            let actual = retained
+                .render_rgba(&device, &queue, &frame, [96, 96])
+                .unwrap();
+            assert_eq!(
+                vertices,
+                retained.geometry.as_ref().unwrap().vertex_buffer,
+                "step {step}"
+            );
+            assert_eq!(
+                atlas,
+                retained.geometry.as_ref().unwrap()._atlas_texture,
+                "step {step}"
+            );
+            let mut expected = frame.clone();
+            expected.scene = Arc::new(
+                RasterScene::furniture_instance_geometry(&frame.furniture_models, &"chair".into())
+                    .unwrap(),
+            );
+            expected.base_furniture_models = Arc::clone(&frame.furniture_models);
+            expected.base_furniture_placements = Arc::new(BTreeMap::from([(
+                "chair".into(),
+                frame.furniture_models.instances[0].placement,
+            )]));
+            let mut fresh = GpuRenderer::new_with_sample_count(&device, OFFSCREEN_FORMAT, 1);
+            assert_eq!(
+                actual,
+                fresh
+                    .render_rgba(&device, &queue, &expected, [96, 96])
+                    .unwrap(),
+                "step {step}"
+            );
+        }
+        // Returning to an earlier complete snapshot must also remove any
+        // intermediate state-only material edits from the retained buffers.
+        frame.furniture_models = Arc::clone(&models);
+        frame.scene = Arc::new((*frame.scene).clone());
+        frame.scene_key[0] += 1;
+        let restored = retained
+            .render_rgba(&device, &queue, &frame, [96, 96])
+            .unwrap();
+        let mut fresh = GpuRenderer::new_with_sample_count(&device, OFFSCREEN_FORMAT, 1);
+        assert_eq!(
+            restored,
+            fresh
+                .render_rgba(&device, &queue, &frame, [96, 96])
+                .unwrap()
+        );
+        assert_eq!(vertices, retained.geometry.as_ref().unwrap().vertex_buffer);
+        assert_eq!(atlas, retained.geometry.as_ref().unwrap()._atlas_texture);
+    }
+
+    #[test]
     fn render_key_reuses_only_identical_3d_output() {
         let home = sh3d_core::Home::default();
         let mut frame = Gpu3dFrame {
+            wall_view: Default::default(),
+            furniture_models: Arc::default(),
+            base_furniture_placements: Arc::default(),
+            base_furniture_models: Arc::default(),
             scene_key: [1, 2, 3, 4, 5, 6, 7],
             scene: Arc::new(RasterScene::default()),
             graph: Arc::new(SceneGraph::from_home(&home)),

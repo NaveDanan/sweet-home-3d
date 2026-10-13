@@ -15,6 +15,7 @@ sh3d-content = { path = "../sh3d-content" }
 sh3d-core = { path = "../sh3d-core" }
 sh3d-import = { path = "../sh3d-import" }
 sh3d-scene = { path = "../sh3d-scene" }
+sh3d-terrain = { path = "../sh3d-terrain" }
 thiserror.workspace = true
 fontdb = "0.23.0"
 ttf-parser = "0.25.1"
@@ -25,6 +26,7 @@ tiny-skia = { version = "0.11.4", default-features = false, features = ["std"] }
 windows-sys = { version = "0.61.2", features = ["Win32_System_Registry"] }
 
 [dev-dependencies]
+serde_json.workspace = true
 sh3d-io = { path = "../sh3d-io" }
 tempfile = "3.23.0"
 zip.workspace = true

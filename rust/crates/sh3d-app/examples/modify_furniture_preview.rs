@@ -275,6 +275,7 @@ fn kitchen_preview_model() -> MaterialsPreviewModel {
             for indices in [[face[0], face[1], face[2]], [face[0], face[2], face[3]]] {
                 triangles.push(MaterialPreviewTriangle {
                     positions: [corner(indices[0]), corner(indices[1]), corner(indices[2])],
+                    normals: None,
                     texture_coordinates: Some([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]),
                     material_slot: slot,
                 });
@@ -289,6 +290,8 @@ fn kitchen_preview_model() -> MaterialsPreviewModel {
     MaterialsPreviewModel {
         triangles,
         default_colors: vec![0x4a_2f_2f, 0x2b_2b_2b, 0x6f_7b_88, 0xa0_a0_a0, 0x0d_0d_0d],
+        default_ambient: vec![[0.2; 3]; 5],
+        default_specular: vec![[0.0; 3]; 5],
         default_shininess: vec![0.0; 5],
         default_textures: vec![None; 5],
     }

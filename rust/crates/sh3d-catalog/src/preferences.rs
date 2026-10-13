@@ -19,10 +19,25 @@ pub const RECENT_HOMES_MAX_COUNT: usize = 10;
 const LANGUAGE: &str = "language";
 const UNIT: &str = "unit";
 const EXTENSIBLE_UNIT: &str = "extensibleUnit";
+const CURRENCY: &str = "currency";
+const VALUE_ADDED_TAX_ENABLED: &str = "valueAddedTaxEnabled";
+const FURNITURE_CATALOG_VIEWED_IN_TREE: &str = "furnitureCatalogViewedInTree";
+const NAVIGATION_PANEL_VISIBLE: &str = "navigationPanelVisible";
 const MAGNETISM_ENABLED: &str = "magnetismEnabled";
 const RULERS_VISIBLE: &str = "rulersVisible";
 const GRID_VISIBLE: &str = "gridVisible";
 const EDITING_IN_3D_VIEW_ENABLED: &str = "editingIn3DViewEnabled";
+const AERIAL_VIEW_CENTERED_ON_SELECTION_ENABLED: &str = "aerialViewCenteredOnSelectionEnabled";
+const OBSERVER_CAMERA_SELECTED_AT_CHANGE: &str = "observerCameraSelectedAtChange";
+const DEFAULT_FONT_NAME: &str = "defaultFontName";
+const FURNITURE_VIEWED_FROM_TOP: &str = "furnitureViewedFromTop";
+const FURNITURE_MODEL_ICON_SIZE: &str = "furnitureModelIconSize";
+const ROOM_FLOOR_COLORED_OR_TEXTURED: &str = "roomFloorColoredOrTextured";
+const NEW_WALL_PATTERN: &str = "newWallPattern";
+const NEW_WALL_THICKNESS: &str = "newWallThickness";
+const NEW_WALL_HEIGHT: &str = "newHomeWallHeight";
+const NEW_FLOOR_THICKNESS: &str = "newFloorThickness";
+const AUTO_SAVE_DELAY_FOR_RECOVERY: &str = "autoSaveDelayForRecovery";
 const RECENT_HOMES: &str = "recentHomes#";
 const IGNORED_ACTION_TIP: &str = "ignoredActionTip#";
 const FURNITURE_CONTENT_PREFIX: &str = "Furniture-3-";
@@ -124,15 +139,30 @@ impl PreferenceLengthUnit {
 }
 
 /// Defaults supplied by Java's locale-sensitive `DefaultUserPreferences`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PreferenceDefaults {
     pub language: String,
     pub supported_languages: BTreeSet<String>,
     pub unit: PreferenceLengthUnit,
+    pub currency: Option<String>,
+    pub value_added_tax_enabled: bool,
+    pub furniture_catalog_viewed_in_tree: bool,
+    pub navigation_panel_visible: bool,
     pub magnetism_enabled: bool,
     pub rulers_visible: bool,
     pub grid_visible: bool,
     pub editing_in_3d_view_enabled: bool,
+    pub aerial_view_centered_on_selection_enabled: bool,
+    pub observer_camera_selected_at_change: bool,
+    pub default_font_name: Option<String>,
+    pub furniture_viewed_from_top: bool,
+    pub furniture_model_icon_size: u32,
+    pub room_floor_colored_or_textured: bool,
+    pub new_wall_pattern: String,
+    pub new_wall_thickness: f32,
+    pub new_wall_height: f32,
+    pub new_floor_thickness: f32,
+    pub auto_save_delay_for_recovery_ms: u32,
 }
 
 impl Default for PreferenceDefaults {
@@ -144,10 +174,25 @@ impl Default for PreferenceDefaults {
                 .map(|language| (*language).to_owned())
                 .collect(),
             unit: PreferenceLengthUnit::Centimeter,
+            currency: None,
+            value_added_tax_enabled: false,
+            furniture_catalog_viewed_in_tree: true,
+            navigation_panel_visible: true,
             magnetism_enabled: true,
             rulers_visible: true,
             grid_visible: true,
             editing_in_3d_view_enabled: false,
+            aerial_view_centered_on_selection_enabled: false,
+            observer_camera_selected_at_change: true,
+            default_font_name: None,
+            furniture_viewed_from_top: !cfg!(target_os = "linux"),
+            furniture_model_icon_size: 128,
+            room_floor_colored_or_textured: !cfg!(target_os = "linux"),
+            new_wall_pattern: "hatchUp".to_owned(),
+            new_wall_thickness: 7.5,
+            new_wall_height: 250.0,
+            new_floor_thickness: 12.0,
+            auto_save_delay_for_recovery_ms: 600_000,
         }
     }
 }
@@ -189,14 +234,29 @@ impl PreferenceDefaults {
 }
 
 /// Relevant typed state projected from the otherwise lossless property map.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SweetHomePreferenceState {
     pub language: String,
     pub unit: PreferenceLengthUnit,
+    pub currency: Option<String>,
+    pub value_added_tax_enabled: bool,
+    pub furniture_catalog_viewed_in_tree: bool,
+    pub navigation_panel_visible: bool,
     pub magnetism_enabled: bool,
     pub rulers_visible: bool,
     pub grid_visible: bool,
     pub editing_in_3d_view_enabled: bool,
+    pub aerial_view_centered_on_selection_enabled: bool,
+    pub observer_camera_selected_at_change: bool,
+    pub default_font_name: Option<String>,
+    pub furniture_viewed_from_top: bool,
+    pub furniture_model_icon_size: u32,
+    pub room_floor_colored_or_textured: bool,
+    pub new_wall_pattern: String,
+    pub new_wall_thickness: f32,
+    pub new_wall_height: f32,
+    pub new_floor_thickness: f32,
+    pub auto_save_delay_for_recovery_ms: u32,
     pub recent_homes: Vec<String>,
     pub ignored_action_tips: BTreeSet<String>,
 }
@@ -292,6 +352,23 @@ impl PortablePreferences {
         SweetHomePreferenceState {
             language,
             unit,
+            currency: self
+                .get(CURRENCY)
+                .filter(|currency| !currency.is_empty())
+                .map(str::to_owned)
+                .or_else(|| defaults.currency.clone()),
+            value_added_tax_enabled: java_preference_boolean(
+                self.get(VALUE_ADDED_TAX_ENABLED),
+                defaults.value_added_tax_enabled,
+            ),
+            furniture_catalog_viewed_in_tree: java_preference_boolean(
+                self.get(FURNITURE_CATALOG_VIEWED_IN_TREE),
+                defaults.furniture_catalog_viewed_in_tree,
+            ),
+            navigation_panel_visible: java_preference_boolean(
+                self.get(NAVIGATION_PANEL_VISIBLE),
+                defaults.navigation_panel_visible,
+            ),
             magnetism_enabled: java_preference_boolean(
                 self.get(MAGNETISM_ENABLED),
                 defaults.magnetism_enabled,
@@ -305,6 +382,53 @@ impl PortablePreferences {
                 self.get(EDITING_IN_3D_VIEW_ENABLED),
                 defaults.editing_in_3d_view_enabled,
             ),
+            aerial_view_centered_on_selection_enabled: java_preference_boolean(
+                self.get(AERIAL_VIEW_CENTERED_ON_SELECTION_ENABLED),
+                defaults.aerial_view_centered_on_selection_enabled,
+            ),
+            observer_camera_selected_at_change: java_preference_boolean(
+                self.get(OBSERVER_CAMERA_SELECTED_AT_CHANGE),
+                defaults.observer_camera_selected_at_change,
+            ),
+            default_font_name: self
+                .get(DEFAULT_FONT_NAME)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .or_else(|| defaults.default_font_name.clone()),
+            furniture_viewed_from_top: java_preference_boolean(
+                self.get(FURNITURE_VIEWED_FROM_TOP),
+                defaults.furniture_viewed_from_top,
+            ),
+            furniture_model_icon_size: self
+                .get(FURNITURE_MODEL_ICON_SIZE)
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|value| *value > 0)
+                .unwrap_or(defaults.furniture_model_icon_size),
+            room_floor_colored_or_textured: java_preference_boolean(
+                self.get(ROOM_FLOOR_COLORED_OR_TEXTURED),
+                defaults.room_floor_colored_or_textured,
+            ),
+            new_wall_pattern: self
+                .get(NEW_WALL_PATTERN)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&defaults.new_wall_pattern)
+                .to_owned(),
+            new_wall_thickness: java_preference_positive_f32(
+                self.get(NEW_WALL_THICKNESS),
+                defaults.new_wall_thickness,
+            ),
+            new_wall_height: java_preference_positive_f32(
+                self.get(NEW_WALL_HEIGHT),
+                defaults.new_wall_height,
+            ),
+            new_floor_thickness: java_preference_positive_f32(
+                self.get(NEW_FLOOR_THICKNESS),
+                defaults.new_floor_thickness,
+            ),
+            auto_save_delay_for_recovery_ms: self
+                .get(AUTO_SAVE_DELAY_FOR_RECOVERY)
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(defaults.auto_save_delay_for_recovery_ms),
             recent_homes,
             ignored_action_tips,
         }
@@ -315,12 +439,62 @@ impl PortablePreferences {
     pub fn update_state(&mut self, state: &SweetHomePreferenceState) {
         self.insert(LANGUAGE, &state.language);
         self.insert(EXTENSIBLE_UNIT, state.unit.java_name());
+        if let Some(currency) = state.currency.as_deref() {
+            self.insert(CURRENCY, currency);
+        } else {
+            self.remove(CURRENCY);
+        }
+        self.insert(
+            VALUE_ADDED_TAX_ENABLED,
+            state.value_added_tax_enabled.to_string(),
+        );
+        self.insert(
+            FURNITURE_CATALOG_VIEWED_IN_TREE,
+            state.furniture_catalog_viewed_in_tree.to_string(),
+        );
+        self.insert(
+            NAVIGATION_PANEL_VISIBLE,
+            state.navigation_panel_visible.to_string(),
+        );
         self.insert(MAGNETISM_ENABLED, state.magnetism_enabled.to_string());
         self.insert(RULERS_VISIBLE, state.rulers_visible.to_string());
         self.insert(GRID_VISIBLE, state.grid_visible.to_string());
         self.insert(
             EDITING_IN_3D_VIEW_ENABLED,
             state.editing_in_3d_view_enabled.to_string(),
+        );
+        self.insert(
+            AERIAL_VIEW_CENTERED_ON_SELECTION_ENABLED,
+            state.aerial_view_centered_on_selection_enabled.to_string(),
+        );
+        self.insert(
+            OBSERVER_CAMERA_SELECTED_AT_CHANGE,
+            state.observer_camera_selected_at_change.to_string(),
+        );
+        if let Some(name) = state.default_font_name.as_deref() {
+            self.insert(DEFAULT_FONT_NAME, name);
+        } else {
+            self.remove(DEFAULT_FONT_NAME);
+        }
+        self.insert(
+            FURNITURE_VIEWED_FROM_TOP,
+            state.furniture_viewed_from_top.to_string(),
+        );
+        self.insert(
+            FURNITURE_MODEL_ICON_SIZE,
+            state.furniture_model_icon_size.to_string(),
+        );
+        self.insert(
+            ROOM_FLOOR_COLORED_OR_TEXTURED,
+            state.room_floor_colored_or_textured.to_string(),
+        );
+        self.insert(NEW_WALL_PATTERN, &state.new_wall_pattern);
+        self.insert(NEW_WALL_THICKNESS, state.new_wall_thickness.to_string());
+        self.insert(NEW_WALL_HEIGHT, state.new_wall_height.to_string());
+        self.insert(NEW_FLOOR_THICKNESS, state.new_floor_thickness.to_string());
+        self.insert(
+            AUTO_SAVE_DELAY_FOR_RECOVERY,
+            state.auto_save_delay_for_recovery_ms.to_string(),
         );
 
         for index in 1..=RECENT_HOMES_MAX_COUNT {
@@ -677,6 +851,13 @@ fn java_preference_boolean(value: Option<&str>, default: bool) -> bool {
     })
 }
 
+fn java_preference_positive_f32(value: Option<&str>, default: f32) -> f32 {
+    value
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(default)
+}
+
 fn sequential_property_count(properties: &BTreeMap<String, String>, prefix: &str) -> usize {
     (1..)
         .take_while(|index| properties.contains_key(&format!("{prefix}{index}")))
@@ -937,10 +1118,25 @@ mod tests {
         let xml = java_xml(
             "<entry key=\"language\">fr</entry>\
              <entry key=\"unit\">INCH_FRACTION</entry>\
+             <entry key=\"currency\">EUR</entry>\
+             <entry key=\"valueAddedTaxEnabled\">true</entry>\
+             <entry key=\"furnitureCatalogViewedInTree\">false</entry>\
+             <entry key=\"navigationPanelVisible\">false</entry>\
              <entry key=\"magnetismEnabled\">FALSE</entry>\
              <entry key=\"rulersVisible\">not-a-boolean</entry>\
              <entry key=\"gridVisible\">false</entry>\
              <entry key=\"editingIn3DViewEnabled\">true</entry>\
+             <entry key=\"aerialViewCenteredOnSelectionEnabled\">true</entry>\
+             <entry key=\"observerCameraSelectedAtChange\">false</entry>\
+             <entry key=\"defaultFontName\">Arial</entry>\
+             <entry key=\"furnitureViewedFromTop\">false</entry>\
+             <entry key=\"furnitureModelIconSize\">256</entry>\
+             <entry key=\"roomFloorColoredOrTextured\">false</entry>\
+             <entry key=\"newWallPattern\">crossHatch</entry>\
+             <entry key=\"newWallThickness\">12.5</entry>\
+             <entry key=\"newHomeWallHeight\">270</entry>\
+             <entry key=\"newFloorThickness\">18</entry>\
+             <entry key=\"autoSaveDelayForRecovery\">300000</entry>\
              <entry key=\"recentHomes#1\">C:\\Homes\\one.sh3d</entry>\
              <entry key=\"recentHomes#3\">C:\\Homes\\three.sh3d</entry>\
              <entry key=\"ignoredActionTip#1\">firstTip</entry>\
@@ -951,10 +1147,25 @@ mod tests {
         let state = parsed.state(&PreferenceDefaults::default());
         assert_eq!(state.language, "fr");
         assert_eq!(state.unit, PreferenceLengthUnit::InchFraction);
+        assert_eq!(state.currency.as_deref(), Some("EUR"));
+        assert!(state.value_added_tax_enabled);
+        assert!(!state.furniture_catalog_viewed_in_tree);
+        assert!(!state.navigation_panel_visible);
         assert!(!state.magnetism_enabled);
         assert!(state.rulers_visible);
         assert!(!state.grid_visible);
         assert!(state.editing_in_3d_view_enabled);
+        assert!(state.aerial_view_centered_on_selection_enabled);
+        assert!(!state.observer_camera_selected_at_change);
+        assert_eq!(state.default_font_name.as_deref(), Some("Arial"));
+        assert!(!state.furniture_viewed_from_top);
+        assert_eq!(state.furniture_model_icon_size, 256);
+        assert!(!state.room_floor_colored_or_textured);
+        assert_eq!(state.new_wall_pattern, "crossHatch");
+        assert_eq!(state.new_wall_thickness, 12.5);
+        assert_eq!(state.new_wall_height, 270.0);
+        assert_eq!(state.new_floor_thickness, 18.0);
+        assert_eq!(state.auto_save_delay_for_recovery_ms, 300_000);
         assert_eq!(
             state.recent_homes,
             ["C:\\Homes\\one.sh3d", "C:\\Homes\\three.sh3d"]
@@ -1008,10 +1219,25 @@ mod tests {
         let state = SweetHomePreferenceState {
             language: "fr".to_owned(),
             unit: PreferenceLengthUnit::Millimeter,
+            currency: Some("EUR".to_owned()),
+            value_added_tax_enabled: true,
+            furniture_catalog_viewed_in_tree: false,
+            navigation_panel_visible: false,
             magnetism_enabled: false,
             rulers_visible: true,
             grid_visible: false,
             editing_in_3d_view_enabled: true,
+            aerial_view_centered_on_selection_enabled: true,
+            observer_camera_selected_at_change: false,
+            default_font_name: Some("Arial".to_owned()),
+            furniture_viewed_from_top: false,
+            furniture_model_icon_size: 512,
+            room_floor_colored_or_textured: false,
+            new_wall_pattern: "hatchDown".to_owned(),
+            new_wall_thickness: 15.0,
+            new_wall_height: 275.0,
+            new_floor_thickness: 20.0,
+            auto_save_delay_for_recovery_ms: 900_000,
             recent_homes: (1..=12).map(|index| format!("home-{index}")).collect(),
             ignored_action_tips: ["zTip".to_owned(), "aTip".to_owned()].into_iter().collect(),
         };
@@ -1022,6 +1248,13 @@ mod tests {
         assert_eq!(preferences.get("recentHomes#11"), None);
         assert_eq!(preferences.get("ignoredActionTip#1"), Some("aTip"));
         assert_eq!(preferences.get("ignoredActionTip#2"), Some("zTip"));
+        assert_eq!(preferences.get(CURRENCY), Some("EUR"));
+        assert_eq!(preferences.get(DEFAULT_FONT_NAME), Some("Arial"));
+        assert_eq!(preferences.get(NEW_WALL_PATTERN), Some("hatchDown"));
+        assert_eq!(
+            preferences.get(AUTO_SAVE_DELAY_FOR_RECOVERY),
+            Some("900000")
+        );
 
         let expected = preferences.to_xml_bytes().unwrap();
         preferences.write_atomic(&path).unwrap();

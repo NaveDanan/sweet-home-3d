@@ -1,0 +1,121 @@
+# Blender 5.2.2 LTS MTL File: 'None'
+# www.blender.org
+
+newmtl blackened_steel
+Kd 0.021000 0.025000 0.026000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+Pr 0.290000
+Pm 0.820000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl brushed_bronze
+Kd 0.390000 0.300000 0.190000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+Pr 0.320000
+Pm 0.880000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl optical_crystal
+Kd 0.900000 0.940000 0.960000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 0.240000
+illum 9
+Pr 0.030000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl original_ivory_fabric
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.880000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/ivory_fabric-base.png
+Kd 1.0 1.0 1.0
+
+map_Bump textures/fabric-normal.png
+map_Pr textures/fabric-roughness.png
+
+newmtl original_taupe_fabric
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.900000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/taupe_fabric-base.png
+
+
+Kd 1.0 1.0 1.0
+map_Bump textures/fabric-normal.png
+map_Pr textures/fabric-roughness.png
+
+newmtl walnut_veneer
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.450000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/wood-base.png
+Kd 1.0 1.0 1.0
+
+map_Bump textures/wood-normal.png
+map_Pr textures/wood-roughness.png
+
+newmtl warm_light
+Kd 1.000000 0.730000 0.410000
+Ks 0.500000 0.500000 0.500000
+Ke 4.000000 2.920000 1.640000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.250000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Ke textures/authored-emission-modulation-white.png

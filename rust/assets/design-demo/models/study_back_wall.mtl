@@ -1,0 +1,50 @@
+newmtl study_oak_veneer
+Kd 1 1 1
+Ks .5 .5 .5
+Ke 0 0 0
+d 1
+illum 2
+Pr .52
+Pm 0
+map_Kd textures/neutral-oak-base.png
+map_Bump textures/neutral-oak-normal.png
+map_Pr textures/neutral-oak-roughness.png
+
+newmtl study_viola_marble
+Kd 1 1 1
+Ks .5 .5 .5
+Ke 0 0 0
+d 1
+illum 2
+Pr .13
+Pm 0
+map_Kd textures/viola-base.png
+map_Bump textures/viola-normal.png
+map_Pr textures/viola-roughness.png
+
+newmtl study_bronze
+Kd .16 .11 .065
+Ks .5 .5 .5
+Ke 0 0 0
+d 1
+illum 3
+Pr .28
+Pm .88
+
+newmtl study_dark_reveal
+Kd .018 .017 .015
+Ks .5 .5 .5
+Ke 0 0 0
+d 1
+illum 2
+Pr .65
+Pm 0
+
+newmtl study_warm_led
+Kd .8 .55 .28
+Ks .5 .5 .5
+Ke 1.4 .75 .35
+d 1
+illum 2
+Pr .65
+Pm 0

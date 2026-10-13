@@ -12,23 +12,29 @@
 //! overlap/staircase booleans are retained in renderer-neutral form; exact
 //! ground excavation and curved-wall opening cuts remain backend milestones.
 
+mod authored_surroundings;
 mod environment3d;
 mod surroundings;
-  pub use surroundings::{fit_surroundings_around_home, project_surroundings, surroundings_textures};
-mod furniture_model;
+mod terrain3d;
+mod terrain_placement;
+pub use surroundings::{fit_surroundings_around_home, project_surroundings, surroundings_textures};
 mod deformation;
+mod furniture_model;
 pub use deformation::{ModelJointHierarchy, model_joint_chain, model_joint_transform};
+mod finishes;
 mod furniture_state;
 mod mesh;
 mod surface_texture;
+pub use finishes::SceneFinishBinding;
 mod texture;
 
 pub use sh3d_core::{ASSET_LICENCE_PLACEHOLDER_PREFIX, is_quarantined_asset_locator};
+pub use sh3d_import::{OpticalSurface, OpticalSurfaceMode};
 
 pub use environment3d::{
     ENVIRONMENT_3D_COMPATIBILITY_GAPS, Environment3dOptions, SceneEnvironment3d,
-    SceneEnvironmentIssue, SceneEnvironmentMaterial, SceneEnvironmentMesh, SceneEnvironmentMeshKind, SceneEnvironmentVertex,
-    project_environment_3d,
+    SceneEnvironmentIssue, SceneEnvironmentMaterial, SceneEnvironmentMesh,
+    SceneEnvironmentMeshKind, SceneEnvironmentVertex, project_environment_3d,
 };
 pub use furniture_model::{
     FURNITURE_MODEL_COMPATIBILITY_GAPS, FurnitureModelOptions, ModelContentResolver, ModelCullFace,
@@ -271,6 +277,8 @@ pub struct SceneCamera {
     pub kind: SceneCameraKind,
     pub transform: SceneTransform,
     pub field_of_view_radians: f32,
+    /// Off-center perspective in clip units, with the same sign as Unreal.
+    pub projection_offset: [f32; 2],
     pub lens: SceneCameraLens,
     pub fixed_size: bool,
     pub time_epoch_millis: i64,
@@ -293,8 +301,13 @@ pub enum SceneDrawingMode {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneEnvironment {
+    pub realistic_sky: Option<sh3d_core::sky::SkySimulation>,
     pub surroundings_preset: String,
+    /// Explicit shipped-resource placements in Home X/Y/elevation centimetres.
+    pub surroundings_vegetation_instances: Vec<sh3d_core::SurroundingsVegetationInstance>,
     pub site_boundary: Option<[f32; 5]>,
+    pub terrain_hash: Option<u64>,
+    pub terrain_hide_surroundings: bool,
     pub ground_color: u32,
     pub ground_texture_locator: Option<String>,
     pub background_image_visible_on_ground_3d: bool,
@@ -321,6 +334,32 @@ pub struct SceneGraph {
 }
 
 impl SceneGraph {
+    /// Furniture State Updates retain architecture meshes and their openings.
+    /// Callers must use `from_home` when walls, openings, levels or the site change.
+    pub fn with_furniture_state(&self, home: &Home) -> Self {
+        let mut graph = self.clone();
+        let off_site = home.off_site_ids();
+        graph.root.children.retain(|node| {
+            !matches!(
+                node.kind,
+                SceneNodeKind::Furniture(_) | SceneNodeKind::FurnitureGroup(_)
+            )
+        });
+        graph.root.children.extend(
+            home.furniture
+                .iter()
+                .filter(|piece| !off_site.contains(&piece.id))
+                .map(|piece| project_furniture(home, piece, true)),
+        );
+        graph.root.children.extend(
+            authored_surroundings::pieces(home)
+                .unwrap_or_default()
+                .iter()
+                .map(|piece| project_furniture(home, piece, true)),
+        );
+        graph
+    }
+
     pub fn from_home(home: &Home) -> Self {
         let off_site = home.off_site_ids();
         let levels = home.levels.iter().map(project_level).collect();
@@ -329,32 +368,68 @@ impl SceneGraph {
             Vec::with_capacity(home.rooms.len() + home.walls.len() + home.furniture.len() + 5);
 
         // In-scope order from HomeComponent3D.createHomeTree.
-        children.extend(home.rooms.iter().filter(|room| !off_site.contains(&room.id)).map(|room| project_room(home, room)));
-        children.extend(home.walls.iter().filter(|wall| !off_site.contains(&wall.id)).map(|wall| project_wall(home, wall)));
+        children.extend(
+            home.rooms
+                .iter()
+                .filter(|room| !off_site.contains(&room.id))
+                .map(|room| project_room(home, room)),
+        );
+        children.extend(
+            home.walls
+                .iter()
+                .filter(|wall| !off_site.contains(&wall.id))
+                .map(|wall| project_wall(home, wall)),
+        );
         children.extend(
             home.furniture
                 .iter()
                 .filter(|piece| !off_site.contains(&piece.id))
                 .map(|piece| project_furniture(home, piece, true)),
         );
+        children.extend(
+            authored_surroundings::pieces(home)
+                .unwrap_or_default()
+                .iter()
+                .map(|piece| project_furniture(home, piece, true)),
+        );
         children.extend(project_default_lights(home));
-        children.extend(home.labels.iter().filter(|label| !off_site.contains(&label.id)).map(|label| {
-            let elevation = resolve_level(home, label.level_id.as_ref()).map_or(0.0, |level| level.elevation);
-            SceneNode {
-                key: format!("label:{}", label.id),
-                source_id: Some(label.id.clone()),
-                transform: SceneTransform {
-                    translation_cm: Vec3::new(label.x, elevation + label.elevation
-                        + if label.pitch == Some(0.0) && label.elevation < 0.1 { 0.1 } else { 0.0 }, label.y),
-                    yaw_y_radians: -label.angle,
-                    pitch_x_radians: label.pitch.unwrap_or(0.0),
-                    ..SceneTransform::IDENTITY
-                },
-                visibility: visibility_at_level(home, label.level_id.as_ref(), label.pitch.is_some() && label.style.is_some(), true),
-                kind: SceneNodeKind::Label(label.clone()),
-                children: Vec::new(),
-            }
-        }));
+        children.extend(
+            home.labels
+                .iter()
+                .filter(|label| !off_site.contains(&label.id))
+                .map(|label| {
+                    let elevation = resolve_level(home, label.level_id.as_ref())
+                        .map_or(0.0, |level| level.elevation);
+                    SceneNode {
+                        key: format!("label:{}", label.id),
+                        source_id: Some(label.id.clone()),
+                        transform: SceneTransform {
+                            translation_cm: Vec3::new(
+                                label.x,
+                                elevation
+                                    + label.elevation
+                                    + if label.pitch == Some(0.0) && label.elevation < 0.1 {
+                                        0.1
+                                    } else {
+                                        0.0
+                                    },
+                                label.y,
+                            ),
+                            yaw_y_radians: -label.angle,
+                            pitch_x_radians: label.pitch.unwrap_or(0.0),
+                            ..SceneTransform::IDENTITY
+                        },
+                        visibility: visibility_at_level(
+                            home,
+                            label.level_id.as_ref(),
+                            label.pitch.is_some() && label.style.is_some(),
+                            true,
+                        ),
+                        kind: SceneNodeKind::Label(label.clone()),
+                        children: Vec::new(),
+                    }
+                }),
+        );
 
         Self {
             levels,
@@ -402,11 +477,7 @@ impl SceneGraph {
 
     /// Stable FNV-1a semantic hash, suitable for cache keys and golden tests.
     pub fn semantic_hash64(&self) -> u64 {
-        self.canonical_bytes()
-            .iter()
-            .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-                (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-            })
+        crate::texture::content_hash64(&self.canonical_bytes())
     }
 }
 
@@ -450,15 +521,28 @@ fn project_camera(camera: &Camera) -> SceneCamera {
             CameraLens::Spherical => SceneCameraLens::Spherical,
         },
         fixed_size: camera.fixed_size,
+        projection_offset: camera.projection_offset(),
         time_epoch_millis: camera.time,
     }
 }
 
 fn project_environment(home: &Home) -> SceneEnvironment {
     let environment = &home.environment;
+    let terrain_state = presented_terrain_state(home);
     SceneEnvironment {
+        realistic_sky: sh3d_core::sky::SkySimulation::from_home(home),
         surroundings_preset: environment.surroundings_preset().to_owned(),
-        site_boundary: home.site.as_ref().map(|s| [s.x,s.y,s.width,s.depth,s.angle]),
+        // Invalid metadata is diagnosed by project_environment_3d; no invalid
+        // transform enters any renderer through the graph projection.
+        surroundings_vegetation_instances: environment
+            .surroundings_vegetation_instances()
+            .unwrap_or_default(),
+        site_boundary: home
+            .site
+            .as_ref()
+            .map(|s| [s.x, s.y, s.width, s.depth, s.angle]),
+        terrain_hash: terrain_state.map(|state| state.0),
+        terrain_hide_surroundings: terrain_state.is_some_and(|state| state.1),
         ground_color: environment.ground_color,
         ground_texture_locator: environment
             .ground_texture
@@ -481,6 +565,36 @@ fn project_environment(home: &Home) -> SceneEnvironment {
         subpart_size_under_light_cm: environment.subpart_size_under_light,
         all_levels_visible: environment.all_levels_visible,
     }
+}
+
+/// Stable identity of the terrain that currently participates in 3D output.
+pub fn presented_terrain_hash(home: &Home) -> Option<u64> {
+    presented_terrain_state(home).map(|state| state.0)
+}
+
+fn presented_terrain_state(home: &Home) -> Option<(u64, bool)> {
+    let terrain = home.presented_terrain()?;
+    let resolution = crate::terrain3d::resolve_terrain_surface(terrain);
+    let source_hash = resolution.current.source_hash;
+    let selected = resolution.selected?;
+    let mut writer = CanonicalWriter::default();
+    writer.string("SH3D-TERRAIN-3D-v1");
+    writer.u64(source_hash);
+    writer.bool(terrain.display.visible_3d);
+    writer.bool(terrain.display.smooth_shading);
+    writer.u8(match terrain.display.active_target {
+        sh3d_core::terrain::TerrainTarget::Existing => 0,
+        sh3d_core::terrain::TerrainTarget::Proposed => 1,
+    });
+    writer.bool(terrain.display.hide_surroundings);
+    writer.bool(terrain.display.edge_skirt);
+    writer.optional_f64(terrain.display.skirt_base_cm);
+    writer.bool(terrain.display.show_foundations);
+    writer.u8(selected.state as u8);
+    Some((
+        crate::texture::content_hash64(&writer.bytes),
+        terrain.display.hide_surroundings,
+    ))
 }
 
 fn project_level(level: &Level) -> SceneNode {
@@ -520,7 +634,9 @@ fn project_room(home: &Home, room: &Room) -> SceneNode {
             floor_visible: room.floor_visible,
             ceiling_visible: room.ceiling_visible,
             floor_bottom_cm: level.map_or(0.0, |level| -level.floor_thickness),
-            ceiling_height_cm: level.map_or(home.wall_height, |level| level.height),
+            ceiling_height_cm: room
+                .ceiling_height_override_cm()
+                .unwrap_or_else(|| level.map_or(home.wall_height, |level| level.height)),
         }),
         children: Vec::new(),
     }
@@ -904,6 +1020,10 @@ impl CanonicalWriter {
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
+    fn u64(&mut self, value: u64) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
     fn i32(&mut self, value: i32) {
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -921,6 +1041,17 @@ impl CanonicalWriter {
             value.to_bits()
         };
         self.u32(bits);
+    }
+
+    fn f64(&mut self, value: f64) {
+        let bits = if value == 0.0 {
+            0
+        } else if value.is_nan() {
+            f64::NAN.to_bits()
+        } else {
+            value.to_bits()
+        };
+        self.u64(bits);
     }
 
     fn string(&mut self, value: &str) {
@@ -957,6 +1088,16 @@ impl CanonicalWriter {
             Some(value) => {
                 self.u8(1);
                 self.f32(value);
+            }
+            None => self.u8(0),
+        }
+    }
+
+    fn optional_f64(&mut self, value: Option<f64>) {
+        match value {
+            Some(value) => {
+                self.u8(1);
+                self.f64(value);
             }
             None => self.u8(0),
         }
@@ -1002,7 +1143,9 @@ impl CanonicalWriter {
                 self.optional_f32(label.pitch);
                 for color in [label.color, label.outline_color] {
                     self.bool(color.is_some());
-                    if let Some(color) = color { self.u32(color); }
+                    if let Some(color) = color {
+                        self.u32(color);
+                    }
                 }
                 self.bool(label.style.is_some());
                 if let Some(style) = &label.style {
@@ -1130,6 +1273,11 @@ impl CanonicalWriter {
         self.u8(camera.lens as u8);
         self.bool(camera.fixed_size);
         self.i64(camera.time_epoch_millis);
+        if camera.projection_offset != [0.0; 2] {
+            self.u8(0x50);
+            self.f32(camera.projection_offset[0]);
+            self.f32(camera.projection_offset[1]);
+        }
     }
 
     fn geometry(&mut self, geometry: &SceneGeometry) {
@@ -1220,10 +1368,33 @@ impl CanonicalWriter {
     }
 
     fn environment(&mut self, environment: &SceneEnvironment) {
+        if !environment.surroundings_vegetation_instances.is_empty() {
+            self.string("surroundings_vegetation_instances.v1");
+            self.u64(environment.surroundings_vegetation_instances.len() as u64);
+            for instance in &environment.surroundings_vegetation_instances {
+                self.string(&instance.id);
+                self.string(&instance.resource_key);
+                for value in instance.position_cm {
+                    self.f32(value);
+                }
+                self.f32(instance.yaw_radians);
+                self.f32(instance.scale);
+            }
+        }
         if environment.surroundings_preset != "default" {
             self.string(&environment.surroundings_preset);
         }
-        if let Some(boundary) = environment.site_boundary { self.string("site"); for value in boundary { self.f32(value); } }
+        if let Some(boundary) = environment.site_boundary {
+            self.string("site");
+            for value in boundary {
+                self.f32(value);
+            }
+        }
+        if let Some(terrain_hash) = environment.terrain_hash {
+            self.string("terrain");
+            self.u64(terrain_hash);
+            self.bool(environment.terrain_hide_surroundings);
+        }
         self.u32(environment.ground_color);
         self.optional_string(environment.ground_texture_locator.as_deref());
         self.bool(environment.background_image_visible_on_ground_3d);

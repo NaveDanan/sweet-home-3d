@@ -113,6 +113,10 @@ impl AppRecoveryCoordinator {
         std::mem::take(&mut self.startup)
     }
 
+    pub fn set_interval(&mut self, interval: Duration) {
+        self.manager.set_interval(interval);
+    }
+
     /// Forwards one desktop timer tick. Existing archive content is referenced
     /// read-only and embedded with the same temporary-content policy as Save.
     pub fn tick(

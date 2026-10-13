@@ -15,6 +15,7 @@ serde_json.workspace = true
 sha2 = "0.10.9"
 thiserror.workspace = true
 uuid = { version = "1.18.1", features = ["v4"] }
+sh3d-core = { path = "../sh3d-core" }
 sh3d-render = { path = "../sh3d-render" }
 sh3d-scene = { path = "../sh3d-scene" }
 sh3d-photo = { path = "../sh3d-photo" }
@@ -31,5 +32,5 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
-sh3d-core = { path = "../sh3d-core" }
 tempfile = "3.23.0"
+zip.workspace = true

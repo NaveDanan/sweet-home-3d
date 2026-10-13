@@ -1,0 +1,65 @@
+{
+  "source": "Original physical yarn height field, derived GL normals and linear roughness",
+  "reference": "PDF page39 wing; physical ROI measurements in../pdf39-roi-series.json",
+  "full_checker_return_cm": [
+    1.8,
+    2.1
+  ],
+  "yarn_centre_pitch_cm": [
+    0.9,
+    1.05
+  ],
+  "physical_tile_cm": [
+    36.0,
+    42.0
+  ],
+  "size_pixels": [
+    2048,
+    2048
+  ],
+  "assumptions": {
+    "yarn_crown_cm": 0.045,
+    "over_under_lift_cm": 0.015,
+    "max_relief_cm": 0.06,
+    "envelope_fraction_of_centre_pitch": 0.75,
+    "roughness": "0.82 on crests to0.90 in valleys; linear technical data",
+    "limit": "PDF supports motif scale, not yarn width or depth. These are explicit shading assumptions pending native comparison."
+  },
+  "normal_opengl": true,
+  "native_import": "Raw GL; green flips exactly once at the existing runtime boundary",
+  "albedo": "No RGB/albedo written or edited. Keep existing material Kd and map_Kd.",
+  "normal": {
+    "file": "wing-checker-normal-gl-v16.png",
+    "sha256": "597ccacca0e553705d97e735323185b915b0a5b0629e5af615af42022c5f94f0"
+  },
+  "roughness": {
+    "file": "wing-checker-roughness-v16.png",
+    "sha256": "b40e51b82daa251d4b69bc460f96da2229f3f21d2186a484061dad71d94d06a3"
+  },
+  "validation": {
+    "periodic_height_and_saved_roughness": true,
+    "saved_gl_normal_sign_checks": true,
+    "decoded_normal_integrated_crown_cm": 0.04372316914900213,
+    "analytic_crown_at_validation_slice_cm": 0.04509203881025314,
+    "height_min_max_cm": [
+      0.0,
+      0.059995703399181366
+    ],
+    "linear_roughness_min_max": [
+      0.8196078431372549,
+      0.9019607843137255
+    ],
+    "normal_rgb_min_max": [
+      [
+        94,
+        98,
+        250
+      ],
+      [
+        161,
+        157,
+        255
+      ]
+    ]
+  }
+}

@@ -1,5 +1,7 @@
 use eframe::egui;
-use sh3d_render::{RasterCamera, RasterImage, RasterOptions, RasterScene, rasterize};
+#[cfg(test)]
+use sh3d_render::rasterize;
+use sh3d_render::{RasterCamera, RasterImage, RasterOptions, RasterScene};
 use sh3d_scene::SceneGraph;
 use std::{
     sync::{
@@ -10,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-type RasterRenderer = dyn Fn(&RasterScene, &RasterCamera, &RasterOptions) -> Result<RasterImage, String>
+type RasterRenderer = dyn Fn(&RasterScene, &RasterScene, &RasterCamera, &RasterOptions) -> Result<RasterImage, String>
     + Send
     + Sync;
 
@@ -27,6 +29,11 @@ pub(crate) struct RasterWorkerScene {
 type RasterSceneBuilder = Box<dyn FnOnce() -> Result<RasterWorkerScene, String> + Send>;
 
 struct RasterJob {
+    wall_view: (
+        sh3d_render::wall_view::WallViewMode,
+        Option<sh3d_core::ObjectId>,
+        sh3d_render::wall_view::WallViewState,
+    ),
     request_id: u64,
     build_scene: RasterSceneBuilder,
     camera: RasterCamera,
@@ -55,8 +62,9 @@ pub(crate) struct RasterWorker {
 
 impl RasterWorker {
     pub fn new() -> std::io::Result<Self> {
-        Self::spawn(Arc::new(|scene, camera, options| {
-            rasterize(scene, camera, options).map_err(|error| error.to_string())
+        Self::spawn(Arc::new(|scene, shadows, camera, options| {
+            sh3d_render::rasterize_with_shadow_scene(scene, shadows, camera, options)
+                .map_err(|error| error.to_string())
         }))
     }
 
@@ -98,7 +106,30 @@ impl RasterWorker {
                     }
                     let output = (job.build_scene)().and_then(|scene| {
                         let options = job.options.with_java_scene_lighting(&scene.scene);
-                        renderer(&scene.raster_scene, &job.camera, &options)
+                        let display;
+                        let visible_scene =
+                            if job.wall_view.0 == sh3d_render::wall_view::WallViewMode::Full {
+                                &*scene.raster_scene
+                            } else {
+                                let topology =
+                                    sh3d_render::wall_view::WallViewTopology::new(&scene.scene);
+                                let state = topology.state(
+                                    job.wall_view.0,
+                                    job.wall_view.1.as_ref(),
+                                    job.camera
+                                        .world_to_view
+                                        .inverse()
+                                        .transform_point3(glam::Vec3::ZERO),
+                                    &job.wall_view.2,
+                                );
+                                display = sh3d_render::wall_view::wall_view_scene(
+                                    &scene.scene,
+                                    &scene.raster_scene,
+                                    &state,
+                                );
+                                &display
+                            };
+                        renderer(visible_scene, &scene.raster_scene, &job.camera, &options)
                             .map(|image| (scene, image))
                     });
                     let (state, _) = &*worker_shared;
@@ -128,6 +159,7 @@ impl RasterWorker {
         })
     }
 
+    #[cfg(test)]
     pub fn submit(
         &self,
         build_scene: RasterSceneBuilder,
@@ -136,11 +168,35 @@ impl RasterWorker {
         repaint: egui::Context,
         defer: Duration,
     ) -> u64 {
+        self.submit_with_wall_view(
+            build_scene,
+            camera,
+            options,
+            repaint,
+            defer,
+            Default::default(),
+        )
+    }
+
+    pub fn submit_with_wall_view(
+        &self,
+        build_scene: RasterSceneBuilder,
+        camera: RasterCamera,
+        options: RasterOptions,
+        repaint: egui::Context,
+        defer: Duration,
+        wall_view: (
+            sh3d_render::wall_view::WallViewMode,
+            Option<sh3d_core::ObjectId>,
+            sh3d_render::wall_view::WallViewState,
+        ),
+    ) -> u64 {
         let (state, ready) = &*self.shared;
         let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
         state.latest_request_id = state.latest_request_id.wrapping_add(1);
         let request_id = state.latest_request_id;
         state.pending = Some(RasterJob {
+            wall_view,
             request_id,
             build_scene,
             camera,
@@ -237,7 +293,7 @@ mod tests {
         let (release_sender, release_receiver) = mpsc::sync_channel(0);
         let release_receiver = Arc::new(Mutex::new(release_receiver));
         let renderer = Arc::new(
-            move |_: &RasterScene, _: &RasterCamera, options: &RasterOptions| {
+            move |_: &RasterScene, _: &RasterScene, _: &RasterCamera, options: &RasterOptions| {
                 Ok(RasterImage {
                     width: options.width,
                     height: options.height,

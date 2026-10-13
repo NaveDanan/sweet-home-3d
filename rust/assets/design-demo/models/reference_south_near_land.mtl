@@ -1,0 +1,12 @@
+newmtl reference_bank_ground
+Kd 1 1 1
+Ks .5 .5 .5
+Ke 0 0 0
+d 1
+illum 2
+Pr .85
+Pm 0
+map_Kd textures/leafy_grass-Diffuse.jpg
+map_Bump textures/leafy_grass-nor_gl.png
+map_Pr textures/leafy_grass-Rough.png
+map_AO textures/leafy_grass-AO.png

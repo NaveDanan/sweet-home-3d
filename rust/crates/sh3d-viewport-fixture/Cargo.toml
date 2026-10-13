@@ -7,8 +7,16 @@ rust-version.workspace = true
 
 [dependencies]
 glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zip.workspace = true
+tempfile = "3.23.0"
+sh3d-content = { path = "../sh3d-content" }
 sh3d-core = { path = "../sh3d-core" }
 sh3d-io = { path = "../sh3d-io" }
+sh3d-terrain = { path = "../sh3d-terrain" }
 
 [dev-dependencies]
-tempfile = "3.23.0"
+sh3d-photo = { path = "../sh3d-photo" }
+sh3d-render = { path = "../sh3d-render" }
+sh3d-scene = { path = "../sh3d-scene" }

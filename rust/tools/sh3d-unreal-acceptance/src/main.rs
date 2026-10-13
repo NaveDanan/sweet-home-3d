@@ -1,3 +1,4 @@
+mod cinematic;
 mod packaged;
 mod replay;
 
@@ -45,12 +46,13 @@ fn run() -> Result<(), String> {
         }
         "run" => run_acceptance(&arguments[1..]),
         "replay" => replay::run(&arguments[1..]),
+        "cinematic" => cinematic::run(&arguments[1..]),
         _ => Err(usage()),
     }
 }
 
 fn usage() -> String {
-    "usage:\n  sh3d-unreal-acceptance fixture --output <fixture.sh3d>\n  sh3d-unreal-acceptance run --app <sh3d-app.exe> --viewer <viewer.exe> --output <report.json> [--fixture <fixture.sh3d>] [--timeout-seconds <seconds>]\n  sh3d-unreal-acceptance replay --snapshot <manifest.json> --camera <camera-state.json> --viewer <viewer.exe> --output <fresh-report.json> [--width 1920 --height 1080 --seconds 15] [--capture-frames 30]".to_owned()
+    "usage:\n  sh3d-unreal-acceptance fixture --output <fixture.sh3d>\n  sh3d-unreal-acceptance run --app <sh3d-app.exe> --viewer <viewer.exe> --output <report.json> [--fixture <fixture.sh3d>] [--timeout-seconds <seconds>]\n  sh3d-unreal-acceptance replay --snapshot <manifest.json> --camera <camera-state.json> --viewer <viewer.exe> --output <fresh-report.json> [--width 1920 --height 1080 --seconds 15] [--quality interactive|settled] [--camera-motion stationary|yaw] [--capture-frames 30] [--compare-image <reference.png>] [--viewer-log <viewer.log>] [--viewer-arg <argument>]...\n  sh3d-unreal-acceptance cinematic --snapshot <manifest.json> --home <home.sh3d> --viewer <viewer.exe> --output <fresh-photo.png> [--width 1280 --height 720 --quality 1] [--viewer-log <viewer.log>] [--viewer-arg <argument>]...".to_owned()
 }
 
 fn run_acceptance(arguments: &[std::ffi::OsString]) -> Result<(), String> {
@@ -523,6 +525,15 @@ fn optional_flag_value(arguments: &[std::ffi::OsString], name: &str) -> Option<S
         .windows(2)
         .find(|pair| pair[0] == name)
         .and_then(|pair| pair[1].to_str().map(ToOwned::to_owned))
+}
+
+/// Every value of a repeatable flag, in order.
+fn flag_values(arguments: &[std::ffi::OsString], name: &str) -> Vec<std::ffi::OsString> {
+    arguments
+        .windows(2)
+        .filter(|pair| pair[0] == name)
+        .map(|pair| pair[1].clone())
+        .collect()
 }
 
 fn canonical_file(path: PathBuf, label: &str) -> Result<PathBuf, String> {

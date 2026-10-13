@@ -1,18 +1,8 @@
 //! Adapters for the local image-to-3D servers the workshop can drive.
 //!
-//! Two dialects are supported, chosen because they are the current practical
-//! options with an HTTP surface:
-//!
-//! * [`Trellis2Backend`] drives the `trellis2cpp` server, a C++/ggml port of
-//!   Microsoft's TRELLIS.2. Both the model weights and that server are MIT
-//!   licensed, it runs on CUDA/Metal/Vulkan/CPU without a Python runtime, and
-//!   it emits PBR materials, so it is the workshop's default.
-//! * [`Hunyuan3dBackend`] drives Tencent's Hunyuan3D 2.1 FastAPI server. It is
-//!   offered as an alternative because its community licence is territorially
-//!   restricted, so it is never selected automatically.
-//!
-//! Both servers are asynchronous: a request creates a job, progress is polled,
-//! and the finished GLB is fetched separately.
+//! Native TRELLIS.2 owns one process per job. Legacy HTTP adapters remain for
+//! existing installations. Those APIs accept one image and reject extra views
+//! instead of silently discarding them.
 
 use crate::asset::WorkshopAsset;
 use crate::generator::{
@@ -28,21 +18,36 @@ use std::time::{Duration, Instant};
 /// The backends the workshop knows how to talk to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BackendKind {
-    /// TRELLIS.2 through the MIT-licensed `trellis2cpp` server.
+    /// Stage-loaded full TRELLIS.2 4B, for one reference photograph.
     #[default]
+    NativeTrellis2,
+    /// Trained multiview geometry and full RGB texture synthesis.
+    NativeHunyuan3d,
+    /// TRELLIS.2 through the MIT-licensed `trellis2cpp` server.
     Trellis2,
-    /// Tencent Hunyuan3D 2.1 through its official FastAPI server.
+    /// The original bundled Hunyuan3D 2mini Turbo geometry server.
     Hunyuan3d,
 }
 
 impl BackendKind {
-    pub const ALL: [Self; 2] = [Self::Trellis2, Self::Hunyuan3d];
+    pub const ALL: [Self; 4] = [
+        Self::NativeTrellis2,
+        Self::NativeHunyuan3d,
+        Self::Trellis2,
+        Self::Hunyuan3d,
+    ];
+
+    pub const fn is_native(self) -> bool {
+        matches!(self, Self::NativeTrellis2 | Self::NativeHunyuan3d)
+    }
 
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
+            Self::NativeTrellis2 => "TRELLIS.2 4B",
+            Self::NativeHunyuan3d => "Hunyuan3D 2mv + Paint 2.0",
             Self::Trellis2 => "TRELLIS.2 (trellis2cpp)",
-            Self::Hunyuan3d => "Hunyuan3D 2.1",
+            Self::Hunyuan3d => "Hunyuan3D 2mini Turbo (legacy)",
         }
     }
 
@@ -50,6 +55,8 @@ impl BackendKind {
     #[must_use]
     pub const fn default_url(self) -> &'static str {
         match self {
+            Self::NativeTrellis2 => "http://127.0.0.1:8743",
+            Self::NativeHunyuan3d => "http://127.0.0.1:8744",
             Self::Trellis2 => "http://127.0.0.1:8742",
             Self::Hunyuan3d => "http://127.0.0.1:8081",
         }
@@ -59,8 +66,13 @@ impl BackendKind {
     #[must_use]
     pub const fn license_note(self) -> &'static str {
         match self {
-            Self::Trellis2 => "MIT licensed weights and server; commercial use is unrestricted.",
-            Self::Hunyuan3d => {
+            Self::NativeTrellis2 => {
+                "TRELLIS.2 weights and runtime: MIT. DINOv3 image encoder: Meta DINOv3 licence."
+            }
+            Self::Trellis2 => {
+                "TRELLIS.2 weights and server: MIT. Image encoder and other dependencies have separate licences."
+            }
+            Self::NativeHunyuan3d | Self::Hunyuan3d => {
                 "Tencent Community Licence: not licensed for use in the EU, UK or South Korea, \
                  and requires a separate licence above 1 million monthly active users."
             }
@@ -70,6 +82,12 @@ impl BackendKind {
     /// Builds a generator for this backend.
     pub fn generator(self, config: BackendConfig) -> Box<dyn AssetGenerator> {
         match self {
+            Self::NativeTrellis2 => Box::new(crate::native::NativeTrellis2::new(
+                crate::native::NativeRuntime::discover(),
+            )),
+            Self::NativeHunyuan3d => Box::new(crate::hunyuan::FullHunyuan3d::new(
+                crate::hunyuan::HunyuanRuntime::discover(),
+            )),
             Self::Trellis2 => Box::new(Trellis2Backend::new(config)),
             Self::Hunyuan3d => Box::new(Hunyuan3dBackend::new(config)),
         }
@@ -203,6 +221,7 @@ fn decode_generated(
     // scale; the catalog expects a model that rests on the ground plane.
     asset.center_on_ground();
     Ok(GeneratedAsset {
+        glb: bytes.to_vec(),
         asset,
         diagnostics: decoded.diagnostics,
         backend: backend.to_owned(),
@@ -264,13 +283,16 @@ impl AssetGenerator for Trellis2Backend {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<GeneratedAsset, GenerationError> {
         request.validate()?;
+        if request.images.len() != 1 {
+            return Err(GenerationError::InvalidRequest("This legacy server accepts one photo. Select the local workshop backend for multiple views.".to_owned()));
+        }
         let started = Instant::now();
         let client = self.client();
         let image = request.primary_image().ok_or(GenerationError::NoImages)?;
 
         progress(GenerationProgress::stage(GenerationStage::Submitting));
         let mut form = MultipartForm::new();
-        form.file("image", &image.name, image.media_type(), &image.bytes)
+        form.file("image", &image.name, "image/png", &image.inference_png()?)
             .text("quality", Self::quality(request.quality))
             .text("steps", &request.geometry_steps.to_string())
             .text("texture_steps", &request.texture_steps.to_string())
@@ -351,7 +373,7 @@ impl AssetGenerator for Trellis2Backend {
     }
 }
 
-/// Drives the Hunyuan3D 2.1 FastAPI server.
+/// Drives the bundled Hunyuan3D 2mini Turbo geometry server.
 #[derive(Clone, Debug)]
 pub struct Hunyuan3dBackend {
     config: BackendConfig,
@@ -421,6 +443,11 @@ impl AssetGenerator for Hunyuan3dBackend {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<GeneratedAsset, GenerationError> {
         request.validate()?;
+        if request.images.len() != 1 {
+            return Err(GenerationError::InvalidRequest(
+                "The legacy mini Turbo server accepts one photo.".to_owned(),
+            ));
+        }
         let started = Instant::now();
         let client = self.client();
         let image = request.primary_image().ok_or(GenerationError::NoImages)?;
@@ -429,7 +456,7 @@ impl AssetGenerator for Hunyuan3dBackend {
         // This server takes the image as base64 inside a JSON body, and each
         // numeric field has a documented range that it validates strictly.
         let body = serde_json::json!({
-            "image": base64::engine::general_purpose::STANDARD.encode(&image.bytes),
+            "image": base64::engine::general_purpose::STANDARD.encode(image.inference_png()?),
             "remove_background": request.remove_background,
             // The bundled low-VRAM server produces geometry. The desktop app
             // projects the primary source photo onto untextured results, which
@@ -727,7 +754,7 @@ mod tests {
         assert!(
             requests
                 .iter()
-                .any(|line| line.contains("/api/glb/job-1?tex=2048&components=largest"))
+                .any(|line| line.contains("/api/glb/job-1?tex=4096&components=largest"))
         );
     }
 
@@ -830,7 +857,7 @@ mod tests {
             .expect("generation succeeds");
 
         assert_eq!(generated.asset.triangle_count(), 1);
-        assert_eq!(generated.backend, "Hunyuan3D 2.1");
+        assert_eq!(generated.backend, "Hunyuan3D 2mini Turbo (legacy)");
         assert!(
             updates
                 .iter()
@@ -957,7 +984,7 @@ mod tests {
 
     #[test]
     fn the_restricted_backend_is_never_the_default_and_states_its_licence() {
-        assert_eq!(BackendKind::default(), BackendKind::Trellis2);
+        assert_eq!(BackendKind::default(), BackendKind::NativeTrellis2);
         assert!(BackendKind::Trellis2.license_note().contains("MIT"));
         assert!(
             BackendKind::Hunyuan3d

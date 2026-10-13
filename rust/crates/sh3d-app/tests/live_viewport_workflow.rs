@@ -1,5 +1,6 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 use sh3d_app::live_viewport::{LiveViewportFrame, LiveViewportStatus, LiveViewportWorkflow};
+use sh3d_command::{TopCameraController, wheel_zoom_delta};
 use sh3d_core::{
     DoorOrWindowData, DrawingMode, FurnitureKind, Home, HomePieceOfFurniture, LightData,
     LightSource, ObjectId, Room, ShelfUnitData, Wall,
@@ -204,7 +205,7 @@ fn bind_architecture_texture(frame: &mut LiveViewportFrame, source_id: &str, tex
 
 fn set_furniture_opacity(frame: &mut LiveViewportFrame, opacity: f32) {
     let models = Arc::make_mut(&mut frame.furniture_models);
-    models.assets[0].materials[0].opacity = opacity;
+    Arc::make_mut(&mut models.assets)[0].materials[0].opacity = opacity;
     frame.scene = Arc::new(RasterScene::from_scene(&frame.graph, models));
 }
 
@@ -241,6 +242,7 @@ fn representative_viewport_frame(home: &Home, generation: u64) -> LiveViewportFr
         true,
     ));
     LiveViewportFrame {
+        wall_view: Default::default(),
         scene_key: [generation; 7],
         scene: Arc::new(scene),
         graph,
@@ -377,6 +379,7 @@ fn furniture_frame(home: &Home, generation: u64, hovered: Option<&ObjectId>) -> 
         cull_face: RasterCullFace::Back,
     });
     LiveViewportFrame {
+        wall_view: Default::default(),
         scene_key: [generation; 7],
         scene: Arc::new(scene),
         graph,
@@ -402,6 +405,7 @@ fn one_chair_models(translation: Vec3, yaw_radians: f32) -> SceneFurnitureModels
         import_hash: 0xCAFE,
         bounds,
         materials: vec![SceneModelMaterial {
+            optical_surface: None,
             name: "chair".to_owned(),
             ambient: [0.2; 3],
             diffuse: [0.7, 0.4, 0.2],
@@ -411,6 +415,7 @@ fn one_chair_models(translation: Vec3, yaw_radians: f32) -> SceneFurnitureModels
             metallic: 0.0,
             opacity: 1.0,
             illumination_model: Some(2),
+            thin_translucent: false,
             diffuse_texture: None,
             diffuse_texture_index: None,
             normal_texture_index: None,
@@ -418,6 +423,7 @@ fn one_chair_models(translation: Vec3, yaw_radians: f32) -> SceneFurnitureModels
             metallic_texture_index: None,
             occlusion_texture_index: None,
             emissive_texture_index: None,
+            emissive_color_linear: None,
             opacity_texture_index: None,
         }],
         parts: vec![SceneModelMeshPart {
@@ -453,7 +459,7 @@ fn one_chair_models(translation: Vec3, yaw_radians: f32) -> SceneFurnitureModels
         translation,
     );
     SceneFurnitureModels {
-        assets: vec![asset],
+        assets: vec![asset].into(),
         instances: vec![SceneFurnitureModelInstance {
             source_id: ObjectId::from("chair-1"),
             locator: "test://chair.obj".to_owned(),
@@ -563,6 +569,58 @@ fn complete_scene_reaches_the_live_viewport_after_protocol_negotiation() {
     );
     assert!(converged.is_healthy());
     assert!(workflow.runtime_decision().lagging.is_empty());
+}
+
+#[test]
+fn wall_view_toggles_are_viewport_state_without_geometry_or_model_generations() {
+    let fake = FakeUnrealPeer::new();
+    let mut workflow =
+        LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
+    let mut frame = representative_viewport_frame(&architecture_home(), 1);
+    drive_until(
+        "wall view geometry",
+        &mut workflow,
+        &frame,
+        Duration::from_secs(5),
+        |_| local_scene_events(&fake).len() == 1,
+    );
+    fake.publish_health(true);
+    fake.acknowledge_latest();
+    drive_until(
+        "wall view ready",
+        &mut workflow,
+        &frame,
+        Duration::from_secs(5),
+        LiveViewportStatus::is_converged,
+    );
+    let mappings = mapped_payload_count(&fake);
+    let rebuilds = fake.renderer_diagnostics().full_scene_rebuilds;
+    for walls in [vec!["wall-a", "wall-b"], vec!["wall-a"], vec![]] {
+        let prior_events = fake.events().len();
+        frame.wall_view.cut_walls = walls.into_iter().map(str::to_owned).collect();
+        drive_until(
+            "camera-only wall mode",
+            &mut workflow,
+            &frame,
+            Duration::from_secs(5),
+            |_| {
+                fake.events().into_iter().skip(prior_events).any(|event| {
+                    matches!(event,
+                FakePeerEvent::ViewportStateReceived { model_generation:1,update }
+                    if update.cut_walls == frame.wall_view.cut_walls)
+                })
+            },
+        );
+        assert_eq!(mapped_payload_count(&fake), mappings);
+        assert_eq!(fake.renderer_diagnostics().full_scene_rebuilds, rebuilds);
+        assert_eq!(local_scene_events(&fake).len(), 1);
+        assert!(
+            !fake
+                .events()
+                .iter()
+                .any(|event| matches!(event, FakePeerEvent::GeometryUpdateReceived { .. }))
+        );
+    }
 }
 
 #[test]
@@ -696,6 +754,60 @@ fn renderer_ready_with_a_live_publication_but_zero_stable_lights_is_masked() {
     assert!(renderer.last_live_rejection.is_empty());
     assert!(!status.is_healthy());
     assert!(!status.is_converged());
+}
+
+#[test]
+fn close_zoom_reaches_both_fallback_projection_and_unreal_camera_channel() {
+    let fake = FakeUnrealPeer::new();
+    let mut workflow =
+        LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
+    let mut home = Home::default();
+    let mut piece = HomePieceOfFurniture::new("p", "P", 4_000.0, 3_000.0, 250.0);
+    piece.x = 150.0;
+    piece.y = 100.0;
+    home.furniture.push(piece);
+    home.top_camera.x = 150.0;
+    home.top_camera.y = -900.0;
+    home.top_camera.z = 125.0;
+    home.top_camera.yaw = 0.0;
+    home.top_camera.pitch = 0.0;
+    let mut frame = representative_viewport_frame(&home, 1);
+    drive_until(
+        "the live camera channel",
+        &mut workflow,
+        &frame,
+        Duration::from_secs(5),
+        |_| !camera_state_events(&fake).is_empty(),
+    );
+
+    let controller = TopCameraController::default();
+    for _ in 0..1_000 {
+        controller.move_camera(&mut home, wheel_zoom_delta(-1.0, false));
+    }
+    assert!((controller.distance_to_view_center(&home) - 20.0).abs() < 0.01);
+    frame.camera = SceneCamera::from_home(&home);
+
+    // WGPU and the CPU fallback consume this same projection. The orbit
+    // center remains in front of the camera and beyond its near clip plane.
+    let fallback_camera = sh3d_render::RasterCamera::from_scene_camera(&frame.camera);
+    let view_center = fallback_camera
+        .world_to_view
+        .transform_point3(Vec3::new(150.0, 125.0, 100.0));
+    assert!((view_center.z + 20.0).abs() < 0.01);
+    assert!(-view_center.z > fallback_camera.near_clip_cm);
+    assert!(fallback_camera.world_to_view.is_finite());
+
+    drive_until(
+        "the close camera position in Unreal",
+        &mut workflow,
+        &frame,
+        Duration::from_secs(5),
+        |_| {
+            camera_state_events(&fake)
+                .last()
+                .is_some_and(|(_, camera)| camera.position_cm == [150.0, 80.0, 125.0])
+        },
+    );
 }
 
 #[test]
@@ -1776,9 +1888,13 @@ fn parameter_only_material_change_has_no_geometry_or_mapping() {
         .find(|snapshot| snapshot.model_generation == 2)
         .expect("the material snapshot was recovered");
     assert!(recovered.texture_assets.is_empty());
+    // The edited Home paint retains its sRGB provenance; the recovered native
+    // material must contain physical linear RGB, with opacity unchanged.
     assert!(recovered.material_bindings.iter().any(|binding| {
         binding.scene_object_id == "architecture:wall:wall-a"
-            && binding.state.base_color_linear == [0.2, 0.4, 0.8, 1.0]
+            && binding.state.base_color_linear.iter()
+                .zip([0.033104766, 0.13286832, 0.60382736, 1.0])
+                .all(|(actual, expected)| (actual - expected).abs() < 1e-6)
     }));
 }
 
@@ -2040,7 +2156,10 @@ fn first_new_texture_uses_one_mapping_and_only_its_scene_object_geometry_update(
     assert_eq!(
         retained,
         [
+            "architecture:ceiling:room-a".to_owned(),
             "architecture:room:room-a".to_owned(),
+            "architecture:wall-trace:wall-a".to_owned(),
+            "architecture:wall-trace:wall-b".to_owned(),
             "architecture:wall:wall-b".to_owned(),
         ]
     );
@@ -2116,7 +2235,10 @@ fn shader_family_change_uses_geometry_latency_for_only_the_using_object() {
     assert_eq!(
         retained,
         [
+            "architecture:ceiling:room-a".to_owned(),
             "architecture:room:room-a".to_owned(),
+            "architecture:wall-trace:wall-a".to_owned(),
+            "architecture:wall-trace:wall-b".to_owned(),
             "architecture:wall:wall-b".to_owned(),
         ]
     );
@@ -2216,7 +2338,10 @@ fn wall_geometry_update_rebuilds_only_the_changed_scene_object() {
             .map(|object| object.scene_object_id.as_str())
             .collect::<Vec<_>>(),
         [
+            "architecture:ceiling:room-a",
             "architecture:room:room-a",
+            "architecture:wall-trace:wall-a",
+            "architecture:wall-trace:wall-b",
             "architecture:wall:wall-a",
             "architecture:wall:wall-b",
         ]
@@ -2270,13 +2395,15 @@ fn wall_geometry_update_rebuilds_only_the_changed_scene_object() {
             .iter()
             .map(|object| object.scene_object_id.as_str())
             .collect::<Vec<_>>(),
-        ["architecture:wall:wall-a"]
+        ["architecture:wall-trace:wall-a", "architecture:wall:wall-a"]
     );
     assert!(update.deleted_scene_object_ids.is_empty());
     assert_eq!(
         retained,
         [
+            "architecture:ceiling:room-a".to_owned(),
             "architecture:room:room-a".to_owned(),
+            "architecture:wall-trace:wall-b".to_owned(),
             "architecture:wall:wall-b".to_owned(),
         ]
     );
@@ -2329,12 +2456,14 @@ fn wall_geometry_update_rebuilds_only_the_changed_scene_object() {
     assert!(deletion.upserted_scene_objects.is_empty());
     assert_eq!(
         deletion.deleted_scene_object_ids,
-        ["architecture:wall:wall-a"]
+        ["architecture:wall-trace:wall-a", "architecture:wall:wall-a"]
     );
     assert_eq!(
         retained,
         [
+            "architecture:ceiling:room-a".to_owned(),
             "architecture:room:room-a".to_owned(),
+            "architecture:wall-trace:wall-b".to_owned(),
             "architecture:wall:wall-b".to_owned(),
         ]
     );
@@ -2413,9 +2542,17 @@ fn joined_wall_geometry_update_carries_the_complete_affected_set() {
             .iter()
             .map(|object| object.scene_object_id.as_str())
             .collect::<Vec<_>>(),
-        ["architecture:wall:wall-a", "architecture:wall:wall-b"]
+        [
+            "architecture:wall-trace:wall-a",
+            "architecture:wall-trace:wall-b",
+            "architecture:wall:wall-a",
+            "architecture:wall:wall-b"
+        ]
     );
-    assert_eq!(retained, ["architecture:room:room-a"]);
+    assert_eq!(
+        retained,
+        ["architecture:ceiling:room-a", "architecture:room:room-a"]
+    );
     assert!(update.deleted_scene_object_ids.is_empty());
     assert_eq!(complete_scene_count(&fake, 2), 0);
 }
@@ -2483,12 +2620,14 @@ fn room_surface_geometry_update_retains_all_walls() {
             .iter()
             .map(|object| object.scene_object_id.as_str())
             .collect::<Vec<_>>(),
-        ["architecture:room:room-a"]
+        ["architecture:ceiling:room-a", "architecture:room:room-a"]
     );
     assert!(update.deleted_scene_object_ids.is_empty());
     assert_eq!(
         retained,
         [
+            "architecture:wall-trace:wall-a".to_owned(),
+            "architecture:wall-trace:wall-b".to_owned(),
             "architecture:wall:wall-a".to_owned(),
             "architecture:wall:wall-b".to_owned(),
         ]
@@ -2497,6 +2636,96 @@ fn room_surface_geometry_update_retains_all_walls() {
         fake.renderer_diagnostics().full_scene_rebuilds,
         rebuilds_before
     );
+    assert_eq!(complete_scene_count(&fake, 2), 0);
+}
+
+#[test]
+fn terrain_and_attached_furniture_publish_as_one_geometry_update() {
+    use sh3d_core::terrain::{PlanPoint, Terrain};
+    use sh3d_core::terrain_placement::{TerrainPlacement, TerrainPlacementMode};
+    let fake = FakeUnrealPeer::new();
+    let mut workflow =
+        LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
+    let mut home = architecture_home();
+    home.site = Some(sh3d_core::Site::default());
+    let mut terrain = Terrain::default();
+    terrain.existing.extent = Some(vec![
+        PlanPoint::new(-500., -500.),
+        PlanPoint::new(500., -500.),
+        PlanPoint::new(500., 500.),
+        PlanPoint::new(-500., 500.),
+    ]);
+    terrain
+        .existing
+        .sketch
+        .add_point(PlanPoint::new(-100., 0.), 0.);
+    terrain
+        .existing
+        .sketch
+        .add_point(PlanPoint::new(300., 0.), -100.);
+    home.terrain = Some(terrain);
+    TerrainPlacement {
+        mode: TerrainPlacementMode::FollowTerrain,
+        offset_cm: 0.,
+    }
+    .write(&mut home.walls[0].properties);
+    let mut chair = HomePieceOfFurniture::new("chair", "Chair", 40., 40., 80.);
+    chair.elevation = -25.;
+    home.furniture.push(chair);
+    let initial = furniture_frame(&home, 1, None);
+    drive_until(
+        "initial terrain furniture scene",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        |_| local_scene_events(&fake).len() == 1,
+    );
+    fake.publish_health(true);
+    fake.acknowledge_latest();
+    drive_until(
+        "usable terrain furniture scene",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        LiveViewportStatus::is_converged,
+    );
+    home.terrain.as_mut().unwrap().existing.sketch.points[1].elevation = -200.;
+    home.furniture[0].elevation = -50.;
+    let changed = furniture_frame(&home, 2, None);
+    drive_until(
+        "one coherent terrain update",
+        &mut workflow,
+        &changed,
+        Duration::from_secs(5),
+        |_| {
+            fake.events()
+                .iter()
+                .any(|event| matches!(event, FakePeerEvent::GeometryUpdateReceived { .. }))
+        },
+    );
+    let updates = fake
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            FakePeerEvent::GeometryUpdateReceived { update, .. } => Some(update),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(
+        updates[0].publication.model_generation.0, 2,
+        "terrain and furniture must not be published in separate generations"
+    );
+    let ids = updates[0]
+        .upserted_scene_objects
+        .iter()
+        .map(|o| o.scene_object_id.as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        ids.contains(&"chair") && ids.contains(&"architecture:wall:wall-a"),
+        "missing related objects: {ids:?}"
+    );
+    assert!(scene_object_batch_events(&fake).is_empty());
     assert_eq!(complete_scene_count(&fake, 2), 0);
 }
 
@@ -2565,14 +2794,16 @@ fn opening_edit_updates_its_wall_after_furniture_state_without_a_full_rebuild() 
             .iter()
             .map(|object| object.scene_object_id.as_str())
             .collect::<Vec<_>>(),
-        ["architecture:wall:wall-a"]
+        ["architecture:wall-trace:wall-a", "architecture:wall:wall-a"]
     );
     assert!(update.deleted_scene_object_ids.is_empty());
     assert_eq!(
         retained,
         [
             "door-a".to_owned(),
+            "architecture:ceiling:room-a".to_owned(),
             "architecture:room:room-a".to_owned(),
+            "architecture:wall-trace:wall-b".to_owned(),
             "architecture:wall:wall-b".to_owned(),
         ]
     );
@@ -2745,12 +2976,22 @@ fn root_furniture_add_and_remove_use_incremental_geometry_updates() {
 
 #[test]
 fn deleting_and_restoring_a_group_updates_wall_openings_and_retains_unrelated_objects() {
-    let geometry_update_events = |fake: &FakeUnrealPeer| fake.events().into_iter().filter_map(|event| match event {
-        FakePeerEvent::GeometryUpdateReceived { update, retained_scene_object_ids, .. } => Some((update, retained_scene_object_ids)),
-        _ => None,
-    }).collect::<Vec<_>>();
+    let geometry_update_events = |fake: &FakeUnrealPeer| {
+        fake.events()
+            .into_iter()
+            .filter_map(|event| match event {
+                FakePeerEvent::GeometryUpdateReceived {
+                    update,
+                    retained_scene_object_ids,
+                    ..
+                } => Some((update, retained_scene_object_ids)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
     let fake = FakeUnrealPeer::new();
-    let mut workflow = LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
+    let mut workflow =
+        LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
     let mut grouped = architecture_home_with_opening();
     let mut group = HomePieceOfFurniture::new("doors", "Doors", 1.0, 1.0, 1.0);
     group.kind = FurnitureKind::Group;
@@ -2758,76 +2999,175 @@ fn deleting_and_restoring_a_group_updates_wall_openings_and_retains_unrelated_ob
     grouped.furniture.push(group);
     grouped.set_selected_items(vec!["doors".into()]);
     let initial = furniture_frame(&grouped, 1, None);
-    drive_until("group with opening", &mut workflow, &initial, Duration::from_secs(5), |_| local_scene_events(&fake).len() == 1);
+    drive_until(
+        "group with opening",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        |_| local_scene_events(&fake).len() == 1,
+    );
     fake.publish_health(true);
     fake.acknowledge_latest();
-    drive_until("usable group with opening", &mut workflow, &initial, Duration::from_secs(5), LiveViewportStatus::is_converged);
+    drive_until(
+        "usable group with opening",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        LiveViewportStatus::is_converged,
+    );
     let rebuilds = fake.renderer_diagnostics().full_scene_rebuilds;
     let mut deleted = grouped.clone();
     deleted.furniture.clear();
     deleted.set_selected_items(Vec::new());
     for (generation, home) in [(2, &deleted), (3, &grouped)] {
         let frame = furniture_frame(home, generation, None);
-        drive_until("combined group and wall Geometry Update", &mut workflow, &frame, Duration::from_secs(5),
+        drive_until(
+            "combined group and wall Geometry Update",
+            &mut workflow,
+            &frame,
+            Duration::from_secs(5),
             |_| {
-                assert!(!fake.events().iter().any(|event| matches!(event, FakePeerEvent::Failed)), "peer events: {:?}", fake.events());
+                assert!(
+                    !fake
+                        .events()
+                        .iter()
+                        .any(|event| matches!(event, FakePeerEvent::Failed)),
+                    "peer events: {:?}",
+                    fake.events()
+                );
                 geometry_update_events(&fake).len() == generation as usize - 1
-            });
+            },
+        );
         let events = geometry_update_events(&fake);
         let update = &events.last().unwrap().0;
-        assert!(update.upserted_scene_objects.iter().any(|object| object.scene_object_id == "architecture:wall:wall-a"));
-        assert!(!update.upserted_scene_objects.iter().any(|object| object.scene_object_id == "architecture:wall:wall-b"));
-        assert_eq!(update.replacement_scene_object_groups.as_ref().unwrap().len(), if generation == 2 { 0 } else { 1 });
+        assert!(
+            update
+                .upserted_scene_objects
+                .iter()
+                .any(|object| object.scene_object_id == "architecture:wall:wall-a")
+        );
+        assert!(
+            !update
+                .upserted_scene_objects
+                .iter()
+                .any(|object| object.scene_object_id == "architecture:wall:wall-b")
+        );
+        assert_eq!(
+            update
+                .replacement_scene_object_groups
+                .as_ref()
+                .unwrap()
+                .len(),
+            if generation == 2 { 0 } else { 1 }
+        );
         assert_eq!(complete_scene_count(&fake, generation), 0);
         assert_eq!(fake.renderer_diagnostics().full_scene_rebuilds, rebuilds);
         fake.acknowledge_latest();
-        drive_until("usable combined edit", &mut workflow, &frame, Duration::from_secs(5), LiveViewportStatus::is_converged);
+        drive_until(
+            "usable combined edit",
+            &mut workflow,
+            &frame,
+            Duration::from_secs(5),
+            LiveViewportStatus::is_converged,
+        );
     }
 }
 
 #[test]
 fn grouping_and_ungrouping_replace_hierarchy_without_rebuilding_or_mapping_geometry() {
     let fake = FakeUnrealPeer::new();
-    let mut workflow = LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
+    let mut workflow =
+        LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
     let grouped = nested_furniture_home();
     let initial = furniture_frame(&grouped, 1, None);
-    drive_until("initial groups", &mut workflow, &initial, Duration::from_secs(5),
-        |_| local_scene_events(&fake).len() == 1);
+    drive_until(
+        "initial groups",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        |_| local_scene_events(&fake).len() == 1,
+    );
     fake.publish_health(true);
     fake.acknowledge_latest();
-    drive_until("usable groups", &mut workflow, &initial, Duration::from_secs(5), LiveViewportStatus::is_converged);
+    drive_until(
+        "usable groups",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        LiveViewportStatus::is_converged,
+    );
     let mappings = mapped_payload_count(&fake);
     let builds = fake.renderer_diagnostics();
     let mut ungrouped = Home::default();
-    ungrouped.furniture.extend(grouped.furniture[0].children[1].children.iter().cloned().rev());
-    ungrouped.furniture.push(grouped.furniture[0].children[0].clone());
-    for (generation, home, group_count) in [(2, &ungrouped, 0), (3, &grouped, 2), (4, &ungrouped, 0)] {
+    ungrouped.furniture.extend(
+        grouped.furniture[0].children[1]
+            .children
+            .iter()
+            .cloned()
+            .rev(),
+    );
+    ungrouped
+        .furniture
+        .push(grouped.furniture[0].children[0].clone());
+    for (generation, home, group_count) in
+        [(2, &ungrouped, 0), (3, &grouped, 2), (4, &ungrouped, 0)]
+    {
         let frame = furniture_frame(home, generation, None);
-        drive_until("hierarchy State Update", &mut workflow, &frame, Duration::from_secs(5),
-            |_| scene_object_batch_events(&fake).len() == generation as usize - 1);
+        drive_until(
+            "hierarchy State Update",
+            &mut workflow,
+            &frame,
+            Duration::from_secs(5),
+            |_| scene_object_batch_events(&fake).len() == generation as usize - 1,
+        );
         let events = scene_object_batch_events(&fake);
         let (batch, _, groups) = events.last().unwrap();
-        assert_eq!(batch.replacement_scene_object_groups.as_ref().unwrap().len(), group_count);
+        assert_eq!(
+            batch
+                .replacement_scene_object_groups
+                .as_ref()
+                .unwrap()
+                .len(),
+            group_count
+        );
         assert_eq!(groups.len(), group_count);
         assert_eq!(mapped_payload_count(&fake), mappings);
         assert_eq!(fake.renderer_diagnostics(), builds);
         assert_eq!(complete_scene_count(&fake, generation), 0);
         fake.acknowledge_latest();
-        drive_until("usable replacement hierarchy", &mut workflow, &frame, Duration::from_secs(5), LiveViewportStatus::is_converged);
+        drive_until(
+            "usable replacement hierarchy",
+            &mut workflow,
+            &frame,
+            Duration::from_secs(5),
+            LiveViewportStatus::is_converged,
+        );
     }
 }
 
 #[test]
 fn refreshed_cache_key_with_identical_render_content_does_not_publish_a_scene() {
     let fake = FakeUnrealPeer::new();
-    let mut workflow = LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
+    let mut workflow =
+        LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
     let home = nested_furniture_home();
     let initial = furniture_frame(&home, 1, None);
-    drive_until("initial groups", &mut workflow, &initial, Duration::from_secs(5),
-        |_| local_scene_events(&fake).len() == 1);
+    drive_until(
+        "initial groups",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        |_| local_scene_events(&fake).len() == 1,
+    );
     fake.publish_health(true);
     fake.acknowledge_latest();
-    drive_until("usable groups", &mut workflow, &initial, Duration::from_secs(5), LiveViewportStatus::is_converged);
+    drive_until(
+        "usable groups",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        LiveViewportStatus::is_converged,
+    );
     let builds = fake.renderer_diagnostics();
     let mappings = mapped_payload_count(&fake);
     let refreshed = furniture_frame(&home, 2, None);
@@ -2845,20 +3185,41 @@ fn refreshed_cache_key_with_identical_render_content_does_not_publish_a_scene() 
 #[test]
 fn edits_wait_for_acknowledgement_and_coalesce_without_complete_scene_fallback() {
     let fake = FakeUnrealPeer::new();
-    let mut workflow = LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
+    let mut workflow =
+        LiveViewportWorkflow::with_live_peer(fake.adapter(), fake.take_live_scene_config());
     let grouped = nested_furniture_home();
     let initial = furniture_frame(&grouped, 1, None);
-    drive_until("initial groups", &mut workflow, &initial, Duration::from_secs(5),
-        |_| local_scene_events(&fake).len() == 1);
+    drive_until(
+        "initial groups",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        |_| local_scene_events(&fake).len() == 1,
+    );
     fake.publish_health(true);
     fake.acknowledge_latest();
-    drive_until("usable groups", &mut workflow, &initial, Duration::from_secs(5), LiveViewportStatus::is_converged);
+    drive_until(
+        "usable groups",
+        &mut workflow,
+        &initial,
+        Duration::from_secs(5),
+        LiveViewportStatus::is_converged,
+    );
     let mut ungrouped = Home::default();
-    ungrouped.furniture.extend(grouped.furniture[0].children[1].children.iter().cloned());
-    ungrouped.furniture.push(grouped.furniture[0].children[0].clone());
+    ungrouped
+        .furniture
+        .extend(grouped.furniture[0].children[1].children.iter().cloned());
+    ungrouped
+        .furniture
+        .push(grouped.furniture[0].children[0].clone());
     let second = furniture_frame(&ungrouped, 2, None);
-    drive_until("ungroup submitted", &mut workflow, &second, Duration::from_secs(5),
-        |_| scene_object_batch_events(&fake).len() == 1);
+    drive_until(
+        "ungroup submitted",
+        &mut workflow,
+        &second,
+        Duration::from_secs(5),
+        |_| scene_object_batch_events(&fake).len() == 1,
+    );
     // Deliberately withhold the renderer acknowledgement while the user
     // immediately regroups. A ready projection must not force a full scene.
     let third = furniture_frame(&grouped, 3, None);
@@ -2870,11 +3231,22 @@ fn edits_wait_for_acknowledgement_and_coalesce_without_complete_scene_fallback()
     assert_eq!(scene_object_batch_events(&fake).len(), 1);
     assert_eq!(complete_scene_count(&fake, 3), 0);
     fake.acknowledge_latest();
-    drive_until("regroup after acknowledgement", &mut workflow, &third, Duration::from_secs(5),
-        |_| scene_object_batch_events(&fake).len() == 2);
+    drive_until(
+        "regroup after acknowledgement",
+        &mut workflow,
+        &third,
+        Duration::from_secs(5),
+        |_| scene_object_batch_events(&fake).len() == 2,
+    );
     assert_eq!(complete_scene_count(&fake, 3), 0);
     fake.acknowledge_latest();
-    drive_until("final groups usable", &mut workflow, &third, Duration::from_secs(5), LiveViewportStatus::is_converged);
+    drive_until(
+        "final groups usable",
+        &mut workflow,
+        &third,
+        Duration::from_secs(5),
+        LiveViewportStatus::is_converged,
+    );
 }
 
 #[test]

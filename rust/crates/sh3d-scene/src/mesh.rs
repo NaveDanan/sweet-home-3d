@@ -144,18 +144,29 @@ impl SceneGeometry {
             })
             .collect::<Vec<_>>();
 
-        for (index, room) in home.rooms.iter().enumerate().filter(|(_,room)| !off_site.contains(&room.id)) {
+        for (index, room) in home
+            .rooms
+            .iter()
+            .enumerate()
+            .filter(|(_, room)| !off_site.contains(&room.id))
+        {
             let target = level_geometry(home, &mut levels, room.level_id.as_ref());
             target.meshes.extend(room_meshes(home, index, room));
         }
-        for wall in home.walls.iter().filter(|wall| !off_site.contains(&wall.id)) {
+        for wall in home
+            .walls
+            .iter()
+            .filter(|wall| !off_site.contains(&wall.id))
+        {
             let (meshes, openings) = wall_meshes(home, wall);
             let target = level_geometry(home, &mut levels, wall.level_id.as_ref());
             target.meshes.extend(meshes);
             target.wall_openings.extend(openings);
         }
 
-        Self { levels }
+        let mut geometry = Self { levels };
+        crate::terrain_placement::apply(home, &mut geometry);
+        geometry
     }
 
     pub fn meshes(&self) -> impl Iterator<Item = &SceneMesh> {
@@ -595,7 +606,12 @@ fn room_polygon_mesh(
     if indices.is_empty() {
         return None;
     }
-    let material = if part == SceneMeshPart::RoomCeiling {
+    // A slab's lower face is a ceiling surface. Reusing its upper floor
+    // material projects upstairs parquet/stone onto the room underneath.
+    let material = if matches!(
+        part,
+        SceneMeshPart::RoomCeiling | SceneMeshPart::RoomFloorBottom
+    ) {
         SceneMaterial {
             slot: SceneMaterialSlot::RoomCeiling,
             color: room.ceiling_color,
@@ -753,6 +769,9 @@ fn room_surface_polygons(home: &Home, room_index: usize, floor: bool) -> Vec<Pol
 }
 
 fn room_surface_elevation(home: &Home, room: &Room, floor: bool) -> f32 {
+    if !floor && let Some(height) = room.ceiling_height_override_cm() {
+        return resolve_level(home, room.level_id.as_ref()).map_or(0.0, |level| level.elevation) + height;
+    }
     let Some(level) = resolve_level(home, room.level_id.as_ref()) else {
         return if floor { 0.0 } else { home.wall_height };
     };
@@ -2928,6 +2947,9 @@ fn merge_intervals(intervals: &[(f32, f32)]) -> Vec<(f32, f32)> {
 fn room_height_at(home: &Home, room: &Room, point: Vec2) -> f32 {
     let level = resolve_level(home, room.level_id.as_ref());
     let elevation = level.map_or(0.0, |level| level.elevation);
+    if let Some(height) = room.ceiling_height_override_cm() {
+        return elevation + height;
+    }
     let nominal = elevation + level.map_or(home.wall_height, |level| level.height);
     let last_level = match level {
         Some(level) => home.levels.last().is_some_and(|last| last.id == level.id),
@@ -3012,7 +3034,7 @@ fn wall_is_at_level(home: &Home, wall: &Wall, room_level: Option<&Level>) -> boo
     }
 }
 
-fn wall_elevations(home: &Home, wall: &Wall) -> (f32, f32, f32) {
+pub(crate) fn wall_elevations(home: &Home, wall: &Wall) -> (f32, f32, f32) {
     let start_height = wall.height.unwrap_or(home.wall_height);
     let end_height = wall.height_at_end.unwrap_or(start_height);
     let Some(level) = resolve_level(home, wall.level_id.as_ref()) else {

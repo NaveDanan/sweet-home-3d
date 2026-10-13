@@ -6,7 +6,7 @@ use sh3d_command::{
     JAVA_PLAN_SNAP_MARGIN_PX, PlanEditController, PlanLengthUnit, PlanSnap, PlanSnapService,
     PlanSnapTarget, PlanSnappingOptions,
 };
-use sh3d_core::{DimensionLine, Home, ObjectId};
+use sh3d_core::{DimensionLine, Home, ObjectId, Room};
 use sh3d_i18n::{FormatArg, LocaleFormats, LocaleId};
 use sh3d_render::{AlignmentObjectKind, AngleFeedback, PlanFeedback, PlanViewport};
 
@@ -53,6 +53,7 @@ pub fn creation_feedback(
     options: PlanSnappingOptions,
     viewport: PlanViewport,
     strings: &PlanDialogLocalization,
+    wall_thickness_cm: f32,
 ) -> PlanGestureFeedback {
     let snap = resolve_creation_snap(home, mode, committed_points_cm, raw_point_cm, options);
     let resolved_point_cm = snap
@@ -73,9 +74,18 @@ pub fn creation_feedback(
         PlanCreationMode::Polylines => Some(AlignmentObjectKind::Polyline),
         PlanCreationMode::Labels => None,
     };
-    let mut renderer = renderer_kind.map_or_else(PlanFeedback::default, |kind| {
-        PlanFeedback::java_alignment(home, viewport, kind, None, resolved_point_cm, show_point)
-    });
+    let mut renderer = if mode == PlanCreationMode::Walls {
+        PlanFeedback::java_wall_creation_alignment(
+            home,
+            viewport,
+            committed_points_cm,
+            resolved_point_cm,
+        )
+    } else {
+        renderer_kind.map_or_else(PlanFeedback::default, |kind| {
+            PlanFeedback::java_alignment(home, viewport, kind, None, resolved_point_cm, show_point)
+        })
+    };
     renderer.angle = angle_feedback(committed_points_cm, resolved_point_cm, mode);
     let dimension_lines = if mode == PlanCreationMode::Dimensions && committed_points_cm.is_empty()
     {
@@ -90,7 +100,13 @@ pub fn creation_feedback(
     } else {
         feedback_dimension_lines(mode, committed_points_cm, resolved_point_cm, viewport)
     };
-    let tooltip = feedback_tooltip(mode, committed_points_cm, resolved_point_cm, strings, 7.5);
+    let tooltip = feedback_tooltip(
+        mode,
+        committed_points_cm,
+        resolved_point_cm,
+        strings,
+        wall_thickness_cm,
+    );
     PlanGestureFeedback {
         raw_point_cm,
         resolved_point_cm,
@@ -150,6 +166,72 @@ pub fn geometry_angle_feedback(mode: PlanCreationMode, points: &[Vec2]) -> Optio
     )
 }
 
+#[must_use]
+pub fn in_progress_room(committed_points_cm: &[Vec2], current_point_cm: Vec2) -> Option<Room> {
+    let mut points = committed_points_cm.to_vec();
+    points.push(current_point_cm);
+    if points.len() < 3 || points.iter().any(|point| !point.is_finite()) {
+        return None;
+    }
+
+    let mut twice_signed_area = 0.0_f64;
+    let mut centroid_x = 0.0_f64;
+    let mut centroid_y = 0.0_f64;
+    for index in 0..points.len() {
+        let point = points[index];
+        let next = points[(index + 1) % points.len()];
+        let cross = f64::from(point.x) * f64::from(next.y) - f64::from(next.x) * f64::from(point.y);
+        twice_signed_area += cross;
+        centroid_x += f64::from(point.x + next.x) * cross;
+        centroid_y += f64::from(point.y + next.y) * cross;
+    }
+    if twice_signed_area.abs() <= 0.02 {
+        return None;
+    }
+
+    let centroid = Vec2::new(
+        (centroid_x / (3.0 * twice_signed_area)) as f32,
+        (centroid_y / (3.0 * twice_signed_area)) as f32,
+    );
+    let min = points
+        .iter()
+        .copied()
+        .reduce(Vec2::min)
+        .expect("checked non-empty points");
+    let max = points
+        .iter()
+        .copied()
+        .reduce(Vec2::max)
+        .expect("checked non-empty points");
+    let bounds_center = (min + max) / 2.0;
+
+    Some(Room {
+        id: "room-creation-preview".into(),
+        properties: Default::default(),
+        points,
+        name: None,
+        name_x_offset: 0.0,
+        name_y_offset: -40.0,
+        name_style: None,
+        name_angle: 0.0,
+        area_visible: true,
+        area_x_offset: centroid.x - bounds_center.x,
+        area_y_offset: centroid.y - bounds_center.y,
+        area_style: None,
+        area_angle: 0.0,
+        floor_visible: true,
+        floor_color: None,
+        floor_texture: None,
+        floor_shininess: 0.0,
+        ceiling_visible: true,
+        ceiling_color: None,
+        ceiling_texture: None,
+        ceiling_shininess: 0.0,
+        ceiling_flat: true,
+        level_id: None,
+    })
+}
+
 fn resolve_creation_snap(
     home: &Home,
     mode: PlanCreationMode,
@@ -160,7 +242,15 @@ fn resolve_creation_snap(
     match mode {
         PlanCreationMode::Walls => {
             let origin = points.last().copied().unwrap_or(raw);
-            PlanSnapService::wall_endpoint(home, None, origin, raw, options)
+            let prior_points = &points[..points.len().saturating_sub(1)];
+            PlanSnapService::wall_endpoint_with_alignment_points(
+                home,
+                None,
+                origin,
+                raw,
+                prior_points,
+                options,
+            )
         }
         PlanCreationMode::Rooms => {
             let previous = points.last().copied().unwrap_or(raw);
@@ -1124,6 +1214,7 @@ mod tests {
             options,
             viewport,
             &strings(),
+            7.5,
         );
         assert_eq!(wall.resolved_point_cm, Vec2::new(103.0, 0.0));
         assert!(wall.tooltip.as_deref().unwrap().contains("Length: 103 cm"));
@@ -1137,6 +1228,7 @@ mod tests {
             options,
             viewport,
             &strings(),
+            0.0,
         );
         assert_eq!(room.dimension_lines.len(), 3);
         assert!(room.renderer.angle.is_some());
@@ -1161,6 +1253,7 @@ mod tests {
             options,
             viewport,
             &strings(),
+            0.0,
         );
         assert_eq!(dimension.dimension_lines[0].offset, -30.0);
 
@@ -1175,6 +1268,7 @@ mod tests {
             },
             viewport,
             &strings(),
+            0.0,
         );
         assert_eq!(measured.dimension_lines.len(), 1);
         assert!(
@@ -1189,6 +1283,96 @@ mod tests {
                 .abs()
                 < 1e-4
         );
+    }
+
+    #[test]
+    fn in_progress_room_uses_live_point_and_centers_its_area() {
+        let room = in_progress_room(
+            &[Vec2::ZERO, Vec2::new(400.0, 0.0)],
+            Vec2::new(400.0, 200.0),
+        )
+        .expect("the live point completes a non-empty room");
+
+        assert_eq!(
+            room.points,
+            vec![Vec2::ZERO, Vec2::new(400.0, 0.0), Vec2::new(400.0, 200.0)]
+        );
+        assert!((room.area() - 40_000.0).abs() < 0.001);
+        assert!((room.area_x_offset - 200.0 / 3.0).abs() < 0.001);
+        assert!((room.area_y_offset + 100.0 / 3.0).abs() < 0.001);
+        assert!(room.area_visible);
+        assert!(room.floor_visible);
+        assert_eq!(room.floor_color, None);
+
+        assert!(in_progress_room(&[Vec2::ZERO, Vec2::X], Vec2::new(2.0, 0.0)).is_none());
+    }
+
+    #[test]
+    fn wall_creation_feedback_aligns_with_first_sequence_point_but_not_current_origin() {
+        let viewport = PlanViewport::new(
+            ModelRect::new(Vec2::splat(-500.0), Vec2::splat(1_500.0)),
+            1.0,
+        );
+        let feedback = creation_feedback(
+            &Home::default(),
+            PlanCreationMode::Walls,
+            &[Vec2::ZERO, Vec2::new(100.0, 0.0), Vec2::new(100.0, 100.0)],
+            Vec2::new(1.0, 100.0),
+            PlanSnappingOptions::default(),
+            viewport,
+            &strings(),
+            7.5,
+        );
+        assert_eq!(feedback.resolved_point_cm, Vec2::new(0.0, 100.0));
+        assert_eq!(
+            feedback.renderer.alignment_guides,
+            [sh3d_render::AlignmentGuide {
+                from_cm: Vec2::new(0.0, 125.0),
+                to_cm: Vec2::new(0.0, -25.0),
+            }]
+        );
+
+        let closing = creation_feedback(
+            &Home::default(),
+            PlanCreationMode::Walls,
+            &[
+                Vec2::ZERO,
+                Vec2::new(100.0, 0.0),
+                Vec2::new(100.0, 100.0),
+                Vec2::new(0.0, 100.0),
+            ],
+            Vec2::splat(1.0),
+            PlanSnappingOptions::default(),
+            viewport,
+            &strings(),
+            7.5,
+        );
+        assert_eq!(closing.resolved_point_cm, Vec2::ZERO);
+        assert_eq!(
+            closing.renderer.alignment_guides,
+            [
+                sh3d_render::AlignmentGuide {
+                    from_cm: Vec2::new(0.0, -25.0),
+                    to_cm: Vec2::new(0.0, 25.0),
+                },
+                sh3d_render::AlignmentGuide {
+                    from_cm: Vec2::new(-25.0, 0.0),
+                    to_cm: Vec2::new(25.0, 0.0),
+                },
+            ]
+        );
+
+        let first_segment = creation_feedback(
+            &Home::default(),
+            PlanCreationMode::Walls,
+            &[Vec2::ZERO],
+            Vec2::new(0.0, 100.0),
+            PlanSnappingOptions::default(),
+            viewport,
+            &strings(),
+            7.5,
+        );
+        assert!(first_segment.renderer.alignment_guides.is_empty());
     }
 
     #[test]
@@ -1212,6 +1396,7 @@ mod tests {
                 },
                 viewport,
                 &strings,
+                0.0,
             );
             let base = PlanDisplayList::from_home(&home, viewport, &PlanDisplayOptions::default());
             let overlay = PlanOverlayDisplayList::from_base_display_list(

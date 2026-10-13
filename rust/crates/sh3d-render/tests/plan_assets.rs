@@ -373,7 +373,7 @@ fn real_fixture_model_projection_is_read_only_and_repeatable() {
     let piece = home
         .furniture
         .iter()
-        .filter(|piece| piece.model.is_some() && !piece.door_or_window)
+        .filter(|piece| piece.model.is_some() && piece.plan_icon.is_none() && !piece.door_or_window)
         .min_by_key(|piece| piece.model_size.unwrap_or(u64::MAX))
         .expect("real fixture should have model furniture");
 

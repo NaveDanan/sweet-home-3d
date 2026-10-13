@@ -6,8 +6,11 @@
 //! performed by the parity port. Unreal receives renderer-neutral triangles in
 //! centimetres and is responsible only for high-fidelity presentation.
 
+pub mod cinematic;
 pub mod live_ipc;
 pub mod live_runtime;
+
+pub use cinematic::*;
 
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -31,6 +34,7 @@ use std::{
 };
 
 pub const PROTOCOL_VERSION: u32 = 3;
+pub const OPTICAL_SCENE_FORMAT_VERSION: u32 = 4;
 pub const RENDERER_STATUS_FILE: &str = "renderer-status.json";
 pub const WGPU_FALLBACK_EVIDENCE_ENV: &str = "SH3D_WGPU_FALLBACK_EVIDENCE";
 pub const CAMERA_FEEDBACK_FILE: &str = "camera-out.json";
@@ -38,6 +42,12 @@ pub const CAMERA_FEEDBACK_FILE: &str = "camera-out.json";
 /// child window is click-through, so Unreal never sees the pointer and the
 /// host has to publish which pad control is hovered and which one is held.
 pub const NAVIGATION_STATE_FILE: &str = "navigation-state.json";
+/// Print still handshake: the host publishes the request, the viewer answers
+/// with the result file after writing the PNG it names.
+pub const PRINT_CAPTURE_REQUEST_FILE: &str = "print-capture-request.json";
+pub const PRINT_CAPTURE_RESULT_FILE: &str = "print-capture.json";
+/// Largest still edge the host accepts from the viewer.
+pub const MAX_PRINT_CAPTURE_DIMENSION: u32 = 8192;
 const LINE_GROUP_KEY: &str = "lines";
 const UNREAL_LINE_HALF_WIDTH_CM: f32 = 0.5;
 
@@ -141,6 +151,26 @@ pub struct UnrealRendererStatus {
     pub internal_height: u32,
     #[serde(default)]
     pub rendering_suspended: bool,
+    /// The viewer answers `PRINT_CAPTURE_REQUEST_FILE`. Older packaged viewers
+    /// omit it, and the host then prints its own 3D raster.
+    #[serde(default)]
+    pub print_capture: bool,
+    /// The viewer answers `CINEMATIC_CAPTURE_REQUEST_FILE`: photos and videos
+    /// can be rendered by Unreal from any camera. Older packaged viewers omit
+    /// it, and the host renders them on the CPU.
+    #[serde(default)]
+    pub cinematic_capture: bool,
+    /// The GPU and RHI allow the path tracer; otherwise cinematic captures
+    /// settle Lumen instead.
+    #[serde(default)]
+    pub path_tracing: bool,
+    /// A cinematic capture is rendering; the live view shows its frames.
+    #[serde(default)]
+    pub cinematic_capture_active: bool,
+    /// Bytes of dedicated GPU memory, sizing the largest capture the viewer
+    /// renders at once; zero when unknown.
+    #[serde(default)]
+    pub dedicated_video_memory: u64,
     pub message: String,
 }
 
@@ -243,15 +273,42 @@ impl Default for UnrealRenderingFeatures {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct UnrealEnvironment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realistic_sky: Option<sh3d_core::sky::SkySimulation>,
     #[serde(default)]
     pub surroundings_preset: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surroundings_vegetation_instances: Vec<sh3d_core::SurroundingsVegetationInstance>,
     #[serde(default)]
     pub site_boundary: Option<[f32; 5]>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub terrain_presented: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_surroundings: bool,
     pub ground_color_linear: [f32; 3],
     pub sky_color_linear: [f32; 3],
     pub light_color_linear: [f32; 3],
     pub drawing_mode: String,
     pub walls_alpha: f32,
+}
+
+impl UnrealEnvironment {
+    /// Whether moving from `self` to `next` replaces static scenery (presets,
+    /// site clipping, or terrain presentation) and therefore cannot travel as
+    /// an Environment State Update: the viewer only swaps those meshes on a
+    /// complete geometry publication.
+    #[must_use]
+    pub fn requires_geometry_publication(&self, next: &Self) -> bool {
+        self.surroundings_preset != next.surroundings_preset
+            || self.surroundings_vegetation_instances != next.surroundings_vegetation_instances
+            || self.site_boundary != next.site_boundary
+            || self.terrain_presented != next.terrain_presented
+            || self.hide_surroundings != next.hide_surroundings
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -266,8 +323,13 @@ pub struct UnrealMeshSection {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct UnrealMaterial {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optical_surface: Option<sh3d_scene::OpticalSurface>,
     pub base_color_linear: [f32; 4],
     pub alpha_mode: UnrealAlphaMode,
+    /// Selects the optical ThinTranslucent shader family for glass/crystal.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub thin_translucent: bool,
     pub roughness: f32,
     pub specular: f32,
     pub metallic: f32,
@@ -285,7 +347,13 @@ pub struct UnrealMaterial {
     pub metallic_roughness_packed: bool,
     pub occlusion_texture_file: Option<String>,
     pub emissive_texture_file: Option<String>,
+    /// Authored linear HDR radiance. Missing preserves legacy map-only gain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emissive_color_linear: Option<[f32; 3]>,
     pub opacity_texture_file: Option<String>,
+    /// Grayscale height map driving parallax in the Unreal surface material.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_texture_file: Option<String>,
 }
 
 impl UnrealMaterial {
@@ -298,6 +366,7 @@ impl UnrealMaterial {
             self.occlusion_texture_file.as_ref(),
             self.emissive_texture_file.as_ref(),
             self.opacity_texture_file.as_ref(),
+            self.height_texture_file.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -342,10 +411,16 @@ pub struct UnrealCameraSnapshot {
     pub forward: [f32; 3],
     pub up: [f32; 3],
     pub horizontal_field_of_view_degrees: f32,
+    #[serde(default, skip_serializing_if = "projection_offset_is_zero")]
+    pub projection_offset: [f32; 2],
     pub time_epoch_millis: i64,
     pub sun_direction: Option<[f32; 3]>,
     pub sun_color_linear: Option<[f32; 3]>,
     pub daylight: Option<bool>,
+}
+
+pub(crate) fn projection_offset_is_zero(offset: &[f32; 2]) -> bool {
+    *offset == [0.0; 2]
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -368,6 +443,42 @@ pub struct UnrealNavigationState {
     pub hovered: String,
     /// Name of the pad control held down, or an empty string.
     pub pressed: String,
+    /// Host-owned visibility for the native info overlay. Omission keeps the
+    /// legacy viewer's local visibility; repeated values are idempotent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info_panel_visible: Option<bool>,
+}
+
+/// Host request for one still of the viewer's current view, printed as the 3D
+/// page while Unreal presents the 3D view.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct UnrealPrintCaptureRequest {
+    pub protocol_version: u32,
+    pub sequence: u64,
+}
+
+/// Viewer answer to the request with the same sequence: either a PNG named by
+/// `print_capture_file_name` in the session directory, or an error.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct UnrealPrintCaptureResult {
+    pub protocol_version: u32,
+    pub sequence: u64,
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub error: String,
+}
+
+/// Decoded straight-alpha RGBA still returned by the viewer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnrealPrintStill {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -375,6 +486,29 @@ struct MaterialKey {
     appearance_slot: u64,
     alpha_family: u8,
     two_sided: bool,
+    thin_translucent: bool,
+    // One paint surface can contain distinct authored materials (tile/grout).
+    // Keep its appearance slot for editing, and group by exact material values.
+    surface_material: Option<SectionMaterialKey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SectionMaterialKey {
+    color: [u32; 4],
+    texture: Option<usize>,
+    parameters: Option<SectionMaterialParameters>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SectionMaterialParameters {
+    optical_surface: Option<(sh3d_scene::OpticalSurfaceMode, u32)>,
+    ambient: [u32; 3],
+    specular: [u32; 3],
+    shininess: u32,
+    roughness: u32,
+    metallic: u32,
+    technical_textures: [Option<usize>; 7],
+    emissive_color_linear: Option<[u32; 3]>,
 }
 
 struct SectionBuilder {
@@ -402,6 +536,7 @@ struct PackedVertexKey {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SceneExportState {
     pub sequence: u64,
+    scene_format_version: u32,
     groups: BTreeMap<String, u64>,
     environment_revision: u64,
     lights_revision: u64,
@@ -454,7 +589,19 @@ pub fn project_live_architecture(
     graph: &SceneGraph,
     scene: &RasterScene,
 ) -> Result<LiveArchitectureProjection, live_ipc::LiveIpcError> {
+    let mut traces = sh3d_render::wall_view::wall_trace_scene(graph, scene);
+    let first_trace_key = scene
+        .triangles
+        .iter()
+        .map(|triangle| triangle.key)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    for triangle in &mut traces.triangles {
+        triangle.key += first_trace_key;
+    }
     let mut owners = BTreeMap::<u64, (String, &'static str, bool)>::new();
+    let mut ceiling_groups = BTreeMap::new();
     for node in graph.nodes_depth_first() {
         let kind = match node.kind {
             SceneNodeKind::Wall(_) => "wall",
@@ -466,6 +613,35 @@ pub fn project_live_architecture(
             continue;
         };
         let group = sh3d_render::raster_group_id(source_id);
+        if let SceneNodeKind::Room(room) = &node.kind {
+            let ceiling_group =
+                sh3d_render::raster_group_id(&format!("wall-ceiling:{source_id}").into());
+            ceiling_groups.insert(
+                group,
+                (
+                    ceiling_group,
+                    node.transform.translation_cm.y + room.ceiling_height_cm * 0.5,
+                ),
+            );
+            owners.insert(
+                ceiling_group,
+                (
+                    source_id.as_str().to_owned(),
+                    "ceiling",
+                    node.visibility.effective,
+                ),
+            );
+        }
+        if kind == "wall" {
+            owners.insert(
+                sh3d_render::raster_group_id(&sh3d_render::wall_view::wall_trace_id(source_id)),
+                (
+                    source_id.as_str().to_owned(),
+                    "wall-trace",
+                    node.visibility.effective,
+                ),
+            );
+        }
         if let Some((other, _, _)) = owners.insert(
             group,
             (
@@ -482,15 +658,41 @@ pub fn project_live_architecture(
         }
     }
     for (&group, source) in &scene.surroundings_groups {
-        if owners.insert(group, (source.clone(), "surroundings", true)).is_some() {
-            return Err(live_ipc::LiveIpcError::Invalid("surroundings raster ownership collision".into()));
+        if owners
+            .insert(group, (source.clone(), "surroundings", true))
+            .is_some()
+        {
+            return Err(live_ipc::LiveIpcError::Invalid(
+                "surroundings raster ownership collision".into(),
+            ));
         }
     }
     let mut runs_by_owner = BTreeMap::<u64, Vec<&[RasterTriangle]>>::new();
     for (group, triangles) in group_triangle_runs(scene) {
         if owners.contains_key(&group) {
-            runs_by_owner.entry(group).or_default().push(triangles);
+            if let Some(&(ceiling_group, threshold)) = ceiling_groups.get(&group) {
+                for triangle in triangles {
+                    let target = if triangle
+                        .vertices
+                        .iter()
+                        .all(|vertex| vertex.position_world_cm.y > threshold)
+                    {
+                        ceiling_group
+                    } else {
+                        group
+                    };
+                    runs_by_owner
+                        .entry(target)
+                        .or_default()
+                        .push(std::slice::from_ref(triangle));
+                }
+            } else {
+                runs_by_owner.entry(group).or_default().push(triangles);
+            }
         }
+    }
+    for (group, triangles) in group_triangle_runs(&traces) {
+        runs_by_owner.entry(group).or_default().push(triangles);
     }
 
     let texture_bindings =
@@ -508,27 +710,26 @@ pub fn project_live_architecture(
             used_textures.insert(binding.texture_index);
         }
         if let Some(material) = material_bindings.get(triangle.key) {
-            used_textures.extend([material.normal_texture_index, material.roughness_texture_index,
-                material.metallic_texture_index, material.occlusion_texture_index,
-                material.emissive_texture_index, material.opacity_texture_index].into_iter().flatten());
+            used_textures.extend(
+                [
+                    material.normal_texture_index,
+                    material.roughness_texture_index,
+                    material.metallic_texture_index,
+                    material.occlusion_texture_index,
+                    material.height_texture_index,
+                    material.emissive_texture_index,
+                    material.opacity_texture_index,
+                ]
+                .into_iter()
+                .flatten(),
+            );
         }
     }
-    let texture_alpha_modes = scene.textures.iter().enumerate()
-        .map(|(index, texture)| if used_textures.contains(&index) { texture_alpha_mode(texture) } else { TextureAlphaMode::Opaque })
-        .collect::<Vec<_>>();
-    let mut encoded_textures = BTreeMap::new();
-    let mut texture_files = Vec::with_capacity(scene.textures.len());
-    for (index, texture) in scene.textures.iter().enumerate() {
-        if !used_textures.contains(&index) {
-            texture_files.push(String::new());
-            continue;
-        }
-        let bytes = encode_texture_png(texture).map_err(live_ipc::LiveIpcError::Io)?;
-        let digest = live_ipc::Sha256Digest::of(&bytes);
-        let name = format!("visual-texture-{digest}.png");
-        texture_files.push(name.clone());
-        encoded_textures.insert(name, bytes);
-    }
+    let ProjectedTextureCatalog {
+        texture_alpha_modes,
+        texture_files,
+        encoded_textures,
+    } = ProjectedTextureCatalog::new(&scene.textures, Some(&used_textures))?;
 
     let mut visual_assets = Vec::new();
     let mut asset_ids = BTreeSet::new();
@@ -550,7 +751,11 @@ pub fn project_live_architecture(
         .collect::<Vec<_>>();
     ordered_owners.sort_by(|left, right| left.0.cmp(&right.0));
     for (scene_object_id, group, source_id, visible) in ordered_owners {
-        migrated_source_ids.push(source_id);
+        if !scene_object_id.starts_with("architecture:wall-trace:")
+            && !scene_object_id.starts_with("architecture:ceiling:")
+        {
+            migrated_source_ids.push(source_id);
+        }
         let Some(runs) = runs_by_owner.get(&group) else {
             if !visible {
                 hidden_scene_object_ids.push(scene_object_id);
@@ -604,6 +809,7 @@ pub fn project_live_architecture(
             &appearance_slot_bindings,
             &texture_alpha_modes,
             &texture_files,
+            &scene.textures,
         );
         let mut packed = io::Cursor::new(Vec::new());
         let mut sections = write_geometry(&mut packed, vec![(scene_object_id.clone(), builders)])?;
@@ -637,7 +843,7 @@ pub fn project_live_architecture(
                         logical_name: name.clone(),
                         kind: live_ipc::PayloadKind::TexturePng,
                         format_version: 1,
-                        bytes: bytes.clone().into(),
+                        bytes: Arc::clone(bytes),
                     });
             }
         }
@@ -692,13 +898,25 @@ pub fn project_live_furniture_scene(
     let mut payloads = Vec::new();
     let mut payload_names = BTreeMap::<String, live_ipc::ImmutablePayload>::new();
     let mut migrated_source_ids = Vec::with_capacity(state.objects.len());
+    // Geometry without custom finishes needs texture indices but no pixels.
+    // Keep one pixel catalog for alpha classification and immutable payloads.
+    // Custom finishes continue through the complete constructor.
+    let geometry_furniture = furniture.finishes.is_empty().then(|| SceneFurnitureModels {
+        textures: Arc::new(Vec::new()),
+        ..furniture.clone()
+    });
+    let mut texture_catalog = None;
 
     for object in &state.objects {
-        let mut projected =
-            match project_live_furniture_visual_asset(furniture, object.id.as_str())? {
-                Some(projected) => projected,
-                None => project_unresolved_furniture_placeholder(object)?,
-            };
+        let mut projected = match project_live_furniture_visual_asset_with_textures(
+            furniture,
+            geometry_furniture.as_ref().unwrap_or(furniture),
+            object.id.as_str(),
+            &mut texture_catalog,
+        )? {
+            Some(projected) => projected,
+            None => project_unresolved_furniture_placeholder(object)?,
+        };
         projected.scene_object.visible = object.effective_visible;
         if asset_ids.insert(projected.visual_asset.visual_asset_id) {
             visual_assets.push(projected.visual_asset);
@@ -795,21 +1013,33 @@ pub fn reproject_live_furniture_state(
     state: &FurnitureSceneState,
     previous: &LiveFurnitureSceneProjection,
 ) -> Option<LiveFurnitureSceneProjection> {
-    if previous.scene_objects.len() != state.objects.len() { return None; }
+    if previous.scene_objects.len() != state.objects.len() {
+        return None;
+    }
     let mut result = previous.clone();
     let basis = glam::Mat4::from_cols(glam::Vec4::X, glam::Vec4::Z, glam::Vec4::Y, glam::Vec4::W);
-    let previous_objects = previous.scene_objects.iter()
-        .map(|object| (object.scene_object_id.as_str(), object)).collect::<BTreeMap<_, _>>();
-    let instances = furniture.instances.iter()
-        .map(|instance| (instance.source_id.as_str(), instance)).collect::<BTreeMap<_, _>>();
+    let previous_objects = previous
+        .scene_objects
+        .iter()
+        .map(|object| (object.scene_object_id.as_str(), object))
+        .collect::<BTreeMap<_, _>>();
+    let instances = furniture
+        .instances
+        .iter()
+        .map(|instance| (instance.source_id.as_str(), instance))
+        .collect::<BTreeMap<_, _>>();
     let mut objects = Vec::with_capacity(state.objects.len());
     for object in &state.objects {
         let mut projected = (*previous_objects.get(object.id.as_str())?).clone();
-        let placement = instances.get(object.id.as_str()).map_or_else(
-            || object.transform.matrix(), |instance| instance.placement);
-        let (scale, rotation, translation) = (basis * placement * basis).to_scale_rotation_translation();
+        let placement = instances
+            .get(object.id.as_str())
+            .map_or_else(|| object.transform.matrix(), |instance| instance.placement);
+        let (scale, rotation, translation) =
+            (basis * placement * basis).to_scale_rotation_translation();
         projected.transform = live_ipc::SceneObjectTransform {
-            translation_cm: translation.to_array(), rotation_xyzw: rotation.normalize().to_array(), scale: scale.to_array(),
+            translation_cm: translation.to_array(),
+            rotation_xyzw: rotation.normalize().to_array(),
+            scale: scale.to_array(),
         };
         projected.visible = object.effective_visible;
         objects.push(projected);
@@ -919,6 +1149,7 @@ fn project_unresolved_furniture_placeholder(
         &empty_slots,
         &[],
         &[],
+        &[],
     );
     let mut packed = io::Cursor::new(Vec::new());
     let mut sections = write_geometry(&mut packed, vec![("placeholder".to_owned(), builders)])?;
@@ -965,6 +1196,15 @@ pub fn project_live_furniture_visual_asset(
     furniture: &SceneFurnitureModels,
     source_id: &str,
 ) -> Result<Option<LiveFurnitureProjection>, live_ipc::LiveIpcError> {
+    project_live_furniture_visual_asset_with_textures(furniture, furniture, source_id, &mut None)
+}
+
+fn project_live_furniture_visual_asset_with_textures(
+    furniture: &SceneFurnitureModels,
+    geometry_furniture: &SceneFurnitureModels,
+    source_id: &str,
+    texture_catalog: &mut Option<FurnitureTextureCatalog>,
+) -> Result<Option<LiveFurnitureProjection>, live_ipc::LiveIpcError> {
     let Some(instance) = furniture
         .instances
         .iter()
@@ -972,24 +1212,49 @@ pub fn project_live_furniture_visual_asset(
     else {
         return Ok(None);
     };
-    let Some(local) = RasterScene::from_furniture_instance_local(furniture, &instance.source_id)
+    let Some(mut local) =
+        RasterScene::from_furniture_instance_local(geometry_furniture, &instance.source_id)
     else {
         return Ok(None);
     };
+    #[cfg(test)]
+    FURNITURE_RASTER_TEXTURE_BYTES_COPIED.with(|count| {
+        count.set(count.get() + local.textures.iter().map(|t| t.rgba.len()).sum::<usize>())
+    });
     if local.triangles.is_empty() {
         return Ok(None);
     }
 
-    let mut payloads = Vec::new();
-    let mut texture_files = Vec::with_capacity(local.textures.len());
-    let mut encoded_textures = BTreeMap::new();
-    for texture in &local.textures {
-        let bytes = encode_texture_png(texture).map_err(live_ipc::LiveIpcError::Io)?;
-        let digest = live_ipc::Sha256Digest::of(&bytes);
-        let name = format!("visual-texture-{digest}.png");
-        texture_files.push(name.clone());
-        encoded_textures.insert(name, bytes);
+    if texture_catalog.is_none() {
+        let textures = if geometry_furniture.textures.is_empty() {
+            let textures = furniture
+                .textures
+                .iter()
+                .map(|texture| sh3d_render::RasterTexture {
+                    key: texture.key.clone(),
+                    width: texture.width,
+                    height: texture.height,
+                    rgba: texture.rgba.clone(),
+                })
+                .collect::<Vec<_>>();
+            #[cfg(test)]
+            FURNITURE_RASTER_TEXTURE_BYTES_COPIED.with(|count| {
+                count.set(count.get() + textures.iter().map(|t| t.rgba.len()).sum::<usize>())
+            });
+            textures
+        } else {
+            std::mem::take(&mut local.textures)
+        };
+        let projected = ProjectedTextureCatalog::new(&textures, None)?;
+        *texture_catalog = Some(FurnitureTextureCatalog {
+            textures,
+            projected,
+        });
     }
+    let texture_catalog = texture_catalog.as_ref().expect("prepared texture catalog");
+    let mut payloads = Vec::new();
+    let texture_files = &texture_catalog.projected.texture_files;
+    let encoded_textures = &texture_catalog.projected.encoded_textures;
     let texture_bindings =
         BindingIndex::new(&local.texture_bindings, |binding| binding.triangle_key);
     let material_bindings =
@@ -997,11 +1262,7 @@ pub fn project_live_furniture_visual_asset(
     let appearance_slot_bindings = BindingIndex::new(&local.appearance_slot_bindings, |binding| {
         binding.triangle_key
     });
-    let texture_alpha_modes = local
-        .textures
-        .iter()
-        .map(texture_alpha_mode)
-        .collect::<Vec<_>>();
+    let texture_alpha_modes = &texture_catalog.projected.texture_alpha_modes;
     let runs = vec![local.triangles.as_slice()];
     let builders = build_triangle_sections(
         &runs,
@@ -1010,6 +1271,7 @@ pub fn project_live_furniture_visual_asset(
         &appearance_slot_bindings,
         &texture_alpha_modes,
         &texture_files,
+        &texture_catalog.textures,
     );
     let mut packed = io::Cursor::new(Vec::new());
     let mut sections = write_geometry(&mut packed, vec![("visual".to_owned(), builders)])?;
@@ -1034,12 +1296,12 @@ pub fn project_live_furniture_visual_asset(
         bytes: geometry.into(),
     });
     for name in referenced_textures {
-        if let Some(bytes) = encoded_textures.remove(&name) {
+        if let Some(bytes) = encoded_textures.get(&name) {
             payloads.push(live_ipc::ImmutablePayload {
                 logical_name: name.clone(),
                 kind: live_ipc::PayloadKind::TexturePng,
                 format_version: 1,
-                bytes: bytes.into(),
+                bytes: Arc::clone(bytes),
             });
         }
     }
@@ -1141,6 +1403,16 @@ pub fn write_scene_delta(
     graph: &SceneGraph,
     base: Option<&SceneExportState>,
 ) -> io::Result<(PathBuf, SceneExportState)> {
+    // These files are also intermediate artifacts for immutable publications.
+    // A format transition must supply every group to the validated wrapper.
+    let scene_format_version = if scene
+        .material_bindings
+        .iter()
+        .any(|binding| binding.optical_surface.is_some())
+    {
+        OPTICAL_SCENE_FORMAT_VERSION
+    } else { PROTOCOL_VERSION };
+    let base = base.filter(|base| base.scene_format_version == scene_format_version);
     fs::create_dir_all(session_dir)?;
     let texture_files = write_textures(session_dir, scene)?;
     let texture_bindings =
@@ -1230,6 +1502,7 @@ pub fn write_scene_delta(
                     &appearance_slot_bindings,
                     &texture_alpha_modes,
                     &texture_files,
+                    &scene.textures,
                 ),
             )
         })
@@ -1254,7 +1527,7 @@ pub fn write_scene_delta(
         })
         .collect::<Vec<_>>();
     let snapshot = UnrealSceneSnapshot {
-        protocol_version: PROTOCOL_VERSION,
+        protocol_version: scene_format_version,
         sequence,
         base_sequence: base.map_or(0, |base| base.sequence),
         coordinate_system: "Unreal centimetres: X=plan X, Y=plan Y, Z=elevation".to_owned(),
@@ -1275,6 +1548,7 @@ pub fn write_scene_delta(
         path,
         SceneExportState {
             sequence,
+            scene_format_version,
             groups: revisions,
             environment_revision,
             lights_revision,
@@ -1388,23 +1662,75 @@ fn build_triangle_sections(
     appearance_slot_bindings: &BindingIndex<'_, RasterAppearanceSlotBinding>,
     texture_alpha_modes: &[TextureAlphaMode],
     texture_files: &[String],
+    textures: &[sh3d_render::RasterTexture],
 ) -> BTreeMap<MaterialKey, SectionBuilder> {
     let mut builders = BTreeMap::<MaterialKey, SectionBuilder>::new();
+    // Raster catalogs may repeat the same image index. Material grouping uses
+    // the published content identity, not those incidental duplicate indices.
+    let unique_textures: BTreeMap<_, _> = texture_files
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| (name, index))
+        .collect();
+    let texture_identity = |index: usize| {
+        texture_files
+            .get(index)
+            .and_then(|name| unique_textures.get(name.as_str()))
+            .copied()
+    };
     for triangles in runs {
         for triangle in *triangles {
             let texture = texture_bindings.get(triangle.key);
             let material = material_bindings.get(triangle.key);
-            let alpha = texture
+            let mut alpha = texture
                 .and_then(|binding| texture_alpha_modes.get(binding.texture_index))
                 .copied()
                 .unwrap_or(TextureAlphaMode::Opaque);
-            let key = material_key(
+            if alpha != TextureAlphaMode::Opaque
+                && let Some(binding) = texture
+                && let Some(image) = textures.get(binding.texture_index)
+                && sh3d_render::texture_region_is_opaque(image, binding.texture_coordinates)
+            {
+                alpha = TextureAlphaMode::Opaque;
+            }
+            let mut key = material_key(
                 appearance_slot_bindings.get(triangle.key),
                 triangle.color[3],
                 alpha,
                 triangle.cull_face,
                 material.is_some_and(|binding| binding.opacity_texture_index.is_some()),
+                material.is_some_and(|binding| binding.thin_translucent),
             );
+            key.surface_material = Some(SectionMaterialKey {
+                color: linear_material_color(triangle.color.to_array(), material).map(f32::to_bits),
+                texture: texture.and_then(|binding| texture_identity(binding.texture_index)),
+                parameters: material.map(|binding| SectionMaterialParameters {
+                    optical_surface: binding
+                        .optical_surface
+                        .map(|optical| (optical.mode, optical.index_of_refraction.to_bits())),
+                    ambient: binding.ambient_rgb.to_array().map(f32::to_bits),
+                    specular: binding.specular_rgb.to_array().map(f32::to_bits),
+                    shininess: binding.shininess.to_bits(),
+                    roughness: binding.roughness.to_bits(),
+                    metallic: binding.metallic.to_bits(),
+                    technical_textures: [
+                        binding.normal_texture_index,
+                        binding.roughness_texture_index,
+                        binding.metallic_texture_index,
+                        binding.occlusion_texture_index,
+                        binding.emissive_texture_index,
+                        binding.opacity_texture_index,
+                        binding.height_texture_index,
+                    ]
+                    .map(|index| index.and_then(texture_identity)),
+                    emissive_color_linear: binding
+                        .emissive_color_linear
+                        .map(|v| v.to_array().map(f32::to_bits)),
+                }),
+            });
             let texture_file = texture
                 .and_then(|binding| texture_files.get(binding.texture_index))
                 .cloned();
@@ -1428,7 +1754,10 @@ fn build_triangle_sections(
                 let position = to_unreal(vertex.position_world_cm);
                 let normal = to_unreal_direction(vertex.normal_world);
                 let uv = texture.map_or([0.0, 0.0], |binding| {
-                    binding.texture_coordinates[index].to_array()
+                    let uv = binding.texture_coordinates[index];
+                    // Scene/OBJ UVs have their origin at the bottom. Unreal
+                    // samples the unchanged PNG from the top, as glTF does.
+                    [uv.x, 1.0 - uv.y]
                 });
                 let packed = PackedVertexKey {
                     position: position.map(f32::to_bits),
@@ -1449,7 +1778,34 @@ fn build_triangle_sections(
             }
         }
     }
+    for builder in builders.values_mut() {
+        rebase_section_uvs(&mut builder.uv0);
+    }
     builders
+}
+
+/// Shifts a section's UVs by whole texture repeats so they start inside the
+/// first tile.
+///
+/// Textures wrap, so an integer shift leaves the appearance unchanged. It does
+/// matter to Unreal though: ground meshes mirror Java's texture origin 50 km
+/// away from the home, which puts their UVs near 100,000. Static meshes store
+/// UVs as half floats by default, which top out at 65,504, so those UVs
+/// collapse and the ground renders as one flat colour instead of grass.
+fn rebase_section_uvs(uvs: &mut [[f32; 2]]) {
+    let mut minimum = [f32::INFINITY; 2];
+    for uv in uvs.iter() {
+        minimum[0] = minimum[0].min(uv[0]);
+        minimum[1] = minimum[1].min(uv[1]);
+    }
+    let shift = minimum.map(f32::floor);
+    if !shift.iter().all(|value| value.is_finite()) || shift == [0.0, 0.0] {
+        return;
+    }
+    for uv in uvs.iter_mut() {
+        uv[0] -= shift[0];
+        uv[1] -= shift[1];
+    }
 }
 
 fn hash_bytes(hash: u64, bytes: &[u8]) -> u64 {
@@ -1514,12 +1870,30 @@ fn hash_triangle(
         hash = hash_bytes(hash, texture_file.unwrap_or_default().as_bytes());
     }
     if let Some(material) = material {
+        if material.base_color_encoding == sh3d_render::RasterColorEncoding::Srgb {
+            // The same numeric RGB can be authored linear Kd or packed Home
+            // paint. Only the latter adds identity; default legacy hashes stay exact.
+            hash = hash_bytes(hash, b"base-color-srgb");
+        }
         hash = hash_f32x2(hash, material.ambient_rgb.x, material.ambient_rgb.y);
         hash = hash_f32x2(hash, material.ambient_rgb.z, material.specular_rgb.x);
         hash = hash_f32x2(hash, material.specular_rgb.y, material.specular_rgb.z);
         hash = hash_f32(hash, material.shininess);
         hash = hash_f32(hash, material.roughness);
         hash = hash_f32(hash, material.metallic);
+        if material.thin_translucent {
+            hash = hash_bytes(hash, b"thin_translucent");
+        }
+        if let Some(optical) = material.optical_surface {
+            hash = hash_bytes(hash, b"authored-optical-surface");
+            hash = hash_u64(hash, optical.mode as u64);
+            hash = hash_f32(hash, optical.index_of_refraction);
+        }
+        if let Some(color) = material.emissive_color_linear {
+            hash = hash_bytes(hash, b"authored-linear-emission");
+            hash = hash_f32x2(hash, color.x, color.y);
+            hash = hash_f32(hash, color.z);
+        }
         for index in [
             material.normal_texture_index,
             material.roughness_texture_index,
@@ -1565,7 +1939,14 @@ fn build_line_sections(
     for line in lines {
         let color = line.color.to_array();
         let cull_face = sh3d_render::RasterCullFace::None;
-        let key = material_key(None, color[3], TextureAlphaMode::Opaque, cull_face, false);
+        let key = material_key(
+            None,
+            color[3],
+            TextureAlphaMode::Opaque,
+            cull_face,
+            false,
+            false,
+        );
         let builder = builders.entry(key).or_insert_with(|| {
             let mut material =
                 unreal_material(color, None, None, None, cull_face, TextureAlphaMode::Opaque);
@@ -1739,6 +2120,7 @@ pub fn camera_snapshot(
         forward: to_unreal_direction(matrix.transform_vector3(glam::Vec3::NEG_Z)),
         up: to_unreal_direction(matrix.transform_vector3(glam::Vec3::Y)),
         horizontal_field_of_view_degrees: camera.field_of_view_radians.to_degrees(),
+        projection_offset: camera.projection_offset,
         time_epoch_millis: camera.time_epoch_millis,
         sun_direction: sun_sky.map(|sun| to_unreal_direction(sun.sun_direction_world)),
         sun_color_linear: sun_sky.map(|sun| sun.sun_color_rgb.to_array()),
@@ -1791,6 +2173,81 @@ pub fn read_camera_feedback(session_dir: &Path) -> io::Result<UnrealCameraFeedba
     Ok(feedback)
 }
 
+/// Asks the viewer for one still of its current view. The file is swapped in
+/// atomically; the viewer answers each new sequence once.
+pub fn publish_print_capture_request(
+    session_dir: &Path,
+    request: &UnrealPrintCaptureRequest,
+) -> io::Result<PathBuf> {
+    fs::create_dir_all(session_dir)?;
+    let destination = session_dir.join(PRINT_CAPTURE_REQUEST_FILE);
+    let temporary = session_dir.join("print-capture-request.next.json");
+    write_json(&temporary, request)?;
+    replace_file(&temporary, &destination)?;
+    Ok(destination)
+}
+
+pub fn read_print_capture_result(session_dir: &Path) -> io::Result<UnrealPrintCaptureResult> {
+    let bytes = fs::read(session_dir.join(PRINT_CAPTURE_RESULT_FILE))?;
+    serde_json::from_slice(&bytes).map_err(io::Error::other)
+}
+
+/// The only image name the host accepts for a print capture sequence, so a
+/// result can never point outside the session directory.
+#[must_use]
+pub fn print_capture_file_name(sequence: u64) -> String {
+    format!("print-capture-{sequence:016x}.png")
+}
+
+/// Decodes and removes the still a successful result points to.
+pub fn take_print_capture_image(
+    session_dir: &Path,
+    result: &UnrealPrintCaptureResult,
+) -> io::Result<UnrealPrintStill> {
+    if !result.error.is_empty() {
+        return Err(io::Error::other(result.error.clone()));
+    }
+    if result.file != print_capture_file_name(result.sequence) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected print capture file name",
+        ));
+    }
+    let path = session_dir.join(&result.file);
+    let bytes = fs::read(&path);
+    let _ = fs::remove_file(&path);
+    let bytes = bytes?;
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let (width, height) =
+        image::ImageReader::with_format(io::Cursor::new(&bytes), image::ImageFormat::Png)
+            .into_dimensions()
+            .map_err(|error| invalid(error.to_string()))?;
+    if width == 0
+        || height == 0
+        || width > MAX_PRINT_CAPTURE_DIMENSION
+        || height > MAX_PRINT_CAPTURE_DIMENSION
+    {
+        return Err(invalid(format!(
+            "print capture size {width}x{height} is out of range"
+        )));
+    }
+    if (result.width, result.height) != (width, height) {
+        return Err(invalid(format!(
+            "print capture is {width}x{height}, expected {}x{}",
+            result.width, result.height
+        )));
+    }
+    let rgba = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        .map_err(|error| invalid(error.to_string()))?
+        .to_rgba8()
+        .into_raw();
+    Ok(UnrealPrintStill {
+        width,
+        height,
+        rgba,
+    })
+}
+
 fn write_textures(session_dir: &Path, scene: &RasterScene) -> io::Result<Vec<String>> {
     let texture_dir = session_dir.join("textures");
     fs::create_dir_all(&texture_dir)?;
@@ -1824,17 +2281,74 @@ pub fn encode_rgba_texture_png(width: u32, height: u32, rgba: &[u8]) -> io::Resu
     Ok(encoded.into_inner())
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TEXTURE_PNG_ENCODINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FURNITURE_RASTER_TEXTURE_BYTES_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn encode_texture_png(texture: &sh3d_render::RasterTexture) -> io::Result<Vec<u8>> {
-    if texture.key.starts_with("label3d:") {
-        // Label planes follow Java/OpenGL's bottom-origin V convention.
-        // Unreal samples PNG rows from the top. Normalize generated label
-        // images at this boundary for both live and snapshot publication.
-        let mut pixels = image::RgbaImage::from_raw(texture.width, texture.height, texture.rgba.clone())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid label texture size"))?;
-        image::imageops::flip_vertical_in_place(&mut pixels);
-        return encode_rgba_texture_png(texture.width, texture.height, pixels.as_raw());
-    }
+    #[cfg(test)]
+    TEXTURE_PNG_ENCODINGS.with(|count| count.set(count.get() + 1));
+    // UV conversion applies to every scene texture, including label planes.
+    // Flipping label pixels here as well would undo that conversion.
     encode_rgba_texture_png(texture.width, texture.height, &texture.rgba)
+}
+
+/// Publication-local preparation of immutable texture pixels. Resource keys
+/// and material channels may differ while decoded images are identical. The
+/// raw digest avoids repeated compression, but wire identity still comes from
+/// the unchanged PNG encoder and its content-addressed output bytes.
+struct ProjectedTextureCatalog {
+    texture_alpha_modes: Vec<TextureAlphaMode>,
+    texture_files: Vec<String>,
+    encoded_textures: BTreeMap<String, Arc<[u8]>>,
+}
+
+struct FurnitureTextureCatalog {
+    textures: Vec<sh3d_render::RasterTexture>,
+    projected: ProjectedTextureCatalog,
+}
+
+impl ProjectedTextureCatalog {
+    fn new(
+        textures: &[sh3d_render::RasterTexture],
+        used: Option<&BTreeSet<usize>>,
+    ) -> Result<Self, live_ipc::LiveIpcError> {
+        let mut result = Self {
+            texture_alpha_modes: Vec::with_capacity(textures.len()),
+            texture_files: Vec::with_capacity(textures.len()),
+            encoded_textures: BTreeMap::new(),
+        };
+        let mut content = BTreeMap::new();
+        for (index, texture) in textures.iter().enumerate() {
+            if used.is_some_and(|used| !used.contains(&index)) {
+                result.texture_files.push(String::new());
+                result.texture_alpha_modes.push(TextureAlphaMode::Opaque);
+                continue;
+            }
+            let key = (
+                texture.width,
+                texture.height,
+                live_ipc::Sha256Digest::of(&texture.rgba),
+            );
+            let (name, alpha) = match content.get(&key) {
+                Some(prepared) => prepared,
+                None => {
+                    let bytes = encode_texture_png(texture)?;
+                    let digest = live_ipc::Sha256Digest::of(&bytes);
+                    let name = format!("visual-texture-{digest}.png");
+                    result.encoded_textures.insert(name.clone(), bytes.into());
+                    content
+                        .entry(key)
+                        .or_insert((name, texture_alpha_mode(texture)))
+                }
+            };
+            result.texture_files.push(name.clone());
+            result.texture_alpha_modes.push(*alpha);
+        }
+        Ok(result)
+    }
 }
 
 fn material_key(
@@ -1843,6 +2357,7 @@ fn material_key(
     texture_alpha_mode: TextureAlphaMode,
     cull_face: sh3d_render::RasterCullFace,
     has_opacity_map: bool,
+    thin_translucent: bool,
 ) -> MaterialKey {
     let alpha_family =
         if opacity < 0.999 || texture_alpha_mode == TextureAlphaMode::Blended || has_opacity_map {
@@ -1856,6 +2371,8 @@ fn material_key(
         appearance_slot: appearance_slot.map_or(0, |slot| slot.appearance_slot),
         alpha_family,
         two_sided: matches!(cull_face, sh3d_render::RasterCullFace::None),
+        thin_translucent: thin_translucent && opacity > 0.0 && opacity < 0.999,
+        surface_material: None,
     }
 }
 
@@ -1867,6 +2384,7 @@ fn unreal_material(
     cull_face: sh3d_render::RasterCullFace,
     texture_alpha_mode: TextureAlphaMode,
 ) -> UnrealMaterial {
+    let color = linear_material_color(color, material);
     let shininess = material.map_or(0.0, |value| value.shininess.clamp(0.0, 128.0));
     let specular_rgb = material.map_or(glam::Vec3::splat(0.5), |value| value.specular_rgb);
     let has_opacity_map = material.is_some_and(|value| value.opacity_texture_index.is_some());
@@ -1886,8 +2404,12 @@ fn unreal_material(
     let roughness_texture_index = material.and_then(|value| value.roughness_texture_index);
     let metallic_texture_index = material.and_then(|value| value.metallic_texture_index);
     UnrealMaterial {
+        optical_surface: material.and_then(|value| value.optical_surface),
         base_color_linear: color,
         alpha_mode,
+        thin_translucent: material.is_some_and(|value| value.thin_translucent)
+            && color[3] > 0.0
+            && color[3] < 0.999,
         roughness: material.map_or(
             (1.0 - (shininess / 128.0).sqrt()).clamp(0.04, 1.0),
             |value| value.roughness.clamp(0.04, 1.0),
@@ -1905,16 +2427,26 @@ fn unreal_material(
             && roughness_texture_index == metallic_texture_index,
         occlusion_texture_file: technical(material.and_then(|value| value.occlusion_texture_index)),
         emissive_texture_file: technical(material.and_then(|value| value.emissive_texture_index)),
+        emissive_color_linear: material
+            .and_then(|value| value.emissive_color_linear)
+            .map(|color| color.to_array()),
         opacity_texture_file: technical(material.and_then(|value| value.opacity_texture_index)),
+        height_texture_file: technical(material.and_then(|value| value.height_texture_index)),
     }
+}
+
+fn linear_material_color(color: [f32; 4], material: Option<&RasterMaterialBinding>) -> [f32; 4] {
+    material.map_or(color, |binding| {
+        binding.base_color_encoding.to_linear(glam::Vec4::from_array(color)).to_array()
+    })
 }
 
 fn texture_alpha_mode(texture: &sh3d_render::RasterTexture) -> TextureAlphaMode {
     let mut has_transparency = false;
     let mut has_fractional_alpha = false;
     for alpha in texture.rgba.iter().skip(3).step_by(4).copied() {
-        has_transparency |= alpha < u8::MAX;
-        has_fractional_alpha |= alpha != 0 && alpha != u8::MAX;
+        has_transparency |= alpha < sh3d_render::OPAQUE_TEXTURE_ALPHA;
+        has_fractional_alpha |= alpha != 0 && alpha < sh3d_render::OPAQUE_TEXTURE_ALPHA;
         if has_fractional_alpha {
             return TextureAlphaMode::Blended;
         }
@@ -1984,9 +2516,25 @@ pub fn project_live_lights(graph: &SceneGraph) -> Vec<UnrealLight> {
 #[must_use]
 pub fn project_live_environment(graph: &SceneGraph) -> UnrealEnvironment {
     let environment = &graph.environment;
+    let terrain_presented = environment.terrain_hash.is_some();
+    // The shipped viewer understands "subron" as geometry-owned ground.
+    // Keep that compatibility signal when terrain hides the surroundings:
+    // older viewers ignore the terrain flags and otherwise draw a flat pad
+    // over below-zero terrain and ground-following architecture. This only
+    // selects the viewer's environment path; it does not select or load the
+    // Subron assets, or change the home's surroundings preference.
+    let surroundings_preset = if terrain_presented && environment.terrain_hide_surroundings {
+        "subron".to_owned()
+    } else {
+        environment.surroundings_preset.clone()
+    };
     UnrealEnvironment {
-        surroundings_preset: environment.surroundings_preset.clone(),
+        realistic_sky: environment.realistic_sky.clone(),
+        surroundings_preset,
+        surroundings_vegetation_instances: environment.surroundings_vegetation_instances.clone(),
         site_boundary: environment.site_boundary,
+        terrain_presented,
+        hide_surroundings: environment.terrain_hide_surroundings,
         ground_color_linear: rgb_u32(environment.ground_color),
         sky_color_linear: rgb_u32(environment.sky_color),
         light_color_linear: rgb_u32(environment.light_color),
@@ -2049,6 +2597,39 @@ fn replace_file(temporary: &Path, destination: &Path) -> io::Result<()> {
 
 #[cfg(windows)]
 fn replace_file(temporary: &Path, destination: &Path) -> io::Result<()> {
+    use std::time::{Duration, Instant};
+
+    // The viewer polls the destination, so the replace can land while it
+    // holds the file open for reading; Windows then refuses the rename with a
+    // sharing violation or access-denied error. That is a momentary conflict,
+    // not a failure of the capture: wait it out briefly before giving up.
+    const RETRY_WINDOW: Duration = Duration::from_secs(2);
+    const RETRY_INTERVAL: Duration = Duration::from_millis(5);
+    let started = Instant::now();
+    loop {
+        match move_file_replacing(temporary, destination) {
+            Err(error)
+                if is_windows_sharing_conflict(&error) && started.elapsed() < RETRY_WINDOW =>
+            {
+                std::thread::sleep(RETRY_INTERVAL);
+            }
+            result => return result,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn is_windows_sharing_conflict(error: &io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+
+    matches!(
+        error.raw_os_error(),
+        Some(code) if code == ERROR_ACCESS_DENIED as i32 || code == ERROR_SHARING_VIOLATION as i32
+    )
+}
+
+#[cfg(windows)]
+fn move_file_replacing(temporary: &Path, destination: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
@@ -2087,13 +2668,71 @@ fn stable_bytes_hash(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// Whether the process `process_id` is still running. Unknown on platforms
+/// without a cheap query, which report `true`.
+#[cfg(not(windows))]
+#[must_use]
+pub fn process_running(process_id: u32) -> bool {
+    let _ = process_id;
+    true
+}
+
+/// Whether the process `process_id` is still running.
+#[cfg(windows)]
+#[must_use]
+pub fn process_running(process_id: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+    };
+
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+            0,
+            process_id,
+        )
+    };
+    if handle.is_null() {
+        // Access denied still means the process exists; a missing process
+        // fails with ERROR_INVALID_PARAMETER.
+        return io::Error::last_os_error().raw_os_error() == Some(5);
+    }
+    let running = unsafe { WaitForSingleObject(handle, 0) } == WAIT_TIMEOUT;
+    unsafe { CloseHandle(handle) };
+    running
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_info_visibility_is_optional_for_legacy_payloads() {
+        let legacy = br#"{"protocol_version":3,"sequence":1,"hovered":"","pressed":""}"#;
+        let mut state: UnrealNavigationState = serde_json::from_slice(legacy).unwrap();
+        assert_eq!(state.info_panel_visible, None);
+        assert!(
+            !serde_json::to_value(&state)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("info_panel_visible")
+        );
+        state.info_panel_visible = Some(true);
+        let encoded = serde_json::to_vec(&state).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<UnrealNavigationState>(&encoded)
+                .unwrap()
+                .info_panel_visible,
+            Some(true)
+        );
+    }
     use glam::{Mat4, Vec2, Vec3, Vec4};
     use sh3d_core::{
         DoorOrWindowData, FurnitureKind, Home, HomePieceOfFurniture, Level, LightData, LightSource,
-        Room, Wall,
+        Room, Site, Terrain, Wall,
     };
     use sh3d_render::{
         RasterCullFace, RasterLineSegment, RasterLineVertex, RasterTriangle, RasterTriangleGroup,
@@ -2105,6 +2744,159 @@ mod tests {
         SceneModelVertex,
     };
 
+    #[test]
+    fn authored_optics_distinct_iors_do_not_merge_the_same_paint_slot() {
+        use sh3d_scene::{OpticalSurface, OpticalSurfaceMode};
+        let mut home = Home::default();
+        home.furniture.push(HomePieceOfFurniture::new(
+            "chair", "chair", 100.0, 100.0, 100.0,
+        ));
+        let graph = SceneGraph::from_home(&home);
+        let mut models = one_furniture_model(Mat4::IDENTITY);
+        let asset = &mut std::sync::Arc::make_mut(&mut models.assets)[0];
+        asset.materials[0].opacity = 0.24;
+        asset.materials[0].optical_surface = Some(OpticalSurface {
+            mode: OpticalSurfaceMode::Solid,
+            index_of_refraction: 1.5,
+        });
+        asset.materials.push(asset.materials[0].clone());
+        asset.materials[1]
+            .optical_surface
+            .as_mut()
+            .unwrap()
+            .index_of_refraction = 1.33;
+        let mut second = asset.parts[0].clone();
+        second.material_slot = 1;
+        asset.parts.push(second);
+        let mut scene = RasterScene::from_scene(&graph, &models);
+        scene.appearance_slot_bindings.clear(); // Both material bindings share the same paint slot.
+        let builders = build_triangle_sections(
+            &[&scene.triangles],
+            &BindingIndex::new(&scene.texture_bindings, |b| b.triangle_key),
+            &BindingIndex::new(&scene.material_bindings, |b| b.triangle_key),
+            &BindingIndex::new(&scene.appearance_slot_bindings, |b| b.triangle_key),
+            &[],
+            &[],
+            &[],
+        );
+        assert_eq!(builders.len(), 2);
+        let iors = builders
+            .values()
+            .map(|b| {
+                b.material
+                    .optical_surface
+                    .unwrap()
+                    .index_of_refraction
+                    .to_bits()
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            iors,
+            BTreeSet::from([1.33_f32.to_bits(), 1.5_f32.to_bits()])
+        );
+    }
+
+    #[test]
+    fn authored_optics_intermediate_files_wrap_in_validated_manifests_and_transition_fully() {
+        use sh3d_scene::{OpticalSurface, OpticalSurfaceMode};
+        let temporary = tempfile::tempdir().unwrap();
+        let mut home = Home::default();
+        home.furniture.push(HomePieceOfFurniture::new(
+            "chair", "chair", 100., 100., 100.,
+        ));
+        let graph = SceneGraph::from_home(&home);
+        let mut models = one_furniture_model(Mat4::IDENTITY);
+        std::sync::Arc::make_mut(&mut models.assets)[0].materials[0].opacity = 0.24;
+        let legacy = RasterScene::from_scene(&graph, &models);
+        let baseline_dir = temporary.path().join("baseline");
+        let (baseline, mut state) =
+            write_scene_delta(&baseline_dir, 1, [0; 7], &legacy, &graph, None).unwrap();
+        let baseline_bytes = fs::read(baseline).unwrap();
+        let mut generation = 1;
+        for mode in [OpticalSurfaceMode::Thin, OpticalSurfaceMode::Solid] {
+            generation += 1;
+            let material = &mut std::sync::Arc::make_mut(&mut models.assets)[0].materials[0];
+            material.optical_surface = Some(OpticalSurface {
+                    mode,
+                    index_of_refraction: 1.5,
+                });
+            material.thin_translucent = mode == OpticalSurfaceMode::Thin;
+            let explicit = RasterScene::from_scene(&graph, &models);
+            let (path, next) = write_scene_delta(&baseline_dir, generation, [0; 7], &explicit, &graph, Some(&state)).unwrap();
+            let snapshot = read_scene_snapshot(&path).unwrap();
+            assert_eq!(snapshot.protocol_version, 4);
+            if state.scene_format_version == 3 {
+                assert_eq!(snapshot.base_sequence, 0);
+                assert!(snapshot.retained_groups.is_empty());
+            }
+            // The actual subron/workshop callers wrap a full raw artifact in
+            // CompleteScenePublication before supplying its validated manifest.
+            let full = write_scene_snapshot(&temporary.path().join("wrapper"), generation, [0; 7], &explicit, &graph).unwrap();
+            let full = read_scene_snapshot(&full).unwrap();
+            let payload = live_ipc::ImmutablePayload {
+                logical_name: full.geometry_file.clone(), kind: live_ipc::PayloadKind::GeometryBin,
+                format_version: 1, bytes: fs::read(temporary.path().join("wrapper").join(&full.geometry_file)).unwrap().into(),
+            };
+            let publication = live_ipc::CompleteScenePublication::new(live_ipc::ModelGeneration(generation), full, vec![payload]).unwrap();
+            let reference = live_ipc::write_immutable_snapshot(temporary.path(), &publication).unwrap();
+            let restored = live_ipc::read_immutable_snapshot(temporary.path(), &reference).unwrap();
+            assert_eq!(restored.scene.protocol_version, 4);
+            assert!(restored.material_bindings.is_empty());
+            let descriptor = restored.scene.groups.iter().flat_map(|g| &g.sections)
+                .find_map(|section| section.material.optical_surface).unwrap();
+            assert_eq!(descriptor.mode, mode);
+            assert_eq!(descriptor.index_of_refraction, 1.5);
+            state = next;
+        }
+        let material = &mut std::sync::Arc::make_mut(&mut models.assets)[0].materials[0];
+        material.optical_surface = None;
+        material.thin_translucent = false;
+        let restored_legacy = RasterScene::from_scene(&graph, &models);
+        let (path, _) = write_scene_delta(&baseline_dir, generation + 1, [0; 7], &restored_legacy, &graph, Some(&state)).unwrap();
+        let snapshot = read_scene_snapshot(&path).unwrap();
+        assert_eq!(snapshot.protocol_version, 3);
+        assert_eq!(snapshot.base_sequence, 0);
+        assert!(snapshot.retained_groups.is_empty());
+        let output = write_scene_snapshot(
+            &temporary.path().join("legacy"),
+            1,
+            [0; 7],
+            &restored_legacy,
+            &graph,
+        )
+        .unwrap();
+        assert_eq!(fs::read(output).unwrap(), baseline_bytes);
+    }
+
+    #[test]
+    fn color_encoding_identity_invalidates_numeric_rgb_alias_in_scene_delta() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut home = Home::default();
+        home.furniture.push(HomePieceOfFurniture::new("chair", "chair", 100., 100., 100.));
+        let graph = SceneGraph::from_home(&home);
+        let models = one_furniture_model(Mat4::IDENTITY);
+        let linear = RasterScene::from_scene(&graph, &models);
+        assert!(linear.material_bindings.iter().all(|m| m.base_color_encoding == sh3d_render::RasterColorEncoding::Linear));
+        let (path, base) = write_scene_delta(temporary.path(), 1, [0; 7], &linear, &graph, None).unwrap();
+        let original = read_scene_snapshot(&path).unwrap();
+        let mut srgb = linear.clone();
+        for material in &mut srgb.material_bindings { material.base_color_encoding = sh3d_render::RasterColorEncoding::Srgb; }
+        assert_eq!(linear.triangles, srgb.triangles);
+        let (path, srgb_base) = write_scene_delta(temporary.path(), 2, [0; 7], &srgb, &graph, Some(&base)).unwrap();
+        let decoded = read_scene_snapshot(&path).unwrap();
+        assert_eq!(decoded.base_sequence, 1);
+        assert!(!decoded.groups.is_empty(), "encoding alone changes actual diffuse material");
+        assert!(decoded.retained_groups.is_empty());
+        let before = original.groups[0].sections[0].material.base_color_linear;
+        let after = decoded.groups[0].sections[0].material.base_color_linear;
+        assert_ne!(before, after);
+        assert_eq!(before[3], after[3]);
+        let (path, _) = write_scene_delta(temporary.path(), 3, [0; 7], &linear, &graph, Some(&srgb_base)).unwrap();
+        let returned = read_scene_snapshot(&path).unwrap();
+        assert_eq!(returned.groups[0].revision, original.groups[0].revision, "default Linear identity remains exact");
+        assert_eq!(returned.groups[0].sections[0].material, original.groups[0].sections[0].material);
+    }
+
     fn one_furniture_model(placement: Mat4) -> SceneFurnitureModels {
         let asset = SceneModelAsset {
             key: "chair-model".to_owned(),
@@ -2115,6 +2907,7 @@ mod tests {
                 maximum: Vec3::ONE,
             },
             materials: vec![SceneModelMaterial {
+                optical_surface: None,
                 name: "chair".to_owned(),
                 ambient: [0.2; 3],
                 diffuse: [0.8, 0.6, 0.4],
@@ -2124,6 +2917,7 @@ mod tests {
                 metallic: 0.0,
                 opacity: 1.0,
                 illumination_model: Some(2),
+                thin_translucent: false,
                 diffuse_texture: None,
                 diffuse_texture_index: None,
                 normal_texture_index: None,
@@ -2131,6 +2925,7 @@ mod tests {
                 metallic_texture_index: None,
                 occlusion_texture_index: None,
                 emissive_texture_index: None,
+                emissive_color_linear: None,
                 opacity_texture_index: None,
             }],
             parts: vec![SceneModelMeshPart {
@@ -2161,7 +2956,7 @@ mod tests {
             }],
         };
         SceneFurnitureModels {
-            assets: vec![asset],
+            assets: vec![asset].into(),
             instances: vec![SceneFurnitureModelInstance {
                 source_id: "chair".into(),
                 locator: "chair.obj".to_owned(),
@@ -2294,42 +3089,977 @@ mod tests {
     fn visible_labels_publish_incrementally_without_changing_wall_or_room_assets() {
         let mut home = architecture_home(0.0, 100.0);
         home.labels.push(sh3d_core::Label {
-            id: "text".into(), properties: Default::default(), text: "Visible text".into(),
-            x: 50.0, y: 70.0, style: Some(sh3d_core::TextStyle { font_name: None,
-                font_size: 24.0, bold: false, italic: false, alignment: Default::default() }),
-            color: Some(0xCC2233), outline_color: None, angle: 0.0, pitch: Some(0.0),
-            elevation: 0.0, level_id: None,
+            id: "text".into(),
+            properties: Default::default(),
+            text: "Visible text".into(),
+            x: 50.0,
+            y: 70.0,
+            style: Some(sh3d_core::TextStyle {
+                font_name: None,
+                font_size: 24.0,
+                bold: false,
+                italic: false,
+                alignment: Default::default(),
+            }),
+            color: Some(0xCC2233),
+            outline_color: None,
+            angle: 0.0,
+            pitch: Some(0.0),
+            elevation: 0.0,
+            level_id: None,
         });
         let before = architecture_projection(&home);
-        let text = before.scene_objects.iter().find(|o| o.scene_object_id == "architecture:label:text").unwrap();
+        let text = before
+            .scene_objects
+            .iter()
+            .find(|o| o.scene_object_id == "architecture:label:text")
+            .unwrap();
         assert!(!before.texture_assets.is_empty());
         home.labels[0].text = "Updated text".into();
-        assert_eq!(changed_architecture_ids(&{
-            let mut old = home.clone(); old.labels[0].text = "Visible text".into(); old
-        }, &home), vec!["architecture:label:text"]);
+        assert_eq!(
+            changed_architecture_ids(
+                &{
+                    let mut old = home.clone();
+                    old.labels[0].text = "Visible text".into();
+                    old
+                },
+                &home
+            ),
+            vec!["architecture:label:text"]
+        );
         home.labels[0].pitch = None;
         let hidden = architecture_projection(&home);
-        assert!(hidden.hidden_scene_object_ids.contains(&text.scene_object_id));
-        assert!(!hidden.scene_objects.iter().any(|o| o.scene_object_id == text.scene_object_id));
-        for object in before.scene_objects.iter().filter(|o| o.scene_object_id != text.scene_object_id) {
-            assert!(hidden.scene_objects.contains(object), "unrelated objects retain their visual assets");
+        assert!(
+            hidden
+                .hidden_scene_object_ids
+                .contains(&text.scene_object_id)
+        );
+        assert!(
+            !hidden
+                .scene_objects
+                .iter()
+                .any(|o| o.scene_object_id == text.scene_object_id)
+        );
+        for object in before
+            .scene_objects
+            .iter()
+            .filter(|o| o.scene_object_id != text.scene_object_id)
+        {
+            assert!(
+                hidden.scene_objects.contains(object),
+                "unrelated objects retain their visual assets"
+            );
         }
     }
 
     #[test]
     fn native_label_texture_preserves_upright_text_and_ignores_unowned_textures() {
-        let texture = sh3d_render::RasterTexture { key: "label3d:test".into(), width: 1, height: 2,
-            rgba: vec![255,0,0,255, 0,0,255,255] };
+        let texture = sh3d_render::RasterTexture {
+            key: "label3d:test".into(),
+            width: 1,
+            height: 2,
+            rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
+        };
         let png = encode_texture_png(&texture).unwrap();
         let decoded = image::load_from_memory(&png).unwrap().to_rgba8();
-        assert_eq!(decoded.as_raw(), &[0,0,255,255, 255,0,0,255]);
+        assert_eq!(decoded.as_raw(), texture.rgba.as_slice());
         let home = architecture_home(0.0, 100.0);
         let graph = SceneGraph::from_home(&home);
         let mut scene = RasterScene::from_scene(&graph, &SceneFurnitureModels::default());
         // This deliberately invalid, unused furniture texture must never be
         // decoded or encoded while projecting architecture or editing text.
-        scene.textures.push(sh3d_render::RasterTexture { key: "unrelated".into(), width: 99, height: 99, rgba: vec![] });
-        assert!(project_live_architecture(&graph, &scene).unwrap().texture_assets.is_empty());
+        scene.textures.push(sh3d_render::RasterTexture {
+            key: "unrelated".into(),
+            width: 99,
+            height: 99,
+            rgba: vec![],
+        });
+        assert!(
+            project_live_architecture(&graph, &scene)
+                .unwrap()
+                .texture_assets
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn architecture_projection_publishes_every_technical_texture_of_a_finish() {
+        let home = architecture_home(0.0, 100.0);
+        let graph = SceneGraph::from_home(&home);
+        let mut scene = RasterScene::from_scene(&graph, &SceneFurnitureModels::default());
+        let wall_key = scene
+            .triangle_groups
+            .iter()
+            .find(|run| run.group != 0 && run.triangle_count > 0)
+            .map(|run| scene.triangles[run.first_triangle].key)
+            .expect("the test home owns at least one wall or room triangle");
+        let first = scene.textures.len();
+        for (shade, name) in [(64u8, "normal"), (128, "roughness"), (192, "height")] {
+            scene.textures.push(sh3d_render::RasterTexture {
+                key: format!("finish:{name}"),
+                width: 1,
+                height: 1,
+                rgba: vec![shade, shade, 255, 255],
+            });
+        }
+        scene.material_bindings.push(RasterMaterialBinding {
+            base_color_encoding: Default::default(),
+            optical_surface: None,
+            triangle_key: wall_key,
+            ambient_rgb: Vec3::splat(0.2),
+            specular_rgb: Vec3::splat(0.5),
+            shininess: 64.0,
+            roughness: 0.5,
+            metallic: 0.0,
+            normal_texture_index: Some(first),
+            roughness_texture_index: Some(first + 1),
+            metallic_texture_index: None,
+            occlusion_texture_index: None,
+            emissive_texture_index: None,
+            emissive_color_linear: None,
+            opacity_texture_index: None,
+            height_texture_index: Some(first + 2),
+            thin_translucent: false,
+        });
+        let projection = project_live_architecture(&graph, &scene)
+            .expect("every referenced technical texture is published as a payload");
+        let referenced = projection
+            .material_bindings
+            .iter()
+            .flat_map(|binding| binding.state.technical_texture_asset_ids.keys().cloned())
+            .collect::<BTreeSet<_>>();
+        assert!(referenced.contains("height"), "{referenced:?}");
+        assert!(referenced.contains("normal"), "{referenced:?}");
+        assert_eq!(projection.texture_assets.len(), 3);
+    }
+
+    #[test]
+    fn architecture_projection_encodes_identical_texture_pixels_once() {
+        let graph = SceneGraph::from_home(&architecture_home(0.0, 100.0));
+        let mut scene = RasterScene::from_scene(&graph, &SceneFurnitureModels::default());
+        let wall_key = scene
+            .triangle_groups
+            .iter()
+            .find(|run| run.group != 0 && run.triangle_count > 0)
+            .map(|run| scene.triangles[run.first_triangle].key)
+            .unwrap();
+        for name in ["normal", "roughness", "height"] {
+            scene.textures.push(sh3d_render::RasterTexture {
+                key: name.into(),
+                width: 1,
+                height: 1,
+                rgba: vec![128, 128, 255, 255],
+            });
+        }
+        scene
+            .material_bindings
+            .retain(|b| b.triangle_key != wall_key);
+        scene.material_bindings.push(RasterMaterialBinding {
+            base_color_encoding: Default::default(),
+            optical_surface: None,
+            triangle_key: wall_key,
+            ambient_rgb: Vec3::splat(0.2),
+            specular_rgb: Vec3::splat(0.5),
+            shininess: 64.0,
+            roughness: 0.5,
+            metallic: 0.0,
+            normal_texture_index: Some(0),
+            roughness_texture_index: Some(1),
+            metallic_texture_index: None,
+            occlusion_texture_index: None,
+            height_texture_index: Some(2),
+            thin_translucent: false,
+            emissive_texture_index: None,
+            emissive_color_linear: None,
+            opacity_texture_index: None,
+        });
+        TEXTURE_PNG_ENCODINGS.with(|count| count.set(0));
+        let projected = project_live_architecture(&graph, &scene).unwrap();
+        assert_eq!(projected.texture_assets.len(), 1);
+        TEXTURE_PNG_ENCODINGS.with(|count| {
+            assert_eq!(
+                count.get(),
+                1,
+                "identical pixels under different technical names must be compressed once"
+            )
+        });
+    }
+
+    fn two_textured_furniture_instances() -> (SceneFurnitureModels, FurnitureSceneState) {
+        use sh3d_scene::{
+            FurnitureObjectState, SceneFurnitureClass, SceneModelTexture, SceneTransform,
+        };
+        let mut models = one_furniture_model(Mat4::IDENTITY);
+        models.textures = Arc::new(
+            ["first-archive/fabric", "second-archive/fabric"]
+                .map(|key| SceneModelTexture {
+                    key: key.into(),
+                    source_name: "fabric.png".into(),
+                    source_hash: 1,
+                    width: 2,
+                    height: 1,
+                    rgba: vec![40, 80, 120, 255, 160, 120, 80, 255],
+                    has_alpha: false,
+                })
+                .to_vec(),
+        );
+        let asset = &mut Arc::make_mut(&mut models.assets)[0];
+        asset.materials[0].diffuse_texture_index = Some(0);
+        asset.materials[0].normal_texture_index = Some(1);
+        let mut second = models.instances[0].clone();
+        second.source_id = "second".into();
+        models.instances.push(second);
+        let state = FurnitureSceneState {
+            objects: models
+                .instances
+                .iter()
+                .enumerate()
+                .map(|(index, instance)| FurnitureObjectState {
+                    id: instance.source_id.clone(),
+                    parent_group_id: None,
+                    class: SceneFurnitureClass::Piece,
+                    transform: SceneTransform::IDENTITY,
+                    effective_visible: true,
+                    model_instance_index: Some(index),
+                })
+                .collect(),
+            groups: Vec::new(),
+            interaction: Default::default(),
+        };
+        (models, state)
+    }
+
+    #[test]
+    fn furniture_publication_encodes_shared_texture_content_once_across_instances() {
+        let (models, state) = two_textured_furniture_instances();
+        TEXTURE_PNG_ENCODINGS.with(|count| count.set(0));
+        let projected = project_live_furniture_scene(&models, &state).unwrap();
+        assert_eq!(projected.texture_assets.len(), 1);
+        let texture_payload = projected
+            .payloads
+            .iter()
+            .find(|p| p.kind == live_ipc::PayloadKind::TexturePng)
+            .unwrap();
+        let expected = encode_rgba_texture_png(2, 1, &models.textures[0].rgba).unwrap();
+        assert_eq!(
+            texture_payload.bytes.as_ref(),
+            expected.as_slice(),
+            "PNG bytes and canonical asset IDs must remain unchanged"
+        );
+        assert_eq!(
+            projected.texture_assets[0].texture_asset_id,
+            live_ipc::Sha256Digest::of(&expected)
+        );
+        TEXTURE_PNG_ENCODINGS.with(|count| assert_eq!(count.get(), 1,
+            "the publication must share compression across model names, technical slots and furniture instances"));
+    }
+
+    #[test]
+    fn furniture_emission_map_reaches_typed_binding_without_reencoding_shared_pixels() {
+        let (mut models, state) = two_textured_furniture_instances();
+        let before = project_live_furniture_scene(&models, &state).unwrap();
+        Arc::make_mut(&mut models.assets)[0].materials[0].emissive_texture_index = Some(1);
+        TEXTURE_PNG_ENCODINGS.with(|count| count.set(0));
+        let emitted = project_live_furniture_scene(&models, &state).unwrap();
+        assert_eq!(emitted.texture_assets, before.texture_assets);
+        let texture = &emitted.texture_assets[0];
+        let payload = emitted
+            .payloads
+            .iter()
+            .find(|payload| {
+                payload.kind == live_ipc::PayloadKind::TexturePng
+                    && payload.logical_name == texture.texture_file
+            })
+            .unwrap();
+        assert_eq!(
+            texture.texture_asset_id,
+            live_ipc::Sha256Digest::of(&payload.bytes)
+        );
+        assert_eq!(
+            image::load_from_memory(&payload.bytes)
+                .unwrap()
+                .to_rgba8()
+                .as_raw(),
+            &models.textures[1].rgba
+        );
+        assert_eq!(emitted.material_bindings.len(), 2);
+        for (binding, original) in emitted
+            .material_bindings
+            .iter()
+            .zip(&before.material_bindings)
+        {
+            assert_eq!(binding.material_binding_id, original.material_binding_id);
+            assert_eq!(binding.family, original.family);
+            assert_eq!(
+                binding.state.technical_texture_asset_ids["emissive"],
+                texture.texture_asset_id
+            );
+            assert_eq!(
+                binding.state.technical_texture_asset_ids["emissive"],
+                binding.state.technical_texture_asset_ids["normal"]
+            );
+            assert_eq!(
+                binding.state.texture_asset_id,
+                Some(texture.texture_asset_id)
+            );
+        }
+        TEXTURE_PNG_ENCODINGS.with(|count| assert_eq!(count.get(), 1));
+    }
+
+    #[test]
+    fn actual_pendant_and_sconce_ke_reach_authoritative_materials_unchanged() {
+        use sh3d_core::ContentProperty;
+        use sh3d_scene::{
+            FurnitureModelOptions, Sh3dArchiveModelResolver, project_furniture_models,
+        };
+        let models_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/design-demo/models");
+        // Portable Homes carry nested texture siblings in an archive. Use the
+        // actual repository bytes through the same production resolver seam.
+        let temporary = tempfile::tempdir().unwrap();
+        let archive_path = temporary.path().join("actual-bedroom-assets.zip");
+        let mut archive = zip::ZipWriter::new(File::create(&archive_path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let mut texture_files = BTreeSet::new();
+        for name in ["bedroom_pendant", "bedside_reading_sconce", "dining_chair"] {
+            for extension in ["obj", "mtl"] {
+                let file = format!("{name}.{extension}");
+                let bytes = fs::read(models_path.join(&file)).unwrap();
+                if extension == "mtl" {
+                    for line in std::str::from_utf8(&bytes).unwrap().lines() {
+                        if let Some((role, file)) = line.split_once(' ')
+                            && (role.starts_with("map_") || role == "bump")
+                        {
+                            texture_files.insert(file.to_owned());
+                        }
+                    }
+                }
+                archive
+                    .start_file(format!("models/{file}"), options)
+                    .unwrap();
+                io::Write::write_all(&mut archive, &bytes).unwrap();
+            }
+        }
+        for texture in texture_files {
+            archive
+                .start_file(format!("models/{texture}"), options)
+                .unwrap();
+            io::Write::write_all(&mut archive, &fs::read(models_path.join(texture)).unwrap())
+                .unwrap();
+        }
+        archive.finish().unwrap();
+        let mut home = Home::default();
+        for (name, width, depth, height) in [
+            ("bedroom_pendant", 29.0, 5.0, 245.75),
+            ("bedside_reading_sconce", 7.0, 8.21, 38.0),
+            ("dining_chair", 64.15, 55.1, 77.0),
+        ] {
+            let mut piece = HomePieceOfFurniture::new(name, name, width, depth, height);
+            piece.model = Some(ContentProperty(format!("models/{name}.obj")));
+            home.furniture.push(piece);
+        }
+        let models = project_furniture_models(
+            &home,
+            &Sh3dArchiveModelResolver::new(&archive_path),
+            &FurnitureModelOptions::default(),
+        );
+        assert!(models.issues.is_empty(), "{:?}", models.issues);
+        assert!(
+            models.texture_issues.is_empty(),
+            "{:?}",
+            models.texture_issues
+        );
+        let graph = SceneGraph::from_home(&home);
+        let state = FurnitureSceneState::project(&home, &graph, &models, None, false);
+        let projection = project_live_furniture_scene(&models, &state).unwrap();
+        let (header, inert) = project_scene_object_protocol_snapshot(1, [0; 7], &graph).unwrap();
+        let complete = live_ipc::CompleteScenePublication::new_with_materials(
+            live_ipc::ModelGeneration(1),
+            header,
+            projection.visual_assets.clone(),
+            projection.scene_objects.clone(),
+            projection.scene_object_groups.clone(),
+            projection.interaction.clone(),
+            projection.texture_assets.clone(),
+            projection.material_bindings.clone(),
+            projection.payloads.iter().cloned().chain([inert]).collect(),
+        )
+        .unwrap();
+        let recovery = live_ipc::write_immutable_snapshot(temporary.path(), &complete).unwrap();
+        let restored = live_ipc::read_immutable_snapshot(temporary.path(), &recovery).unwrap();
+        assert_eq!(restored.material_bindings, projection.material_bindings);
+        assert_eq!(restored.texture_assets, projection.texture_assets);
+        for name in ["bedroom_pendant", "bedside_reading_sconce"] {
+            let instance = models
+                .instances
+                .iter()
+                .find(|instance| instance.source_id.as_str() == name)
+                .unwrap();
+            let material = models.assets[instance.asset_index]
+                .materials
+                .iter()
+                .find(|material| material.name == "warm_light")
+                .unwrap();
+            assert_eq!(material.emissive_color_linear, Some([4.0, 2.92, 1.64]));
+            let texture_index = material.emissive_texture_index.unwrap();
+            let expected_png = encode_rgba_texture_png(
+                models.textures[texture_index].width,
+                models.textures[texture_index].height,
+                &models.textures[texture_index].rgba,
+            )
+            .unwrap();
+            let expected_id = live_ipc::Sha256Digest::of(&expected_png);
+            let emission = projection
+                .material_bindings
+                .iter()
+                .filter(|binding| {
+                    binding.scene_object_id == name && binding.state.emissive_color_linear.is_some()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(emission.len(), 1, "{name}");
+            assert_eq!(
+                emission[0].state.emissive_color_linear,
+                Some([4.0, 2.92, 1.64])
+            );
+            assert_eq!(
+                emission[0].state.technical_texture_asset_ids["emissive"],
+                expected_id
+            );
+            let texture = projection
+                .texture_assets
+                .iter()
+                .find(|texture| texture.texture_asset_id == expected_id)
+                .unwrap();
+            let payload = projection
+                .payloads
+                .iter()
+                .find(|payload| payload.logical_name == texture.texture_file)
+                .unwrap();
+            assert_eq!(payload.bytes.as_ref(), expected_png.as_slice());
+        }
+        assert!(
+            projection
+                .material_bindings
+                .iter()
+                .filter(|binding| binding.scene_object_id == "dining_chair")
+                .all(|binding| binding.state.emissive_color_linear.is_none())
+        );
+        let mut changed = models.clone();
+        for asset in Arc::make_mut(&mut changed.assets) {
+            for material in &mut asset.materials {
+                if material.emissive_color_linear.is_some() {
+                    material.emissive_color_linear = Some([8.0, 5.84, 3.28]);
+                }
+            }
+        }
+        assert_ne!(models.semantic_hash64(), changed.semantic_hash64());
+        let brighter = project_live_furniture_scene(&changed, &state).unwrap();
+        assert_eq!(projection.texture_assets, brighter.texture_assets);
+        for (before, after) in projection
+            .material_bindings
+            .iter()
+            .zip(&brighter.material_bindings)
+        {
+            assert_eq!(before.material_binding_id, after.material_binding_id);
+            assert_eq!(before.family, after.family);
+            if before.state.emissive_color_linear.is_some() {
+                assert_eq!(after.state.emissive_color_linear, Some([8.0, 5.84, 3.28]));
+            } else {
+                assert_eq!(before, after);
+            }
+        }
+    }
+
+    #[test]
+    fn furniture_publication_copies_decoded_texture_catalog_once() {
+        let (models, state) = two_textured_furniture_instances();
+        let catalog_bytes = models.textures.iter().map(|t| t.rgba.len()).sum::<usize>();
+        FURNITURE_RASTER_TEXTURE_BYTES_COPIED.with(|count| count.set(0));
+        project_live_furniture_scene(&models, &state).unwrap();
+        FURNITURE_RASTER_TEXTURE_BYTES_COPIED.with(|count| {
+            assert_eq!(count.get(), catalog_bytes,
+                "furniture leaves must share one decoded-pixel catalog rather than copying it per leaf")
+        });
+    }
+
+    fn assert_furniture_publication_matches_individual_assets(
+        models: &SceneFurnitureModels,
+        state: &FurnitureSceneState,
+    ) {
+        let batch = project_live_furniture_scene(models, state).unwrap();
+        for object in &state.objects {
+            let individual = project_live_furniture_visual_asset(models, object.id.as_str())
+                .unwrap()
+                .unwrap();
+            assert!(batch.visual_assets.contains(&individual.visual_asset));
+            assert!(batch.scene_objects.contains(&individual.scene_object));
+            assert_eq!(
+                batch
+                    .material_bindings
+                    .iter()
+                    .filter(|binding| binding.scene_object_id == object.id.as_str())
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                individual.material_bindings
+            );
+            for texture in individual.texture_assets {
+                assert!(batch.texture_assets.contains(&texture));
+            }
+            for payload in individual.payloads {
+                assert!(
+                    batch.payloads.contains(&payload),
+                    "all geometry and PNG bytes must match the standalone constructor"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shared_furniture_texture_pixels_preserve_alpha_and_local_geometry() {
+        let (mut models, state) = two_textured_furniture_instances();
+        Arc::make_mut(&mut models.textures)[0].rgba[7] = 0;
+        models.instances[0].normalization = Mat4::from_scale(Vec3::new(80., 40., 100.));
+        models.instances[1].placement = Mat4::from_translation(Vec3::new(150., 0., 20.));
+        assert_furniture_publication_matches_individual_assets(&models, &state);
+        let projected = project_live_furniture_scene(&models, &state).unwrap();
+        assert!(
+            projected
+                .visual_assets
+                .iter()
+                .flat_map(|asset| &asset.sections)
+                .any(|section| section.family.alpha_mode == UnrealAlphaMode::Masked),
+            "the shared pixels must still determine texture alpha sections"
+        );
+    }
+
+    #[test]
+    fn shared_furniture_catalog_preserves_custom_finishes_and_height_maps() {
+        let (mut models, state) = two_textured_furniture_instances();
+        let before = project_live_furniture_visual_asset(&models, "chair")
+            .unwrap()
+            .unwrap();
+        models.finishes.push(sh3d_scene::SceneFinishBinding {
+            source_id: "chair".into(),
+            slot: None,
+            finish: sh3d_core::finishes::Finish {
+                tint: [0.7, 0.8, 0.9],
+                glossiness: 0.8,
+                mesh_depth_cm: 2.0,
+                size_cm: [1.0; 2],
+                ..Default::default()
+            },
+            normal: Some(1),
+            roughness: None,
+            metallic: None,
+            ao: None,
+            height: Some(1),
+        });
+        let finished = project_live_furniture_visual_asset(&models, "chair")
+            .unwrap()
+            .unwrap();
+        assert_ne!(
+            before.material_bindings, finished.material_bindings,
+            "the regression fixture must exercise actual finish material changes"
+        );
+        assert!(finished.material_bindings.iter().any(|binding| {
+            binding
+                .state
+                .technical_texture_asset_ids
+                .contains_key("height")
+        }));
+        assert_furniture_publication_matches_individual_assets(&models, &state);
+    }
+
+    #[test]
+    fn texture_publication_preserves_dimensions_and_new_pixels_even_with_reused_resource_keys() {
+        let (mut models, state) = two_textured_furniture_instances();
+        let images = Arc::make_mut(&mut models.textures);
+        images[0].key = "same-name".into();
+        images[1].key = "same-name".into();
+        images[1].width = 1;
+        images[1].height = 2;
+        TEXTURE_PNG_ENCODINGS.with(|count| count.set(0));
+        let before = project_live_furniture_scene(&models, &state).unwrap();
+        let expected_ids = models
+            .textures
+            .iter()
+            .map(|t| {
+                live_ipc::Sha256Digest::of(
+                    &encode_rgba_texture_png(t.width, t.height, &t.rgba).unwrap(),
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            before
+                .texture_assets
+                .iter()
+                .map(|t| t.texture_asset_id)
+                .collect::<BTreeSet<_>>(),
+            expected_ids
+        );
+        TEXTURE_PNG_ENCODINGS
+            .with(|count| assert_eq!(count.get(), 2, "dimensions are part of raw image identity"));
+
+        let images = Arc::make_mut(&mut models.textures);
+        images[1].rgba[0] ^= 255;
+        TEXTURE_PNG_ENCODINGS.with(|count| count.set(0));
+        let after = project_live_furniture_scene(&models, &state).unwrap();
+        let expected_ids = models
+            .textures
+            .iter()
+            .map(|t| {
+                live_ipc::Sha256Digest::of(
+                    &encode_rgba_texture_png(t.width, t.height, &t.rgba).unwrap(),
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            after
+                .texture_assets
+                .iter()
+                .map(|t| t.texture_asset_id)
+                .collect::<BTreeSet<_>>(),
+            expected_ids
+        );
+        assert_ne!(
+            before.texture_assets, after.texture_assets,
+            "the cache must not carry stale images into another publication"
+        );
+        TEXTURE_PNG_ENCODINGS.with(|count| assert_eq!(count.get(), 2));
+    }
+
+    #[test]
+    fn displaced_wall_publishes_unique_materials_and_changed_visual_geometry() {
+        let home = architecture_home(0.0, 100.0);
+        let graph = SceneGraph::from_home(&home);
+        let mut scene = RasterScene::from_scene(&graph, &SceneFurnitureModels::default());
+        let before = project_live_architecture(&graph, &scene).unwrap();
+        scene.textures.push(sh3d_render::RasterTexture {
+            key: "height".into(),
+            width: 2,
+            height: 2,
+            rgba: vec![
+                32, 32, 32, 255, 224, 224, 224, 255, 32, 32, 32, 255, 224, 224, 224, 255,
+            ],
+        });
+        for t in &scene.triangles {
+            if scene.appearance_slot_bindings.iter().any(|b| {
+                b.triangle_key == t.key
+                    && b.appearance_slot == sh3d_scene::SceneMaterialSlot::WallLeft as u64
+            }) {
+                scene.texture_bindings.push(RasterTextureBinding {
+                    triangle_key: t.key,
+                    texture_index: 0,
+                    texture_coordinates: t
+                        .vertices
+                        .map(|v| Vec2::new(v.position_world_cm.x, v.position_world_cm.y) / 20.0),
+                });
+            }
+        }
+        let original_caps = scene
+            .texture_bindings
+            .iter()
+            .filter(|uv| {
+                let p = uv.texture_coordinates;
+                (p[1] - p[0]).perp_dot(p[2] - p[0]).abs() < 1e-10
+            })
+            .map(|uv| {
+                scene
+                    .triangles
+                    .iter()
+                    .find(|t| t.key == uv.triangle_key)
+                    .unwrap()
+                    .vertices
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(original_caps.len(), 4);
+        let surfaces = sh3d_scene::SceneSurfaceTextures {
+            finishes: vec![sh3d_scene::SceneFinishBinding {
+                source_id: "wall".into(),
+                slot: Some(sh3d_scene::SceneMaterialSlot::WallLeft),
+                finish: sh3d_core::finishes::Finish {
+                    mesh_depth_cm: 2.0,
+                    size_cm: [20.0; 2],
+                    ..Default::default()
+                },
+                normal: None,
+                roughness: None,
+                metallic: None,
+                ao: None,
+                height: Some(0),
+            }],
+            ..Default::default()
+        };
+        sh3d_render::apply_finishes(&mut scene, &surfaces, 0);
+        assert!(scene.triangles.len() > 100);
+        let after = project_live_architecture(&graph, &scene).unwrap();
+        let wall_asset = |p: &LiveArchitectureProjection| {
+            p.scene_objects
+                .iter()
+                .find(|o| o.scene_object_id == "architecture:wall:wall")
+                .unwrap()
+                .visual_asset_id
+                .clone()
+        };
+        assert_ne!(wall_asset(&before), wall_asset(&after));
+        let ids = after
+            .material_bindings
+            .iter()
+            .map(|b| &b.material_binding_id)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(ids.len(), after.material_bindings.len());
+        // Degenerate-UV wall end caps are intentionally not displaced. Preserve
+        // their authored state instead of merging it into the baked face state.
+        let retained = scene
+            .material_bindings
+            .iter()
+            .filter(|b| b.height_texture_index.is_some())
+            .map(|b| {
+                let t = scene
+                    .triangles
+                    .iter()
+                    .find(|t| t.key == b.triangle_key)
+                    .unwrap();
+                let uv = scene
+                    .texture_bindings
+                    .iter()
+                    .find(|uv| uv.triangle_key == t.key)
+                    .unwrap()
+                    .texture_coordinates;
+                assert!((uv[1] - uv[0]).perp_dot(uv[2] - uv[0]).abs() < 1e-10);
+                t.vertices
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            retained, original_caps,
+            "only unchanged end caps can retain parallax metadata"
+        );
+        let bindings = after
+            .material_bindings
+            .iter()
+            .filter(|b| b.state.technical_texture_asset_ids.contains_key("height"))
+            .collect::<Vec<_>>();
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].scene_object_id, "architecture:wall:wall");
+        let object = after
+            .scene_objects
+            .iter()
+            .find(|o| o.scene_object_id == bindings[0].scene_object_id)
+            .unwrap();
+        let asset = after
+            .visual_assets
+            .iter()
+            .find(|a| a.visual_asset_id == object.visual_asset_id)
+            .unwrap();
+        assert_eq!(
+            asset.sections[bindings[0].section_index as usize].index_count,
+            12
+        );
+    }
+
+    #[test]
+    fn floor_grout_publishes_distinct_authoritative_materials_on_the_same_room_owner() {
+        use sh3d_core::finishes::{
+            self, Finish, Surface, SurfaceTarget, TileJointGrout, TileJoints,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let mut maps = finishes::FinishMaps::new();
+        for (name, rgba) in [
+            ("base", [220, 216, 204, 255]),
+            ("normal", [128, 128, 255, 255]),
+            ("roughness", [21, 21, 21, 255]),
+        ] {
+            let path = directory.path().join(format!("{name}.png"));
+            image::RgbaImage::from_pixel(2, 2, image::Rgba(rgba))
+                .save(&path)
+                .unwrap();
+            maps.insert(
+                name.into(),
+                sh3d_core::ContentProperty(path.to_string_lossy().into_owned()),
+            );
+        }
+        let mut home = architecture_home(0.0, 100.0);
+        home.walls.clear();
+        home.rooms[0].points = vec![
+            Vec2::ZERO,
+            Vec2::new(230., 0.),
+            Vec2::new(230., 450.),
+            Vec2::new(0., 450.),
+        ];
+        let mut finish = Finish {
+            size_cm: [100., 200.],
+            offset_cm: [30., -70.],
+            glossiness: 0.92,
+            tile_joints: Some(TileJoints {
+                width_cm: 0.25,
+                depth_cm: 0.02,
+                bevel_cm: 0.05,
+                pitch_cm: None,
+                grout: None,
+            }),
+            ..Default::default()
+        };
+        let target = SurfaceTarget {
+            id: "room".into(),
+            surface: Surface::Floor,
+        };
+        let project = |home: &Home| {
+            let graph = SceneGraph::from_home(home);
+            let surfaces = sh3d_scene::project_surface_textures(
+                home,
+                &graph,
+                &sh3d_scene::Sh3dArchiveModelResolver::external(),
+                &Default::default(),
+            );
+            assert!(surfaces.issues.is_empty(), "{:?}", surfaces.issues);
+            let raster = RasterScene::from_scene_with_surface_textures(
+                &graph,
+                &Default::default(),
+                &surfaces,
+            );
+            (project_live_architecture(&graph, &raster).unwrap(), raster)
+        };
+        finishes::apply(&mut home, &[target.clone()], &finish, &maps).unwrap();
+        let (before, before_raster) = project(&home);
+        assert_eq!(before.material_bindings.len(), 1);
+        // Missing and explicit null retain the pre-grout Finish and publication.
+        let old_json = serde_json::to_string(&finish).unwrap();
+        assert!(!old_json.contains("grout"));
+        let null_json = old_json.replace("\"bevel_cm\":0.05", "\"bevel_cm\":0.05,\"grout\":null");
+        let null: Finish = serde_json::from_str(&null_json).unwrap();
+        assert_eq!(null, finish);
+        finishes::apply(&mut home, &[target.clone()], &null, &maps).unwrap();
+        let (null_projection, null_raster) = project(&home);
+        assert_eq!(before_raster, null_raster);
+        assert_eq!(before.visual_assets, null_projection.visual_assets);
+        assert_eq!(before.material_bindings, null_projection.material_bindings);
+        assert_eq!(before.payloads, null_projection.payloads);
+
+        finish.tile_joints.as_mut().unwrap().grout = Some(TileJointGrout {
+            color_linear: [0.25, 0.23, 0.20],
+            roughness: 0.65,
+        });
+        finishes::apply(&mut home, &[target], &finish, &maps).unwrap();
+        let (after, after_raster) = project(&home);
+        assert_eq!(before.scene_objects.len(), 1);
+        assert_eq!(after.scene_objects.len(), 1);
+        assert_eq!(
+            after.scene_objects[0].scene_object_id,
+            "architecture:room:room"
+        );
+        assert_eq!(after.material_bindings.len(), 2);
+        assert_eq!(
+            after
+                .material_bindings
+                .iter()
+                .map(|b| b.material_binding_id)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            2
+        );
+        let grout = after
+            .material_bindings
+            .iter()
+            .find(|b| b.state.base_color_linear == [0.25, 0.23, 0.20, 1.0])
+            .unwrap();
+        assert_eq!(grout.state.roughness, 0.65);
+        assert_eq!(grout.state.specular, 0.5);
+        assert!(grout.state.technical_texture_asset_ids.is_empty());
+        assert_eq!(grout.family.alpha_mode, UnrealAlphaMode::Opaque);
+        assert!(
+            !grout.family.two_sided && grout.family.casts_shadow && !grout.family.thin_translucent
+        );
+        let stone = after
+            .material_bindings
+            .iter()
+            .find(|b| b.material_binding_id != grout.material_binding_id)
+            .unwrap();
+        assert_eq!(stone.state, before.material_bindings[0].state);
+        assert_ne!(grout.state.texture_asset_id, stone.state.texture_asset_id);
+        assert_eq!(before_raster.triangle_groups, after_raster.triangle_groups);
+        assert_eq!(
+            before_raster.appearance_slot_bindings,
+            after_raster.appearance_slot_bindings
+        );
+        assert_eq!(before_raster.triangles.len(), after_raster.triangles.len());
+        for (a, b) in before_raster.triangles.iter().zip(&after_raster.triangles) {
+            assert_eq!(a.vertices, b.vertices);
+        }
+        let again = project(&home).0;
+        assert_eq!(after.visual_assets, again.visual_assets);
+        assert_eq!(after.material_bindings, again.material_bindings);
+        assert_eq!(after.payloads, again.payloads);
+        // The authoritative wire retains both exact material states and IDs.
+        assert_eq!(
+            serde_json::from_value::<Vec<live_ipc::MaterialBinding>>(
+                serde_json::to_value(&after.material_bindings).unwrap()
+            )
+            .unwrap(),
+            after.material_bindings
+        );
+    }
+
+    #[test]
+    fn exact_material_grouping_keeps_uniform_legacy_section_bytes_and_deduplicates_identical_maps()
+    {
+        let home = architecture_home(0.0, 100.0);
+        let graph = SceneGraph::from_home(&home);
+        let scene = RasterScene::from_scene(&graph, &Default::default());
+        let texture = BindingIndex::new(&scene.texture_bindings, |b| b.triangle_key);
+        let material = BindingIndex::new(&scene.material_bindings, |b| b.triangle_key);
+        let slot = BindingIndex::new(&scene.appearance_slot_bindings, |b| b.triangle_key);
+        for (_, run) in group_triangle_runs(&scene) {
+            let actual = build_triangle_sections(&[run], &texture, &material, &slot, &[], &[], &[]);
+            let mut old = BTreeMap::new();
+            for (mut key, builder) in actual {
+                key.surface_material = None;
+                assert!(
+                    old.insert(key, builder).is_none(),
+                    "uniform legacy appearance must keep one section"
+                );
+            }
+            let actual = build_triangle_sections(&[run], &texture, &material, &slot, &[], &[], &[]);
+            let mut actual_bytes = io::Cursor::new(Vec::new());
+            let mut old_bytes = io::Cursor::new(Vec::new());
+            let a = write_geometry(&mut actual_bytes, vec![("owner".into(), actual)]).unwrap();
+            let b = write_geometry(&mut old_bytes, vec![("owner".into(), old)]).unwrap();
+            assert_eq!(actual_bytes.into_inner(), old_bytes.into_inner());
+            assert_eq!(a, b);
+        }
+        let mut scene = single_triangle_scene(RasterCullFace::Back);
+        let mut second = scene.triangles[0].clone();
+        second.key = 1;
+        scene.triangles.push(second);
+        scene.texture_bindings = vec![
+            RasterTextureBinding {
+                triangle_key: 0,
+                texture_index: 0,
+                texture_coordinates: [Vec2::ZERO, Vec2::X, Vec2::Y],
+            },
+            RasterTextureBinding {
+                triangle_key: 1,
+                texture_index: 1,
+                texture_coordinates: [Vec2::ZERO, Vec2::X, Vec2::Y],
+            },
+        ];
+        let texture = BindingIndex::new(&scene.texture_bindings, |b| b.triangle_key);
+        let material = BindingIndex::new(&scene.material_bindings, |b| b.triangle_key);
+        let slot = BindingIndex::new(&scene.appearance_slot_bindings, |b| b.triangle_key);
+        let same = build_triangle_sections(
+            &[&scene.triangles],
+            &texture,
+            &material,
+            &slot,
+            &[TextureAlphaMode::Opaque; 2],
+            &["same.png".into(), "same.png".into()],
+            &[],
+        );
+        assert_eq!(
+            same.len(),
+            1,
+            "duplicate catalog records must not create extra draw sections"
+        );
     }
 
     #[test]
@@ -2342,7 +4072,11 @@ mod tests {
                 .iter()
                 .map(|object| object.scene_object_id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["architecture:room:room", "architecture:wall:wall"]
+            vec![
+                "architecture:room:room",
+                "architecture:wall-trace:wall",
+                "architecture:wall:wall"
+            ]
         );
         let before_wall = before
             .scene_objects
@@ -2390,7 +4124,7 @@ mod tests {
         let hidden = project_live_architecture(&hidden_graph, &hidden_raster).unwrap();
         assert_eq!(
             hidden.hidden_scene_object_ids,
-            vec!["architecture:wall:wall"]
+            vec!["architecture:wall-trace:wall", "architecture:wall:wall"]
         );
         assert_eq!(hidden.migrated_source_ids, vec!["room", "wall"]);
         assert!(
@@ -2414,30 +4148,272 @@ mod tests {
         assert_eq!(state.interaction.selected_roots.len(), 1);
         let projection = project_live_furniture_scene(&models, &state).unwrap();
         assert!(projection.interaction.selected_scene_object_ids.is_empty());
-        assert!(projection.interaction.highlighted_scene_object_ids.is_empty());
+        assert!(
+            projection
+                .interaction
+                .highlighted_scene_object_ids
+                .is_empty()
+        );
     }
 
     #[test]
     fn global_wall_alpha_is_environment_state_not_local_architecture_content() {
         let mut opaque_home = architecture_home(0.0, 100.0);
         opaque_home.environment.walls_alpha = 0.0;
-        let mut translucent_home = opaque_home.clone();
-        translucent_home.environment.walls_alpha = 0.65;
-
         let opaque = architecture_projection(&opaque_home);
-        let translucent = architecture_projection(&translucent_home);
-        assert_eq!(opaque.visual_assets, translucent.visual_assets);
-        assert_eq!(opaque.scene_objects, translucent.scene_objects);
-        assert_eq!(opaque.material_bindings, translucent.material_bindings);
-        assert_eq!(opaque.payloads, translucent.payloads);
-
         let opaque_environment = project_live_environment(&SceneGraph::from_home(&opaque_home));
-        let translucent_environment =
-            project_live_environment(&SceneGraph::from_home(&translucent_home));
-        assert_ne!(
-            opaque_environment.walls_alpha,
-            translucent_environment.walls_alpha
+        for transparency in [0.35, 0.65, 1.0] {
+            let mut translucent_home = opaque_home.clone();
+            translucent_home.environment.walls_alpha = transparency;
+            let translucent = architecture_projection(&translucent_home);
+            assert_eq!(opaque.visual_assets, translucent.visual_assets);
+            assert_eq!(opaque.scene_objects, translucent.scene_objects);
+            assert_eq!(opaque.material_bindings, translucent.material_bindings);
+            assert_eq!(opaque.payloads, translucent.payloads);
+
+            let translucent_environment =
+                project_live_environment(&SceneGraph::from_home(&translucent_home));
+            assert_ne!(
+                opaque_environment.walls_alpha,
+                translucent_environment.walls_alpha
+            );
+        }
+    }
+
+    #[test]
+    fn sketched_terrain_ground_is_published_as_live_architecture() {
+        struct GrassResolver(Vec<u8>);
+        impl sh3d_scene::ModelContentResolver for GrassResolver {
+            fn resolve_model(
+                &self,
+                locator: &str,
+            ) -> Result<sh3d_scene::ResolvedModelContent, String> {
+                Ok(sh3d_scene::ResolvedModelContent::new(
+                    locator,
+                    self.0.clone(),
+                    Default::default(),
+                    self.0.len() as u64,
+                ))
+            }
+        }
+        let mut home = architecture_home(0.0, 100.0);
+        home.site = Some(Site {
+            x: -1000.0,
+            y: -1000.0,
+            width: 3000.0,
+            depth: 3000.0,
+            ..Site::default()
+        });
+        home.environment.ground_texture = Some(sh3d_core::HomeTexture {
+            catalog_id: None,
+            name: "grass".into(),
+            creator: None,
+            image: sh3d_core::ContentProperty("grass.png".into()),
+            width: 50.0,
+            height: 50.0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+            angle: 0.0,
+            scale: 1.0,
+            fitting_area: false,
+            left_to_right_oriented: true,
+        });
+        let mut terrain = Terrain::default();
+        let sketch = &mut terrain.existing.sketch;
+        sketch.add_point(sh3d_core::terrain::PlanPoint::new(-800.0, -800.0), 0.0);
+        sketch.add_point(sh3d_core::terrain::PlanPoint::new(-800.0, 1800.0), 0.0);
+        sketch.add_point(sh3d_core::terrain::PlanPoint::new(1800.0, 1800.0), -300.0);
+        home.terrain = Some(terrain);
+        let graph = SceneGraph::from_home(&home);
+        let grass = encode_rgba_texture_png(2, 2, &[0, 128, 0, 255].repeat(4)).unwrap();
+        let environment = sh3d_scene::project_environment_3d(
+            &home,
+            &graph,
+            &GrassResolver(grass),
+            &sh3d_scene::Environment3dOptions::default(),
         );
+        assert!(environment.issues.is_empty(), "{:?}", environment.issues);
+        let site_meshes = environment
+            .meshes
+            .iter()
+            .filter(|mesh| mesh.key.starts_with("site:"))
+            .map(|mesh| (mesh.key.clone(), mesh.indices.len() / 3))
+            .collect::<Vec<_>>();
+        assert!(
+            !site_meshes.is_empty(),
+            "sketched terrain must project ground meshes: {environment:?}"
+        );
+        let raster = RasterScene::from_scene_with_environment(
+            &graph,
+            &SceneFurnitureModels::default(),
+            &environment,
+        );
+        let live = project_live_environment(&graph);
+        assert!(live.terrain_presented, "{site_meshes:?}");
+        let architecture = project_live_architecture(&graph, &raster).unwrap();
+        let ground_objects = architecture
+            .scene_objects
+            .iter()
+            .filter(|object| {
+                object
+                    .scene_object_id
+                    .starts_with("architecture:surroundings:site:")
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            !ground_objects.is_empty(),
+            "the sketched ground must reach Unreal as scene objects; meshes {site_meshes:?}, objects {:?}",
+            architecture
+                .scene_objects
+                .iter()
+                .map(|object| object.scene_object_id.as_str())
+                .collect::<Vec<_>>()
+        );
+        for object in ground_objects {
+            let asset = architecture
+                .visual_assets
+                .iter()
+                .find(|asset| asset.visual_asset_id == object.visual_asset_id)
+                .unwrap();
+            assert!(
+                asset.sections.iter().any(|section| section.index_count > 0),
+                "{} has no triangles",
+                object.scene_object_id
+            );
+            let payload = architecture
+                .payloads
+                .iter()
+                .find(|payload| payload.logical_name == asset.geometry_file)
+                .unwrap();
+            for section in &asset.sections {
+                let uvs = packed_section_uvs(&payload.bytes, section);
+                // Unreal stores static mesh UVs as half floats unless the
+                // asset opts into full precision, so anything past 65,504
+                // becomes infinity and the texture degenerates.
+                const HALF_FLOAT_MAX: f32 = 65_504.0;
+                for uv in &uvs {
+                    assert!(
+                        uv.iter()
+                            .all(|value| (0.0..=HALF_FLOAT_MAX).contains(value)),
+                        "{}/{} publishes UV {uv:?} outside Unreal's half-float range",
+                        object.scene_object_id,
+                        section.name
+                    );
+                }
+                if object.scene_object_id == "architecture:surroundings:site:terrain:ground" {
+                    let span = uvs
+                        .iter()
+                        .map(|uv| uv[0])
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), u| {
+                            (low.min(u), high.max(u))
+                        });
+                    assert!(
+                        span.1 - span.0 > 1.0,
+                        "the ground must keep tiling its texture after rebasing: {span:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn packed_section_uvs(bytes: &[u8], section: &live_ipc::VisualAssetSection) -> Vec<[f32; 2]> {
+        const VERTEX_BYTES: usize = 8 * 4;
+        let start = usize::try_from(section.vertex_byte_offset).unwrap();
+        (0..section.vertex_count as usize)
+            .map(|vertex| {
+                let base = start + vertex * VERTEX_BYTES + 6 * 4;
+                let read = |offset: usize| {
+                    f32::from_le_bytes(bytes[base + offset..base + offset + 4].try_into().unwrap())
+                };
+                [read(0), read(4)]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn section_uvs_are_rebased_by_whole_texture_repeats() {
+        let mut uvs = vec![[99_993.25, -3.5], [100_056.0, -2.0]];
+        rebase_section_uvs(&mut uvs);
+        assert_eq!(uvs, vec![[0.25, 0.5], [63.0, 2.0]]);
+
+        let mut inside_first_tile = vec![[0.2, 0.9], [0.8, 0.1]];
+        rebase_section_uvs(&mut inside_first_tile);
+        assert_eq!(inside_first_tile, vec![[0.2, 0.9], [0.8, 0.1]]);
+
+        let mut empty: Vec<[f32; 2]> = Vec::new();
+        rebase_section_uvs(&mut empty);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn terrain_environment_flags_are_optional_and_projected_for_unreal() {
+        let mut home = Home::default();
+        home.site = Some(Site::default());
+        home.terrain = Some(Terrain::default());
+        home.terrain.as_mut().unwrap().display.hide_surroundings = true;
+        let empty = project_live_environment(&SceneGraph::from_home(&home));
+        let empty_json = serde_json::to_string(&empty).unwrap();
+        assert!(!empty.terrain_presented);
+        assert!(!empty.hide_surroundings);
+        assert!(!empty_json.contains("terrain_presented"));
+        assert!(!empty_json.contains("hide_surroundings"));
+
+        home.terrain
+            .as_mut()
+            .unwrap()
+            .existing
+            .regions
+            .push(sh3d_core::terrain::ElevationRegion {
+                id: "ground".into(),
+                boundary: vec![
+                    sh3d_core::terrain::PlanPoint::new(-500.0, -500.0),
+                    sh3d_core::terrain::PlanPoint::new(500.0, -500.0),
+                    sh3d_core::terrain::PlanPoint::new(500.0, 500.0),
+                    sh3d_core::terrain::PlanPoint::new(-500.0, 500.0),
+                ],
+                surface: sh3d_core::terrain::GradeSurface::Flat { elevation: 0.0 },
+                enabled: true,
+            });
+        let environment = project_live_environment(&SceneGraph::from_home(&home));
+        assert!(environment.terrain_presented);
+        assert!(environment.hide_surroundings);
+        // Packaged viewers predating the terrain flags only suppress their
+        // built-in ground for published surroundings. They must not bury a
+        // below-zero slope (and its attached paving) under that flat pad.
+        assert_eq!(environment.surroundings_preset, "subron");
+        assert_eq!(home.environment.surroundings_preset(), "default");
+        // Presenting sketched terrain swaps the ground meshes: the host must
+        // route it as a complete publication, never an Environment State Update.
+        assert!(empty.requires_geometry_publication(&environment));
+        let mut recolored = environment.clone();
+        recolored.ground_color_linear = [0.1, 0.2, 0.3];
+        assert!(!environment.requires_geometry_publication(&recolored));
+
+        let json = serde_json::to_value(&environment).unwrap();
+        assert_eq!(json["terrain_presented"], true);
+        assert_eq!(json["hide_surroundings"], true);
+
+        let mut old_snapshot = json;
+        old_snapshot
+            .as_object_mut()
+            .unwrap()
+            .remove("terrain_presented");
+        old_snapshot
+            .as_object_mut()
+            .unwrap()
+            .remove("hide_surroundings");
+        let decoded: UnrealEnvironment = serde_json::from_value(old_snapshot).unwrap();
+        assert!(!decoded.terrain_presented);
+        assert!(!decoded.hide_surroundings);
+
+        home.terrain.as_mut().unwrap().display.visible_3d = false;
+        let hidden = project_live_environment(&SceneGraph::from_home(&home));
+        let hidden_json = serde_json::to_string(&hidden).unwrap();
+        assert!(!hidden.terrain_presented);
+        assert!(!hidden.hide_surroundings);
+        assert!(!hidden_json.contains("terrain_presented"));
+        assert!(!hidden_json.contains("hide_surroundings"));
+        assert_eq!(hidden.surroundings_preset, empty.surroundings_preset);
     }
 
     #[test]
@@ -2457,6 +4433,8 @@ mod tests {
         assert_eq!(
             changed_architecture_ids(&joined, &thicker),
             vec![
+                "architecture:wall-trace:first".to_owned(),
+                "architecture:wall-trace:second".to_owned(),
                 "architecture:wall:first".to_owned(),
                 "architecture:wall:second".to_owned(),
             ]
@@ -2475,7 +4453,7 @@ mod tests {
         resized_opening.furniture[0].width = 70.0;
         assert_eq!(
             changed_architecture_ids(&opening, &resized_opening),
-            vec!["architecture:wall:cut"]
+            vec!["architecture:wall-trace:cut", "architecture:wall:cut"]
         );
 
         let mut rooms = Home::default();
@@ -2544,9 +4522,142 @@ mod tests {
     }
 
     #[test]
+    fn packed_architecture_paint_publishes_linear_color_and_recolors_without_geometry_changes() {
+        let mut home = architecture_home(0.0, 100.0);
+        home.walls[0].left_side_color = Some(0x686967);
+        home.walls[0].right_side_color = Some(0x686967);
+        home.walls[0].top_color = Some(0x686967);
+        let before = architecture_projection(&home);
+        let wall_bindings = before.material_bindings.iter().filter(|binding| {
+            binding.scene_object_id == "architecture:wall:wall"
+        }).collect::<Vec<_>>();
+        assert!(!wall_bindings.is_empty());
+        for binding in &wall_bindings {
+            for (actual, expected) in binding.state.base_color_linear[..3].iter()
+                .zip([0.13843162, 0.14126329, 0.13563333])
+            {
+                assert!((actual - expected).abs() < 1e-7);
+            }
+            assert_eq!(binding.state.base_color_linear[3], 1.0);
+        }
+        let original = home.clone();
+        home.walls[0].left_side_color = Some(0x272727);
+        home.walls[0].right_side_color = Some(0x272727);
+        home.walls[0].top_color = Some(0x272727);
+        let changed = architecture_projection(&home);
+        assert_eq!(before.visual_assets, changed.visual_assets);
+        assert_eq!(before.payloads, changed.payloads);
+        assert_eq!(before.scene_objects, changed.scene_objects);
+        assert_ne!(before.material_bindings, changed.material_bindings);
+        for binding in changed.material_bindings.iter().filter(|binding| {
+            binding.scene_object_id == "architecture:room:room"
+        }) {
+            assert!(before.material_bindings.contains(binding));
+        }
+        assert_eq!(before.material_bindings, architecture_projection(&original).material_bindings);
+    }
+
+    #[test]
+    fn packed_furniture_overrides_decode_once_while_imported_kd_and_emission_remain_exact() {
+        let mut models = one_furniture_model(Mat4::IDENTITY);
+        let raw = [104.0 / 255.0, 105.0 / 255.0, 103.0 / 255.0];
+        let material = &mut std::sync::Arc::make_mut(&mut models.assets)[0].materials[0];
+        material.diffuse = raw;
+        material.opacity = 0.24;
+        material.emissive_color_linear = Some([4.0, 3.6, 2.7]);
+        let imported = project_live_furniture_visual_asset(&models, "chair").unwrap().unwrap();
+        assert_eq!(imported.material_bindings[0].state.base_color_linear, [raw[0], raw[1], raw[2], 0.24]);
+        assert_eq!(imported.material_bindings[0].state.emissive_color_linear, Some([4.0, 3.6, 2.7]));
+        models.instances[0].color_override = Some(0x686967);
+        let painted = project_live_furniture_visual_asset(&models, "chair").unwrap().unwrap();
+        let expected = sh3d_render::RasterColorEncoding::Srgb.to_linear(Vec3::from_array(raw).extend(0.24)).to_array();
+        assert_eq!(painted.material_bindings[0].state.base_color_linear, expected);
+        assert_eq!(painted.material_bindings[0].state.emissive_color_linear, Some([4.0, 3.6, 2.7]));
+        assert_eq!(imported.visual_asset, painted.visual_asset);
+        assert_eq!(imported.payloads, painted.payloads);
+        models.instances[0].color_override = None;
+        models.instances[0].material_overrides.push(sh3d_scene::SceneModelMaterialOverride {
+            name: "chair".into(), key: None, color: Some(0xff686967),
+            texture_locator: None, texture_index: None, texture_mapping: None, shininess: None,
+        });
+        let named = project_live_furniture_visual_asset(&models, "chair").unwrap().unwrap();
+        assert_eq!(named.material_bindings[0].state.base_color_linear, expected);
+        assert_eq!(named.visual_asset, imported.visual_asset);
+        models.instances[0].material_overrides.clear();
+        let restored = project_live_furniture_visual_asset(&models, "chair").unwrap().unwrap();
+        assert_eq!(restored.material_bindings, imported.material_bindings);
+        std::sync::Arc::make_mut(&mut models.textures).push(sh3d_scene::SceneModelTexture {
+            key: "authored-albedo".into(), source_name: "authored-albedo".into(), source_hash: 7,
+            width: 1, height: 1, rgba: vec![104, 105, 103, 255], has_alpha: false,
+        });
+        models.instances[0].texture_override_mapping = Some(sh3d_scene::SceneModelTextureMapping {
+            texture_index: 0,
+            scaled_transform: sh3d_scene::SceneTextureTransform { matrix: glam::Mat3::IDENTITY },
+            unscaled_transform: sh3d_scene::SceneTextureTransform { matrix: glam::Mat3::IDENTITY },
+            left_to_right_oriented: true,
+        });
+        let textured = project_live_furniture_visual_asset(&models, "chair").unwrap().unwrap();
+        assert_eq!(textured.material_bindings[0].state.base_color_linear, [1.0, 1.0, 1.0, 0.24]);
+        assert!(textured.material_bindings[0].state.texture_asset_id.is_some());
+        assert_eq!(models.textures[0].rgba, [104, 105, 103, 255]);
+    }
+
+    #[test]
+    fn finish_tint_replaces_paint_provenance_with_linear_without_double_decode() {
+        let home = architecture_home(0.0, 100.0);
+        let graph = SceneGraph::from_home(&home);
+        let mut raster = RasterScene::from_scene(&graph, &Default::default());
+        let before = raster.triangles.clone();
+        let surfaces = sh3d_scene::SceneSurfaceTextures {
+            finishes: vec![sh3d_scene::SceneFinishBinding {
+                source_id: "wall".into(), slot: None,
+                finish: sh3d_core::finishes::Finish { tint: [0.4, 0.5, 0.6], ..Default::default() },
+                normal: None, roughness: None, metallic: None, ao: None, height: None,
+            }],
+            ..Default::default()
+        };
+        sh3d_render::apply_finishes(&mut raster, &surfaces, 0);
+        for (old, new) in before.iter().zip(&raster.triangles) {
+            assert_eq!(old.vertices, new.vertices);
+        }
+        let projected = project_live_architecture(&graph, &raster).unwrap();
+        for binding in projected.material_bindings.iter().filter(|binding| {
+            binding.scene_object_id == "architecture:wall:wall"
+        }) {
+            assert_eq!(binding.state.base_color_linear, [0.4_f32.powf(2.2), 0.5_f32.powf(2.2), 0.6_f32.powf(2.2), 1.0]);
+        }
+    }
+
+    #[test]
+    fn equal_numeric_linear_and_srgb_materials_keep_distinct_native_sections() {
+        let graph = SceneGraph::from_home(&architecture_home(0.0, 100.0));
+        let architecture = RasterScene::from_scene(&graph, &Default::default());
+        let mut scene = single_triangle_scene(RasterCullFace::Back);
+        scene.triangles[0].key = 0;
+        scene.triangles[0].color = glam::Vec4::new(0.4, 0.4, 0.4, 1.0);
+        let mut second = scene.triangles[0].clone();
+        second.key = 1;
+        scene.triangles.push(second);
+        let mut linear = architecture.material_bindings[0];
+        linear.triangle_key = 0;
+        linear.base_color_encoding = sh3d_render::RasterColorEncoding::Linear;
+        let mut srgb = linear;
+        srgb.triangle_key = 1;
+        srgb.base_color_encoding = sh3d_render::RasterColorEncoding::Srgb;
+        scene.material_bindings = vec![linear, srgb];
+        let texture = BindingIndex::new(&scene.texture_bindings, |b| b.triangle_key);
+        let material = BindingIndex::new(&scene.material_bindings, |b| b.triangle_key);
+        let slot = BindingIndex::new(&scene.appearance_slot_bindings, |b| b.triangle_key);
+        let builders = build_triangle_sections(&[&scene.triangles], &texture, &material, &slot, &[], &[], &[]);
+        assert_eq!(builders.len(), 2);
+        let colors = builders.values().map(|builder| builder.material.base_color_linear[0].to_bits()).collect::<BTreeSet<_>>();
+        assert_eq!(colors, BTreeSet::from([0.4_f32.to_bits(), ((0.4_f32 + 0.055) / 1.055).powf(2.4).to_bits()]));
+    }
+
+    #[test]
     fn two_material_sections_keep_geometry_identity_when_parameters_change() {
         let mut before_models = one_furniture_model(Mat4::IDENTITY);
-        let asset = &mut before_models.assets[0];
+        let asset = &mut std::sync::Arc::make_mut(&mut before_models.assets)[0];
         let mut second_material = asset.materials[0].clone();
         second_material.name = "legs".to_owned();
         second_material.diffuse = [0.2, 0.3, 0.9];
@@ -2698,11 +4809,20 @@ mod tests {
         moved_state.interaction.selected_roots = vec!["chair".into()];
         moved_state.interaction.highlighted_leaves = vec!["chair".into()];
         let fresh = project_live_furniture_scene(&moved_models, &moved_state).unwrap();
-        let reused = reproject_live_furniture_state(&moved_models, &moved_state, &projected).unwrap();
-        assert_eq!(reused, fresh, "state projection must match complete projection");
-        assert!(reused.payloads.iter().zip(&projected.payloads)
-            .all(|(current, previous)| std::sync::Arc::ptr_eq(&current.bytes, &previous.bytes)),
-            "state edits retain the prepared mesh and texture bytes");
+        let reused =
+            reproject_live_furniture_state(&moved_models, &moved_state, &projected).unwrap();
+        assert_eq!(
+            reused, fresh,
+            "state projection must match complete projection"
+        );
+        assert!(
+            reused
+                .payloads
+                .iter()
+                .zip(&projected.payloads)
+                .all(|(current, previous)| std::sync::Arc::ptr_eq(&current.bytes, &previous.bytes)),
+            "state edits retain the prepared mesh and texture bytes"
+        );
     }
 
     /// Two one-triangle objects, so an edit to one can be shown to leave the
@@ -3046,6 +5166,46 @@ mod tests {
     }
 
     #[test]
+    fn explicit_vegetation_metadata_projects_in_home_axes_and_invalidates_static_environment() {
+        let mut home = Home::default();
+        let empty = project_live_environment(&SceneGraph::from_home(&home));
+        let json = serde_json::to_value(&empty).unwrap();
+        assert!(json.get("surroundings_vegetation_instances").is_none());
+        let old: UnrealEnvironment = serde_json::from_value(json).unwrap();
+        assert!(old.surroundings_vegetation_instances.is_empty());
+        let tree = sh3d_core::SurroundingsVegetationInstance {
+            id: "tree".into(),
+            resource_key: sh3d_core::BROADLEAF_TREE_SMALL_02_RESOURCE_KEY.into(),
+            position_cm: [-420.0, 1040.0, -25.0],
+            yaw_radians: 0.28,
+            scale: 1.25,
+        };
+        home.environment
+            .set_surroundings_vegetation_instances(&[tree.clone()])
+            .unwrap();
+        let graph = SceneGraph::from_home(&home);
+        let planted = project_live_environment(&graph);
+        assert_eq!(planted.surroundings_vegetation_instances, vec![tree]);
+        assert!(empty.requires_geometry_publication(&planted));
+        assert_ne!(
+            stable_value_hash(&empty).unwrap(),
+            stable_value_hash(&planted).unwrap()
+        );
+        let decoded: UnrealEnvironment =
+            serde_json::from_slice(&serde_json::to_vec(&planted).unwrap()).unwrap();
+        assert_eq!(decoded, planted);
+        let mut changed = planted.clone();
+        changed.surroundings_vegetation_instances[0].scale += 0.1;
+        assert!(planted.requires_geometry_publication(&changed));
+        let mut camera_changed = graph.clone();
+        camera_changed.camera.time_epoch_millis += 86400000;
+        assert_eq!(project_live_environment(&camera_changed), planted);
+        let mut relit = planted.clone();
+        relit.sky_color_linear = [0.2, 0.3, 0.4];
+        assert!(!planted.requires_geometry_publication(&relit));
+    }
+
+    #[test]
     fn live_light_and_environment_projection_has_stable_identity_and_ignores_camera_time() {
         let graph = SceneGraph::from_home(&Home::default());
         let lights = project_live_lights(&graph);
@@ -3178,6 +5338,11 @@ mod tests {
             |offset: usize| f32::from_le_bytes(geometry[offset..offset + 4].try_into().unwrap());
         let vertex_offset = section.vertex_byte_offset as usize;
         assert_eq!(
+            [read_f32(vertex_offset + 24), read_f32(vertex_offset + 28)],
+            [0.0, 1.0],
+            "OBJ bottom-origin UVs must address the same texels in Unreal's top-origin images"
+        );
+        assert_eq!(
             [
                 read_f32(vertex_offset),
                 read_f32(vertex_offset + 4),
@@ -3296,6 +5461,122 @@ mod tests {
     }
 
     #[test]
+    fn authored_back_face_normals_survive_publication_and_mirror_composition() {
+        struct PanelResolver;
+        impl sh3d_scene::ModelContentResolver for PanelResolver {
+            fn resolve_model(&self, _: &str) -> Result<sh3d_scene::ResolvedModelContent, String> {
+                Ok(sh3d_scene::ResolvedModelContent::new(
+                    "panel.obj",
+                    b"v -1 -0.4 -1\nv 1 0 -1\nv 1 0.4 1\nv -1 0 1\nvn -1 5 -1\nf 1//1 3//1 2//1\nf 1//1 4//1 3//1\n".to_vec(),
+                    Default::default(),
+                    101,
+                ))
+            }
+        }
+        for mirrored in [false, true] {
+            let mut centered_asset = None;
+            for (legacy_back, flags, back_face) in [
+                (false, None, false),
+                (true, None, true),
+                (false, Some(1), true),
+                (true, Some(0), false),
+            ] {
+                let mut home = Home::default();
+                let mut piece = HomePieceOfFurniture::new("panel", "Panel", 80., 40., 60.);
+                piece.model = Some(sh3d_core::ContentProperty("panel.obj".into()));
+                piece.model_mirrored = mirrored;
+                piece.back_face_shown = legacy_back;
+                piece.model_flags = flags;
+                piece.angle = 0.4;
+                home.furniture.push(piece);
+                let models = sh3d_scene::project_furniture_models(
+                    &home,
+                    &PanelResolver,
+                    &sh3d_scene::FurnitureModelOptions::default(),
+                );
+                assert!(models.issues.is_empty(), "{:?}", models.issues);
+                let instance = &models.instances[0];
+                assert_eq!(instance.back_face_shown, back_face);
+                let publication = project_live_furniture_visual_asset(&models, "panel")
+                    .unwrap()
+                    .unwrap();
+                let section = &publication.visual_asset.sections[0];
+                let geometry = &publication
+                    .payloads
+                    .iter()
+                    .find(|payload| payload.logical_name == publication.visual_asset.geometry_file)
+                    .unwrap()
+                    .bytes;
+                let read_f32 = |offset: usize| {
+                    f32::from_le_bytes(geometry[offset..offset + 4].try_into().unwrap())
+                };
+                let read_u32 = |offset: usize| {
+                    u32::from_le_bytes(geometry[offset..offset + 4].try_into().unwrap())
+                };
+                let original_normal = (glam::Mat3::from_mat4(instance.normalization)
+                    .inverse()
+                    .transpose()
+                    * Vec3::new(-1., 5., -1.))
+                .normalize();
+                let original_unreal =
+                    Vec3::new(original_normal.x, original_normal.z, original_normal.y);
+                let intended_normal = if back_face {
+                    -original_unreal
+                } else {
+                    original_unreal
+                };
+                let mut corners = [[0.; 3]; 3];
+                for (corner, position) in corners.iter_mut().enumerate() {
+                    let vertex = read_u32(section.index_byte_offset as usize + corner * 4) as usize;
+                    let offset = section.vertex_byte_offset as usize + vertex * 32;
+                    *position = [read_f32(offset), read_f32(offset + 4), read_f32(offset + 8)];
+                    let normal = Vec3::new(
+                        read_f32(offset + 12),
+                        read_f32(offset + 16),
+                        read_f32(offset + 20),
+                    );
+                    assert!(
+                        normal.dot(intended_normal) > 0.9999,
+                        "published normal must select the authored side: mirrored={mirrored}, legacy={legacy_back}, flags={flags:?}, normal={normal:?}"
+                    );
+                }
+                // Native coherent alignment uses the supplied normal as its
+                // target. Remaining disagreement must come only from mirror
+                // compensation baked into the producer's local corner order.
+                let agreement = unreal_visible_side(corners).dot(intended_normal);
+                assert_eq!(
+                    agreement < 0.,
+                    mirrored,
+                    "intentional backside must not look like a winding defect"
+                );
+                let placement = glam::Mat3::from_mat4(instance.placement);
+                let original_world =
+                    (placement.inverse().transpose() * original_normal).normalize();
+                let expected_world = if back_face {
+                    -original_world
+                } else {
+                    original_world
+                };
+                let basis = glam::Mat3::from_cols(Vec3::X, Vec3::Z, Vec3::Y);
+                let native_placement = basis * placement * basis;
+                let published_world =
+                    (native_placement.inverse().transpose() * intended_normal).normalize();
+                assert!(published_world.dot(basis * expected_world) > 0.9999);
+                if !back_face {
+                    if let Some(default_asset) = centered_asset {
+                        assert_eq!(
+                            publication.visual_asset.visual_asset_id, default_asset,
+                            "explicit false flags retain default geometry identity"
+                        );
+                    } else {
+                        centered_asset = Some(publication.visual_asset.visual_asset_id);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn camera_snapshot_carries_project_time_sun_into_unreal_axes() {
         let temporary = tempfile::tempdir().unwrap();
         let home = Home::default();
@@ -3352,6 +5633,11 @@ mod tests {
             internal_width: 1280,
             internal_height: 720,
             rendering_suspended: false,
+            print_capture: false,
+            cinematic_capture: true,
+            path_tracing: true,
+            cinematic_capture_active: false,
+            dedicated_video_memory: 8_589_934_592,
             message: "ready".to_owned(),
         };
         fs::write(
@@ -3361,6 +5647,135 @@ mod tests {
         .unwrap();
         assert_eq!(read_renderer_status(temporary.path()).unwrap(), expected);
         assert_eq!(expected.active_live_publication_generation(), Some(3));
+    }
+
+    #[test]
+    fn print_capture_handshake_accepts_only_the_sequenced_still() {
+        let temporary = tempfile::tempdir().unwrap();
+        let session = temporary.path();
+        let request = UnrealPrintCaptureRequest {
+            protocol_version: PROTOCOL_VERSION,
+            sequence: 7,
+        };
+        let path = publish_print_capture_request(session, &request).unwrap();
+        assert_eq!(path, session.join(PRINT_CAPTURE_REQUEST_FILE));
+        let published: UnrealPrintCaptureRequest =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(published, request);
+        assert!(!session.join("print-capture-request.next.json").exists());
+
+        let rgba = [255, 0, 0, 255, 0, 0, 255, 128];
+        fs::write(
+            session.join(print_capture_file_name(7)),
+            encode_rgba_texture_png(2, 1, &rgba).unwrap(),
+        )
+        .unwrap();
+        let result = UnrealPrintCaptureResult {
+            protocol_version: PROTOCOL_VERSION,
+            sequence: 7,
+            file: "print-capture-0000000000000007.png".to_owned(),
+            width: 2,
+            height: 1,
+            error: String::new(),
+        };
+        fs::write(
+            session.join(PRINT_CAPTURE_RESULT_FILE),
+            serde_json::to_vec(&result).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(read_print_capture_result(session).unwrap(), result);
+        let still = take_print_capture_image(session, &result).unwrap();
+        assert_eq!((still.width, still.height), (2, 1));
+        assert_eq!(still.rgba, rgba);
+        assert!(!session.join(&result.file).exists());
+
+        let escaping = UnrealPrintCaptureResult {
+            file: "../print-capture-0000000000000007.png".to_owned(),
+            ..result.clone()
+        };
+        assert!(take_print_capture_image(session, &escaping).is_err());
+        let failed = UnrealPrintCaptureResult {
+            error: "rendering is suspended".to_owned(),
+            ..result.clone()
+        };
+        assert_eq!(
+            take_print_capture_image(session, &failed)
+                .unwrap_err()
+                .to_string(),
+            "rendering is suspended"
+        );
+        fs::write(
+            session.join(print_capture_file_name(7)),
+            encode_rgba_texture_png(2, 1, &rgba).unwrap(),
+        )
+        .unwrap();
+        let mismatched = UnrealPrintCaptureResult { width: 4, ..result };
+        assert!(take_print_capture_image(session, &mismatched).is_err());
+        assert!(!session.join(print_capture_file_name(7)).exists());
+    }
+
+    #[test]
+    fn atlas_glass_and_wood_export_as_separate_shadow_families() {
+        let mut texture = sh3d_render::RasterTexture {
+            key: "mixed".into(),
+            width: 8,
+            height: 8,
+            rgba: vec![254; 8 * 8 * 4],
+        };
+        for y in 0..8 {
+            for x in 4..8 {
+                texture.rgba[(y * 8 + x) * 4 + 3] = 128;
+            }
+        }
+        let scene = RasterScene {
+            textures: vec![texture],
+            triangles: (0..2)
+                .map(|key| RasterTriangle {
+                    key,
+                    color: Vec4::ONE,
+                    cull_face: RasterCullFace::Back,
+                    vertices: [Vec3::ZERO, Vec3::X, Vec3::Y].map(|position_world_cm| {
+                        RasterVertex {
+                            position_world_cm,
+                            normal_world: Vec3::Z,
+                        }
+                    }),
+                })
+                .collect(),
+            texture_bindings: (0..2)
+                .map(|key| RasterTextureBinding {
+                    triangle_key: key,
+                    texture_index: 0,
+                    texture_coordinates: [Vec2::new(if key == 0 { 0.25 } else { 0.75 }, 0.5); 3],
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let path = write_scene_snapshot(
+            folder.path(),
+            1,
+            [0; 7],
+            &scene,
+            &SceneGraph::from_home(&Home::default()),
+        )
+        .unwrap();
+        let exported = read_scene_snapshot(&path).unwrap();
+        let sections = &exported.groups[0].sections;
+        assert_eq!(sections.len(), 2);
+        let wood = sections
+            .iter()
+            .find(|s| s.material.alpha_mode == UnrealAlphaMode::Opaque)
+            .unwrap();
+        let glass = sections
+            .iter()
+            .find(|s| s.material.alpha_mode == UnrealAlphaMode::Translucent)
+            .unwrap();
+        assert!(wood.material.casts_shadow);
+        assert!(!glass.material.casts_shadow);
+        assert_eq!(wood.index_count, 3);
+        assert_eq!(glass.index_count, 3);
+        assert_eq!(wood.material.texture_file, glass.material.texture_file);
     }
 
     #[test]
@@ -3374,6 +5789,10 @@ mod tests {
                 .flat_map(|alpha| [255, 255, 255, alpha])
                 .collect(),
         };
+        assert_eq!(
+            texture_alpha_mode(&texture(vec![254, 255])),
+            TextureAlphaMode::Opaque
+        );
         assert_eq!(
             texture_alpha_mode(&texture(vec![0, 255])),
             TextureAlphaMode::Masked
@@ -3428,6 +5847,93 @@ mod tests {
     }
 
     #[test]
+    fn optical_shader_intent_survives_furniture_projection_and_preserves_alpha_families() {
+        let mut models = one_furniture_model(Mat4::IDENTITY);
+        let mut home = Home::default();
+        home.furniture
+            .push(HomePieceOfFurniture::new("chair", "Chair", 1., 1., 1.));
+        let graph = SceneGraph::from_home(&home);
+        for (opacity, intent, texture_alpha, expected_alpha, expected_optical) in [
+            (
+                0.5,
+                true,
+                TextureAlphaMode::Opaque,
+                UnrealAlphaMode::Translucent,
+                true,
+            ),
+            (
+                0.5,
+                false,
+                TextureAlphaMode::Opaque,
+                UnrealAlphaMode::Translucent,
+                false,
+            ),
+            (
+                1.0,
+                false,
+                TextureAlphaMode::Masked,
+                UnrealAlphaMode::Masked,
+                false,
+            ),
+            (
+                1.0,
+                true,
+                TextureAlphaMode::Opaque,
+                UnrealAlphaMode::Opaque,
+                false,
+            ),
+            (
+                0.0,
+                true,
+                TextureAlphaMode::Opaque,
+                UnrealAlphaMode::Translucent,
+                false,
+            ),
+        ] {
+            let assets = std::sync::Arc::make_mut(&mut models.assets);
+            assets[0].materials[0].opacity = opacity;
+            assets[0].materials[0].thin_translucent = intent;
+            let raster = RasterScene::from_scene(&graph, &models);
+            let binding = &raster.material_bindings[0];
+            assert_eq!(binding.thin_translucent, intent);
+            let material = unreal_material(
+                [1.0, 1.0, 1.0, opacity],
+                None,
+                Some(binding),
+                None,
+                RasterCullFace::Back,
+                texture_alpha,
+            );
+            assert_eq!(material.alpha_mode, expected_alpha);
+            assert_eq!(material.thin_translucent, expected_optical);
+            assert_eq!(
+                material.casts_shadow,
+                expected_alpha != UnrealAlphaMode::Translucent
+            );
+        }
+        let generic = material_key(
+            None,
+            0.5,
+            TextureAlphaMode::Opaque,
+            RasterCullFace::Back,
+            false,
+            false,
+        );
+        let optical = material_key(
+            None,
+            0.5,
+            TextureAlphaMode::Opaque,
+            RasterCullFace::Back,
+            false,
+            true,
+        );
+        assert_ne!(
+            generic, optical,
+            "glass and cloth cannot share a compiled parent section"
+        );
+    }
+
+    #[test]
     fn technical_pbr_maps_are_preserved_in_unreal_materials() {
         let files = [
             "normal.png",
@@ -3436,9 +5942,12 @@ mod tests {
             "occlusion.png",
             "emissive.png",
             "opacity.png",
+            "height.png",
         ]
         .map(str::to_owned);
         let binding = RasterMaterialBinding {
+            base_color_encoding: Default::default(),
+            optical_surface: None,
             triangle_key: 1,
             ambient_rgb: Vec3::splat(0.2),
             specular_rgb: Vec3::splat(0.5),
@@ -3450,7 +5959,10 @@ mod tests {
             metallic_texture_index: Some(2),
             occlusion_texture_index: Some(3),
             emissive_texture_index: Some(4),
+            emissive_color_linear: None,
             opacity_texture_index: Some(5),
+            height_texture_index: Some(6),
+            thin_translucent: false,
         };
 
         let material = unreal_material(
@@ -3483,10 +5995,11 @@ mod tests {
             material.opacity_texture_file.as_deref(),
             Some("opacity.png")
         );
+        assert_eq!(material.height_texture_file.as_deref(), Some("height.png"));
         assert!(!material.metallic_roughness_packed);
         assert_eq!(material.alpha_mode, UnrealAlphaMode::Translucent);
         assert!(!material.casts_shadow);
-        assert_eq!(material.texture_files().count(), 6);
+        assert_eq!(material.texture_files().count(), 7);
 
         let packed_binding = RasterMaterialBinding {
             metallic_texture_index: Some(1),
@@ -3509,6 +6022,7 @@ mod tests {
                 TextureAlphaMode::Opaque,
                 RasterCullFace::Back,
                 false,
+                false,
             ),
             material_key(
                 None,
@@ -3516,9 +6030,44 @@ mod tests {
                 TextureAlphaMode::Opaque,
                 RasterCullFace::Back,
                 true,
+                false,
             ),
             "opacity-mapped geometry must select the translucent shader family"
         );
+    }
+
+    /// The viewer polls the handshake files, so a publish can land while it
+    /// holds one open; the replace must wait for the reader instead of
+    /// failing the capture.
+    #[cfg(windows)]
+    #[test]
+    fn replace_file_waits_for_a_reader_that_denies_sharing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let destination = temporary.path().join("cinematic-capture-request.json");
+        let next = temporary.path().join("cinematic-capture-request.next.json");
+        fs::write(&destination, b"old").unwrap();
+        fs::write(&next, b"new").unwrap();
+        // A reader without FILE_SHARE_DELETE, like Unreal's file manager.
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&destination)
+            .unwrap();
+        assert!(
+            is_windows_sharing_conflict(&move_file_replacing(&next, &destination).unwrap_err()),
+            "an open reader must make the one-shot replace fail with a sharing conflict"
+        );
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(reader);
+        });
+        replace_file(&next, &destination).unwrap();
+        release.join().unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"new");
+        assert!(!next.exists());
     }
 
     #[test]
@@ -3545,11 +6094,27 @@ mod tests {
             "r.DynamicRes.FrameTimeBudget=16.67",
             "r.DynamicRes.MinScreenPercentage=65",
             "r.DynamicRes.MaxScreenPercentage=85",
+            "AspectRatioAxisConstraint=AspectRatio_MaintainXFOV",
+        ] {
+            assert!(engine.contains(setting), "missing Unreal setting {setting}");
+        }
+        // `UProjectPackagingSettings` is `config=Game`: the cooker only honours
+        // these when they live in DefaultGame.ini, not DefaultEngine.ini.
+        let game = fs::read_to_string(root.join("Config/DefaultGame.ini")).unwrap();
+        assert!(
+            !engine.contains("[/Script/UnrealEd.ProjectPackagingSettings]"),
+            "packaging settings in DefaultEngine.ini are silently ignored by the cooker"
+        );
+        for setting in [
+            "[/Script/UnrealEd.ProjectPackagingSettings]",
             "+DirectoriesToAlwaysCook=(Path=\"/Engine/BasicShapes\")",
             "+DirectoriesToAlwaysCook=(Path=\"/Engine/EngineSky/VolumetricClouds\")",
             "ApplocalPrerequisitesDirectory=(Path=\"$(EngineDir)/Binaries/ThirdParty/AppLocalDependencies\")",
         ] {
-            assert!(engine.contains(setting), "missing Unreal setting {setting}");
+            assert!(
+                game.contains(setting),
+                "missing Unreal packaging setting {setting}"
+            );
         }
         let bootstrap =
             fs::read_to_string(root.join("Content/Python/bootstrap_project.py")).unwrap();
@@ -3610,8 +6175,8 @@ mod tests {
             "renderer-status.json",
             "casts_shadow",
             "SetCastShadow(bCastsShadow)",
-            "SetAffectDynamicIndirectLighting(bCastsShadow)",
-            "SetAffectDistanceFieldLighting(bCastsShadow)",
+            "SetAffectDynamicIndirectLighting(bStandardShadow)",
+            "SetAffectDistanceFieldLighting(bStandardShadow)",
             "#include \"RenderUtils.h\"",
             "BuildParams.bCommitMeshDescription = false",
         ] {

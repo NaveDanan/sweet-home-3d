@@ -58,20 +58,24 @@ pub fn controls(ui: &mut egui::Ui) -> bool {
             }
             1 => {
                 if maximized {
-                    ui.painter().rect_stroke(
-                        icon.translate(Vec2::new(2.0, -2.0)).shrink(1.0),
-                        0,
-                        stroke,
-                        egui::StrokeKind::Inside,
-                    );
-                    ui.painter().rect_filled(
-                        icon.translate(Vec2::new(-1.0, 1.0)).shrink(1.0),
-                        0,
-                        theme::mix(palette.window, target, hover),
-                    );
+                    // Restore: two overlapping windows, the back one peeking
+                    // out above and to the right of the front one.
+                    let side = icon.width() * 0.75;
+                    let offset = icon.width() - side;
+                    let back =
+                        Rect::from_min_size(icon.min + Vec2::new(offset, 0.0), Vec2::splat(side));
+                    let front =
+                        Rect::from_min_size(icon.min + Vec2::new(0.0, offset), Vec2::splat(side));
+                    ui.painter()
+                        .rect_stroke(back, 0, stroke, egui::StrokeKind::Inside);
+                    ui.painter()
+                        .rect_filled(front, 0, theme::mix(palette.window, target, hover));
+                    ui.painter()
+                        .rect_stroke(front, 0, stroke, egui::StrokeKind::Inside);
+                } else {
+                    ui.painter()
+                        .rect_stroke(icon, 0, stroke, egui::StrokeKind::Inside);
                 }
-                ui.painter()
-                    .rect_stroke(icon, 0, stroke, egui::StrokeKind::Inside);
             }
             _ => {
                 ui.painter()

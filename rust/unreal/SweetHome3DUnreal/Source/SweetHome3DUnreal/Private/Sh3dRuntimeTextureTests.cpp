@@ -44,4 +44,25 @@ bool FSh3dTextureMinificationTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("narrow mip never becomes zero width"), Texture->GetPlatformData()->Mips.Last().SizeX, 1);
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSh3dFinishNormalConventionTest,
+    "SweetHome3D.LiveViewport.Texture.FinishNormalsUseLinearDirectXChannels",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSh3dFinishNormalConventionTest::RunTest(const FString& Parameters)
+{
+    FImage Image(2, 2, ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+    FColor* Pixels = reinterpret_cast<FColor*>(Image.RawData.GetData());
+    for (int32 Index = 0; Index < 4; ++Index) Pixels[Index] = FColor(128, 200, 240, 255);
+    UTexture2D* Texture = Sh3dRuntimeTexture::FromImage(Image, false, true);
+    if (!TestNotNull(TEXT("normal map created"), Texture)) return false;
+    TestFalse(TEXT("normal map is linear"), Texture->SRGB);
+    FTexture2DMipMap& Mip = Texture->GetPlatformData()->Mips[0];
+    const FColor Pixel = *static_cast<const FColor*>(Mip.BulkData.LockReadOnly());
+    Mip.BulkData.Unlock();
+    TestEqual(TEXT("normal X stays unchanged"), Pixel.R, uint8(128));
+    TestEqual(TEXT("OpenGL green converted to DirectX"), Pixel.G, uint8(55));
+    TestEqual(TEXT("normal Z stays unchanged"), Pixel.B, uint8(240));
+    return true;
+}
 #endif

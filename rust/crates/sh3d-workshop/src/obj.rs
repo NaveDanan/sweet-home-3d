@@ -303,21 +303,25 @@ fn write_mtl(
     let mut mtl = String::new();
     mtl.push_str(&format!("# {}\n", options.header));
     for (index, material) in asset.materials.iter().enumerate() {
+        // Kd also tints map_Kd in the furniture renderer. The Phong diffuse
+        // term is zero for a metal, so exporting it would erase the albedo.
+        // Keep base color here and carry metalness separately in Pm/map_Pm.
+        let base = material.base_color();
         mtl.push_str(&format!(
             "\nnewmtl {}\n",
             sanitize_token(&material.name, index)
         ));
         mtl.push_str(&format!(
             "Ka {} {} {}\n",
-            number(material.diffuse[0] * 0.2),
-            number(material.diffuse[1] * 0.2),
-            number(material.diffuse[2] * 0.2)
+            number(base[0] * 0.2),
+            number(base[1] * 0.2),
+            number(base[2] * 0.2)
         ));
         mtl.push_str(&format!(
             "Kd {} {} {}\n",
-            number(material.diffuse[0]),
-            number(material.diffuse[1]),
-            number(material.diffuse[2])
+            number(base[0]),
+            number(base[1]),
+            number(base[2])
         ));
         mtl.push_str(&format!(
             "Ks {} {} {}\n",

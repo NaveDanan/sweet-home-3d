@@ -1,0 +1,1413 @@
+{
+  "curved_modular_sofa": {
+    "dimensions_cm": [
+      493.4999942779541,
+      312.2499942779541,
+      75.50000101327896
+    ],
+    "objects": 49,
+    "exported_meshes": 1,
+    "material_sections": 3,
+    "model": "models/curved_modular_sofa.obj",
+    "triangles": 30296,
+    "exported_material_sections": 3,
+    "reference_pages": [
+      25,
+      26,
+      27,
+      28,
+      29
+    ],
+    "remaining_gaps": [
+      "Original reconstruction; module plan curvature and the product's mottled fabric pattern remain approximate"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "round_ottoman": {
+    "dimensions_cm": [
+      172.00000286102295,
+      92.00000166893005,
+      42.000000178813934
+    ],
+    "objects": 2,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/round_ottoman.obj",
+    "triangles": 3760,
+    "exported_material_sections": 1,
+    "reference_pages": [
+      25,
+      26
+    ],
+    "remaining_gaps": [
+      "Pictured ottoman is asymmetric; this one is a smooth original oval"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "sculptural_coffee_table": {
+    "dimensions_cm": [
+      167.49999523162842,
+      95.99999785423279,
+      93.07143092155457
+    ],
+    "objects": 74,
+    "exported_meshes": 1,
+    "material_sections": 8,
+    "model": "models/sculptural_coffee_table.obj",
+    "triangles": 8820,
+    "exported_material_sections": 8,
+    "reference_pages": [
+      25,
+      26
+    ],
+    "remaining_gaps": [
+      "Marble veins and flower species differ; vase and accessories are original"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "bronze_side_table": {
+    "dimensions_cm": [
+      50.999999046325684,
+      50.999999046325684,
+      56.49999976158142
+    ],
+    "objects": 2,
+    "exported_meshes": 1,
+    "material_sections": 2,
+    "model": "models/bronze_side_table.obj",
+    "triangles": 1288,
+    "exported_material_sections": 2,
+    "reference_pages": [
+      25,
+      26
+    ],
+    "remaining_gaps": [
+      "Silhouette approximated from the reference without a manufacturer model"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "media_bookshelf": {
+    "dimensions_cm": [
+      387.80001401901245,
+      58.24999809265137,
+      290.00000953674316
+    ],
+    "objects": 81,
+    "exported_meshes": 1,
+    "material_sections": 28,
+    "model": "models/media_bookshelf.obj",
+    "triangles": 14232,
+    "exported_material_sections": 28,
+    "reference_pages": [
+      27,
+      30,
+      40,
+      43
+    ],
+    "remaining_gaps": [
+      "Display contains original books and vases rather than branded figures",
+      "TV has no video content; fireplace flames are static geometry"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "upholstered_bed": {
+    "dimensions_cm": [
+      210.3,
+      231.0,
+      133.0
+    ],
+    "objects": 21,
+    "exported_meshes": 1,
+    "material_sections": 6,
+    "model": "models/upholstered_bed.obj",
+    "triangles": 135248,
+    "exported_material_sections": 9,
+    "reference_pages": [
+      38,
+      39,
+      40,
+      41,
+      42
+    ],
+    "remaining_gaps": [
+      "Original discrete sculpted fold network and corner pillow gathers, not a cloth simulation; mattress/base/head pads retained; exact fabric compression remains inferred"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later",
+    "hem_corner_normal_repair": {
+      "corrected_triangles": 33,
+      "corrected_corners": 38,
+      "appended_normals": 33,
+      "corrected_area_m2": 0.0009287398321853636,
+      "minimum_old_dot": -0.8997065542835118
+    },
+    "fiber_uv_calibration": {
+      "changed_uv_records": 33062,
+      "appended_uv_records": 0,
+      "repeats_per_metre": 5.2,
+      "technical_yarn_period_mm": 3.004807692307692
+    },
+    "head_pad_shape": {
+      "source_dimensions_cm": [
+        100,
+        16,
+        100
+      ],
+      "centres_cm": [
+        [
+          -50.5,
+          110,
+          88
+        ],
+        [
+          50.5,
+          110,
+          88
+        ]
+      ],
+      "outline_corner_radius_cm": 5.5,
+      "geometry": "Closed rounded rectangular loft; broad level top; source photographic inference"
+    },
+    "physical_linen": {
+      "uv": {
+        "changed_faces": 97800,
+        "appended_uv_records": 56670,
+        "source_to_home_scale_xyz": [
+          1.0461245839277222,
+          0.8701298701298702,
+          1.0000000000000002
+        ],
+        "home_dimensions_cm": [
+          220.0,
+          201.0,
+          133.0
+        ],
+        "tile_dimensions_cm": [
+          27.07081392676629,
+          27.129998803138733
+        ]
+      },
+      "binding": {
+        "materials": [
+          "chocolate_woven_throw",
+          "original_ivory_fabric",
+          "quilted_ivory_duvet",
+          "white_bed_linen"
+        ],
+        "normal_map": "rough-linen-nor-gl-2k.png",
+        "roughness_map": "rough-linen-rough-2k.png"
+      }
+    },
+    "source15_cloth": {
+      "source": "PDF p38/p39/p41 authored sculpted fold paths; no periodic front corrugation or cloth simulation",
+      "runner": "Brown top panel with side-only drapes; central foot remains at mattress height; continuous white foot below",
+      "core_exact_position_normal_triangle_contracts": 3792
+    },
+    "minimum_cm": [
+      -105.15,
+      -118.0,
+      5.0
+    ],
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open",
+    "source16_cloth": {
+      "foot": "Nonperiodic compressed drape; mattress/base/head contracts retained",
+      "head_and_duvet": "Curly Teddy raw GL/roughness at vendor 33.580445x33.090004cm; selected albedo UV sampling follows shared scale",
+      "pillows": "Rough Linen and unchanged geometry/UV sampling"
+    },
+    "source17_foot_compression": {
+      "source_sha256": "0dfd2b11cc874345c15e51138b0732317743114cfc974601395fd079ed827653",
+      "candidate_sha256": "2685c2971251340fee2474540faf5c29f28bf6d27813bb5177028ae6a81031ac",
+      "subdivision_factor": 3,
+      "selected_source_triangles": 3724,
+      "conforming_neighbor_triangles": 234,
+      "replaced_source_triangles": 3958,
+      "candidate_triangles": 135248,
+      "all_original_v_vt_vn_declarations_exact": true,
+      "unchanged_original_face_records": 100562,
+      "overall_bounds_exact": true,
+      "maximum_absolute_displacement_mm": 3.494021299064023,
+      "minimum_deformation_jacobian_determinant": 0.9475377449769113,
+      "paths": 8,
+      "material_and_pbr_bytes_changed": false
+    },
+    "source17_upholstery_finish": {
+      "headpad_triangles": 1296,
+      "duvet_triangles": 60216,
+      "appended_uvs": 33410,
+      "obj_sha256": "2bab0c18a0316edac1c262fe2b9576e03a5926979b98f5395f3bd3dde245af2f",
+      "mtl_sha256": "37e71670882421a0bb07475d6c76e06047406ea5eb11a052a91072cc2f36586c",
+      "positions_normals_order_winding_preserved": true,
+      "original_RGB_Kd_preserved": true
+    }
+  },
+  "bedroom_bench": {
+    "dimensions_cm": [
+      204.99999999999997,
+      45.0,
+      45.0
+    ],
+    "objects": 18,
+    "exported_meshes": 1,
+    "material_sections": 2,
+    "model": "models/bedroom_bench.obj",
+    "triangles": 41520,
+    "exported_material_sections": 2,
+    "reference_pages": [
+      38,
+      39,
+      40,
+      41,
+      42
+    ],
+    "remaining_gaps": [
+      "Actual205x45x45cm inferred shallow block,203.3cm broad top,11x3 fields; depth and rounded-locus homology remain photographic inferences"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later",
+    "fiber_uv_calibration": {
+      "changed_uv_records": 3219,
+      "appended_uv_records": 0,
+      "repeats_per_metre": 5.2,
+      "technical_yarn_period_mm": 3.004807692307692
+    },
+    "physical_linen": {
+      "uv": {
+        "changed_faces": 5804,
+        "appended_uv_records": 3609,
+        "source_to_home_scale_xyz": [
+          1.0000000000000002,
+          1.0,
+          1.0
+        ],
+        "home_dimensions_cm": [
+          205,
+          45,
+          45
+        ],
+        "tile_dimensions_cm": [
+          27.07081392676629,
+          27.129998803138733
+        ]
+      },
+      "binding": {
+        "materials": [
+          "original_ivory_fabric"
+        ],
+        "normal_map": "rough-linen-nor-gl-2k.png",
+        "roughness_map": "rough-linen-rough-2k.png"
+      }
+    },
+    "source15_shape": {
+      "actual_source_dimensions_cm": [
+        205,
+        45,
+        45
+      ],
+      "top_field_width_cm": 203.3,
+      "quilt_columns": 11,
+      "quilt_rows": 3,
+      "inferred": "Joint inside-camera p39 fit plus independently marked p41 short-end aspect; not a printed depth",
+      "piping_radius_mm": 1.4,
+      "front_horizontal_seam_height_cm": 34,
+      "bronze_pier_depth_cm": 30
+    },
+    "minimum_cm": [
+      -102.49999999999999,
+      -22.5,
+      0.0
+    ],
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open",
+    "source17_padding": {
+      "source_dimensions_cm": [
+        205,
+        45,
+        45
+      ],
+      "top_loft_mm": 3,
+      "front_seam_sink_mm": 4,
+      "side_seam_sink_mm": 3.5,
+      "plateau_roll_width_mm": 10,
+      "broad_crown_mm": 0.5,
+      "stitch_diameter_mm": 0.8,
+      "top_fields": [
+        11,
+        3
+      ],
+      "closed_single_skin": true,
+      "duplicate_top_cap_removed": true
+    }
+  },
+  "bedside_cabinet": {
+    "dimensions_cm": [
+      75.99999904632568,
+      49.400001764297485,
+      53.999996185302734
+    ],
+    "objects": 7,
+    "exported_meshes": 1,
+    "material_sections": 4,
+    "model": "models/bedside_cabinet.obj",
+    "triangles": 1316,
+    "exported_material_sections": 4,
+    "reference_pages": [
+      38,
+      39
+    ],
+    "remaining_gaps": [
+      "Original low ledge, raised drawer and stone cap; exact reference veneer and marble remain approximate"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later",
+    "source16_support": {
+      "source": "Inferred physical support correction for p38/p39; not printed metadata",
+      "low_ledge_bottom_top_cm": [
+        2.2,
+        28
+      ],
+      "drawer_body_bottom_top_cm": [
+        28,
+        53.2
+      ],
+      "drawer_face_bottom_top_cm": [
+        30,
+        51
+      ],
+      "shadow_gap_bottom_top_cm": [
+        30.2,
+        50.8
+      ],
+      "pull_center_height_cm": 35.2,
+      "pull_height_cm": 6.9,
+      "marble_cap_top_cm": 54,
+      "home_dimensions_cm": [
+        75,
+        55,
+        54
+      ]
+    },
+    "source16_review_status": "Importer and physical support checked; native visual parity remains open",
+    "source17_washed_oak": {
+      "source": "Existing generated washed-oak project maps; visual trial",
+      "selected_faces": 564,
+      "appended_uv_records": 347,
+      "geometry_and_unselected_uvs": "Unchanged",
+      "grain_axis": "Vertical after selected UV axis swap",
+      "obj_sha256": "1d8fe647c0c22c72433f0dcc6534abca79265a669fd12d9a438705d3f3ff46cf",
+      "exact_position_normals": true,
+      "unselected_face_lines_exact": true
+    }
+  },
+  "writing_desk": {
+    "dimensions_cm": [
+      248.00000190734863,
+      91.00000262260437,
+      97.00000286102295
+    ],
+    "objects": 10,
+    "exported_meshes": 1,
+    "material_sections": 6,
+    "model": "models/writing_desk.obj",
+    "triangles": 1968,
+    "exported_material_sections": 6,
+    "reference_pages": [
+      43,
+      44,
+      45
+    ],
+    "remaining_gaps": [
+      "Marble veins and structural leg curves approximate the PDF"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "office_chair": {
+    "dimensions_cm": [
+      70.50657868385315,
+      67.27184653282166,
+      117.49927964992821
+    ],
+    "objects": 17,
+    "exported_meshes": 1,
+    "material_sections": 3,
+    "model": "models/office_chair.obj",
+    "triangles": 3972,
+    "exported_material_sections": 3,
+    "reference_pages": [
+      43,
+      44
+    ],
+    "remaining_gaps": [
+      "Seam layout differs; no adjustable chair mechanism"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "closet_island": {
+    "dimensions_cm": [
+      190.9999966621399,
+      100.0,
+      112.5
+    ],
+    "objects": 31,
+    "exported_meshes": 1,
+    "material_sections": 5,
+    "model": "models/closet_island.obj",
+    "triangles": 10940,
+    "exported_material_sections": 5,
+    "reference_pages": [
+      49,
+      50,
+      52
+    ],
+    "remaining_gaps": [
+      "Accessory brands omitted; internal drawers are represented closed"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "glass_wardrobe": {
+    "dimensions_cm": [
+      193.69999170303345,
+      65.79999923706055,
+      290.00000953674316
+    ],
+    "objects": 73,
+    "exported_meshes": 1,
+    "material_sections": 7,
+    "model": "models/glass_wardrobe.obj",
+    "triangles": 11972,
+    "exported_material_sections": 7,
+    "reference_pages": [
+      46,
+      48,
+      49
+    ],
+    "remaining_gaps": [
+      "Garments are simplified soft forms and do not reproduce branded clothing",
+      "Door refraction depends on viewer support"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "freestanding_bath": {
+    "dimensions_cm": [
+      194.31999921798706,
+      91.00000262260437,
+      84.59999561309814
+    ],
+    "objects": 6,
+    "exported_meshes": 1,
+    "material_sections": 5,
+    "model": "models/freestanding_bath.obj",
+    "triangles": 3692,
+    "exported_material_sections": 5,
+    "reference_pages": [
+      56,
+      58
+    ],
+    "remaining_gaps": [
+      "Bathtub surface is an original oval shell; exact product profile differs"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "bathroom_vanity": {
+    "dimensions_cm": [
+      217.00000762939453,
+      67.5000011920929,
+      201.9500195980072
+    ],
+    "objects": 17,
+    "exported_meshes": 1,
+    "material_sections": 7,
+    "model": "models/bathroom_vanity.obj",
+    "triangles": 4644,
+    "exported_material_sections": 7,
+    "reference_pages": [
+      56,
+      58
+    ],
+    "remaining_gaps": [
+      "Reference uses inset rectangular basins; these are original shallow oval bowls",
+      "Real mirror reflections depend on viewer policy"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "pool_chaise": {
+    "dimensions_cm": [
+      77.00000405311584,
+      177.67728567123413,
+      81.9532607216388
+    ],
+    "objects": 35,
+    "exported_meshes": 1,
+    "material_sections": 2,
+    "model": "models/pool_chaise.obj",
+    "triangles": 7732,
+    "exported_material_sections": 2,
+    "reference_pages": [
+      34,
+      35,
+      36
+    ],
+    "remaining_gaps": [
+      "Teak slat details approximate the outdoor chairs; no manufacturer's weave"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "courtyard_umbrella": {
+    "dimensions_cm": [
+      244.18604373931885,
+      244.18604373931885,
+      252.93209552764893
+    ],
+    "objects": 19,
+    "exported_meshes": 1,
+    "material_sections": 4,
+    "model": "models/courtyard_umbrella.obj",
+    "triangles": 2552,
+    "exported_material_sections": 4,
+    "reference_pages": [
+      34,
+      35
+    ],
+    "remaining_gaps": [
+      "Canopy is an original eight-rib canvas approximation"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "foliage_shrub": {
+    "dimensions_cm": [
+      169.40857768058777,
+      170.10679244995117,
+      249.29306507110596
+    ],
+    "objects": 1596,
+    "exported_meshes": 1,
+    "material_sections": 6,
+    "model": "models/foliage_shrub.obj",
+    "triangles": 111360,
+    "exported_material_sections": 6,
+    "reference_pages": [
+      31,
+      34,
+      35
+    ],
+    "remaining_gaps": [
+      "Foliage is static original geometric bamboo; reference density and species differ",
+      "No wind animation or scanned leaf textures"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "terrace_planter": {
+    "dimensions_cm": [
+      120.0566291809082,
+      115.1494562625885,
+      214.45324420928955
+    ],
+    "objects": 194,
+    "exported_meshes": 1,
+    "material_sections": 7,
+    "model": "models/terrace_planter.obj",
+    "triangles": 14724,
+    "exported_material_sections": 7,
+    "reference_pages": [
+      43,
+      47
+    ],
+    "remaining_gaps": [
+      "Original low-density olive tree; reference plant species differs"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "sculptural_floor_lamp": {
+    "dimensions_cm": [
+      40.00000059604645,
+      40.00000059604645,
+      153.99999618530273
+    ],
+    "objects": 1,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/sculptural_floor_lamp.obj",
+    "triangles": 1756,
+    "exported_material_sections": 1,
+    "reference_pages": [
+      25,
+      26,
+      30
+    ],
+    "remaining_gaps": [
+      "Original stacked ceramic form; no internal lamp implementation"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "bedroom_pendant": {
+    "dimensions_cm": [
+      28.999999165534973,
+      5.000000074505806,
+      223.24999570846558
+    ],
+    "objects": 18,
+    "exported_meshes": 1,
+    "material_sections": 3,
+    "model": "models/bedroom_pendant.obj",
+    "triangles": 2616,
+    "exported_material_sections": 3,
+    "reference_pages": [
+      38,
+      39
+    ],
+    "remaining_gaps": [
+      "Original staggered pair; source segment/ceiling elevations inferred from photographs, exact product optics differ"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "dressing_console": {
+    "dimensions_cm": [
+      132.00000524520874,
+      51.69999897480011,
+      73.99999499320984
+    ],
+    "objects": 5,
+    "exported_meshes": 1,
+    "material_sections": 3,
+    "model": "models/dressing_console.obj",
+    "triangles": 1196,
+    "exported_material_sections": 3,
+    "reference_pages": [
+      51,
+      52
+    ],
+    "remaining_gaps": [
+      "Original wardrobe dressing console; reference drawer layout differs"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "pool_water_surface": {
+    "dimensions_cm": [
+      245.00000476837158,
+      769.9999809265137,
+      1.9990183413028717
+    ],
+    "objects": 1,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/pool_water_surface.obj",
+    "triangles": 11520,
+    "exported_material_sections": 1,
+    "reference_pages": [
+      34,
+      35
+    ],
+    "remaining_gaps": [
+      "Static ripples; accurate absorption, caustics and animated refraction require renderer support"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "bedside_table_lamp": {
+    "dimensions_cm": [
+      28.00000011920929,
+      28.00000011920929,
+      30.000001192092896
+    ],
+    "objects": 8,
+    "exported_meshes": 1,
+    "material_sections": 4,
+    "model": "models/bedside_table_lamp.obj",
+    "triangles": 7080,
+    "exported_material_sections": 4,
+    "reference_pages": [
+      38,
+      39
+    ],
+    "remaining_gaps": [
+      "Original rounded opal drum and amber base; reference refraction and internal diffusion remain approximate"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "curtain_tan_opaque": {
+    "dimensions_cm": [
+      100.08593797683716,
+      9.123233333230019,
+      300.0011387904351
+    ],
+    "objects": 6,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/curtain_tan_opaque.obj",
+    "triangles": 24256,
+    "exported_material_sections": 1,
+    "reference_pages": [
+      38,
+      39
+    ],
+    "remaining_gaps": [
+      "Original geometric folds and woven texture; reference fabric drape is approximate"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later",
+    "physical_linen": {
+      "uv": {
+        "changed_faces": 24256,
+        "appended_uv_records": 17229,
+        "source_to_home_scale_xyz": [
+          0.7993125911715924,
+          0.9996492458786389,
+          0.9333299111236594
+        ],
+        "home_dimensions_cm": [
+          80.0,
+          9.12,
+          280.0
+        ],
+        "tile_dimensions_cm": [
+          27.07081392676629,
+          27.129998803138733
+        ]
+      },
+      "binding": {
+        "materials": [
+          "original_taupe_fabric"
+        ],
+        "normal_map": "rough-linen-nor-gl-2k.png",
+        "roughness_map": "rough-linen-rough-2k.png"
+      }
+    }
+  },
+  "curtain_white_sheer": {
+    "dimensions_cm": [
+      100.08593797683716,
+      9.123233333230019,
+      300.0011387904351
+    ],
+    "objects": 6,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/curtain_white_sheer.obj",
+    "triangles": 24256,
+    "exported_material_sections": 1,
+    "reference_pages": [
+      38,
+      39
+    ],
+    "remaining_gaps": [
+      "Single cloth sheet with generic alpha; reference weave transmission and irregular folds remain approximate"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later",
+    "physical_linen": {
+      "materials": [
+        "bedroom_white_sheer"
+      ],
+      "normal_map": "rough-linen-nor-gl-2k.png",
+      "home_dimensions_cm": [
+        55,
+        9.12,
+        280
+      ],
+      "tile_dimensions_cm": [
+        27.07081392676629,
+        27.129998803138733
+      ],
+      "roughness_map": "rough-linen-rough-2k.png"
+    }
+  },
+  "bedside_flower_arrangement": {
+    "dimensions_cm": [
+      89.6733,
+      51.885999999999996,
+      104.1
+    ],
+    "objects": 573,
+    "exported_meshes": 1,
+    "material_sections": 15,
+    "model": "models/bedside_flower_arrangement.obj",
+    "triangles": 69256,
+    "exported_material_sections": 15,
+    "reference_pages": [
+      38,
+      39
+    ],
+    "remaining_gaps": [
+      "Original cupped rose/orchid petals and branching stems; species and exact floral composition remain approximate"
+    ],
+    "geometry_source": "Original deterministic Blender geometry",
+    "geometry_license": "GPL-2.0-or-later",
+    "minimum_cm": [
+      -46.1689,
+      -24.7318,
+      0.0
+    ],
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "study_back_wall": {
+    "model": "models/study_back_wall.obj",
+    "dimensions_cm": [
+      356.5,
+      46.6,
+      285.0
+    ],
+    "triangles": 396,
+    "material_sections": 5,
+    "exported_material_sections": 5,
+    "objects": 22,
+    "exported_meshes": 1,
+    "reference_pages": [
+      43,
+      44,
+      45
+    ],
+    "geometry_source": "Original deterministic portable closed millwork geometry",
+    "geometry_license": "GPL-2.0-or-later",
+    "source17_authoring": {
+      "status": "Scratch original geometry candidate; actual native reference comparison pending",
+      "model": "study_back_wall.obj",
+      "source_units": "metres",
+      "source_up": "Y",
+      "source_front": "+Z; Home+pi/2 places frontWest",
+      "home_dimensions_cm": [
+        356.5,
+        46.6,
+        285.0
+      ],
+      "home_local_xy_cm": [
+        866.6,
+        1302.15
+      ],
+      "home_global_xy_cm": [
+        1220.5,
+        1621.45
+      ],
+      "plan_registered_local_xy_cm": [
+        869.8349,
+        1307.151
+      ],
+      "placement_inset_note": "3.2349cm West / 5.001cm North within plan trace uncertainty; clears actual10cm East/South walls",
+      "home_angle_radians": 1.5707963267948966,
+      "level_id": "design-demo-level-third",
+      "home_elevation_cm": 0,
+      "global_base_z_cm": 660,
+      "opening_width_cm": 300,
+      "north_round_cheek_cm": 8,
+      "south_oak_leaf_cm": 48.5,
+      "shelf_heights_cm": [
+        28,
+        111,
+        147,
+        190,
+        228
+      ],
+      "middle_marble_band_z_cm": [
+        90,
+        169
+      ],
+      "lower_marble_band_z_cm": [
+        5,
+        28
+      ],
+      "source_bounds": [
+        -1.7825,
+        0.0,
+        -0.233,
+        1.7825,
+        2.85,
+        0.233
+      ],
+      "triangles": 396,
+      "parts": 22,
+      "material_sections": 5,
+      "part_checks": [
+        {
+          "name": "rounded_north_oak_cheek",
+          "bounds_cm": [
+            [
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              46.6,
+              8.0,
+              285.0
+            ]
+          ],
+          "triangles": 144,
+          "closed": true,
+          "signed_volume_cm3": 102439.59651826583
+        },
+        {
+          "name": "continuous_oak_back",
+          "bounds_cm": [
+            [
+              44.8,
+              0.0,
+              0.0
+            ],
+            [
+              46.6,
+              356.5,
+              285.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 182884.5
+        },
+        {
+          "name": "south_oak_leaf",
+          "bounds_cm": [
+            [
+              0.0,
+              308.0,
+              0.0
+            ],
+            [
+              3.0,
+              356.5,
+              285.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 41467.5
+        },
+        {
+          "name": "top_oak_header",
+          "bounds_cm": [
+            [
+              2.0,
+              8.0,
+              280.0
+            ],
+            [
+              46.6,
+              308.0,
+              285.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 66899.99999999984
+        },
+        {
+          "name": "bottom_oak_plinth",
+          "bounds_cm": [
+            [
+              2.0,
+              8.0,
+              0.0
+            ],
+            [
+              46.6,
+              308.0,
+              5.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 66900.0
+        },
+        {
+          "name": "south_leaf_reveal_0",
+          "bounds_cm": [
+            [
+              0.0,
+              326.0,
+              0.0
+            ],
+            [
+              0.16,
+              326.2,
+              285.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 9.11999999999989
+        },
+        {
+          "name": "south_leaf_reveal_1",
+          "bounds_cm": [
+            [
+              0.0,
+              349.0,
+              0.0
+            ],
+            [
+              0.16,
+              349.2,
+              285.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 9.1200000000008
+        },
+        {
+          "name": "marble_middle_back",
+          "bounds_cm": [
+            [
+              43.0,
+              8.0,
+              90.0
+            ],
+            [
+              44.8,
+              308.0,
+              169.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 42659.99999999992
+        },
+        {
+          "name": "marble_lower_back",
+          "bounds_cm": [
+            [
+              43.0,
+              8.0,
+              5.0
+            ],
+            [
+              44.8,
+              308.0,
+              28.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 12419.99999999998
+        },
+        {
+          "name": "bronze_shelf_0",
+          "bounds_cm": [
+            [
+              2.0,
+              8.0,
+              27.4
+            ],
+            [
+              44.8,
+              308.0,
+              28.6
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 15408.000000000042
+        },
+        {
+          "name": "warm_led_0",
+          "bounds_cm": [
+            [
+              43.7,
+              9.0,
+              26.6
+            ],
+            [
+              44.3,
+              307.0,
+              27.4
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 143.04000000000875
+        },
+        {
+          "name": "bronze_shelf_1",
+          "bounds_cm": [
+            [
+              2.0,
+              8.0,
+              110.4
+            ],
+            [
+              44.8,
+              308.0,
+              111.6
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 15407.99999999978
+        },
+        {
+          "name": "warm_led_1",
+          "bounds_cm": [
+            [
+              43.7,
+              9.0,
+              109.6
+            ],
+            [
+              44.3,
+              307.0,
+              110.4
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 143.04000000013397
+        },
+        {
+          "name": "bronze_shelf_2",
+          "bounds_cm": [
+            [
+              2.0,
+              8.0,
+              146.4
+            ],
+            [
+              44.8,
+              308.0,
+              147.6
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 15407.99999999978
+        },
+        {
+          "name": "warm_led_2",
+          "bounds_cm": [
+            [
+              43.7,
+              9.0,
+              145.6
+            ],
+            [
+              44.3,
+              307.0,
+              146.4
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 143.0400000000897
+        },
+        {
+          "name": "bronze_shelf_3",
+          "bounds_cm": [
+            [
+              2.0,
+              8.0,
+              189.4
+            ],
+            [
+              44.8,
+              308.0,
+              190.6
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 15407.999999999776
+        },
+        {
+          "name": "warm_led_3",
+          "bounds_cm": [
+            [
+              43.7,
+              9.0,
+              188.6
+            ],
+            [
+              44.3,
+              307.0,
+              189.4
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 143.04000000006394
+        },
+        {
+          "name": "bronze_shelf_4",
+          "bounds_cm": [
+            [
+              2.0,
+              8.0,
+              227.4
+            ],
+            [
+              44.8,
+              308.0,
+              228.6
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 15407.999999999998
+        },
+        {
+          "name": "warm_led_4",
+          "bounds_cm": [
+            [
+              43.7,
+              9.0,
+              226.6
+            ],
+            [
+              44.3,
+              307.0,
+              227.4
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 143.04000000020338
+        },
+        {
+          "name": "bronze_front_rib_0",
+          "bounds_cm": [
+            [
+              1.0,
+              49.400000000000006,
+              28.0
+            ],
+            [
+              2.2,
+              50.60000000000001,
+              280.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 362.88000000000034
+        },
+        {
+          "name": "bronze_front_rib_1",
+          "bounds_cm": [
+            [
+              1.0,
+              149.6,
+              28.0
+            ],
+            [
+              2.2,
+              150.79999999999998,
+              280.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 362.87999999999994
+        },
+        {
+          "name": "bronze_front_rib_2",
+          "bounds_cm": [
+            [
+              1.0,
+              235.1,
+              28.0
+            ],
+            [
+              2.2,
+              236.29999999999998,
+              280.0
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 362.8800000000048
+        }
+      ],
+      "source_signed_volume_m3": 0.5945336765182668,
+      "reference": "PDF43 originalphoto plus paired-plan356.5x46.6cm cabinet footprint; height/shelves/ribs/finish/light reconstructed",
+      "no_media_components": true,
+      "textures": [
+        {
+          "file": "models/textures/neutral-oak-base.png",
+          "source": "Built-in image generation",
+          "license": "Project asset",
+          "sha256": "2a667ea5a280873c5281471d29fb58f778a02ab7f39f52db7ac2906e24ed0aae",
+          "reference_status": "Neutral washed oak reconstructed from PDF dining cabinetry; exact source grain unknown",
+          "grain_axis": "vertical",
+          "copied_bytes_unchanged": true,
+          "candidate_path": "textures/neutral-oak-base.png",
+          "physical_tile_cm": 150,
+          "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+        },
+        {
+          "file": "models/textures/neutral-oak-normal.png",
+          "source": "Original analytic smooth veneer technical map",
+          "license": "Project asset",
+          "sha256": "3d41646de11179347cba387d740809ba54bfe4bd35bc65fd6c1bbc606eb05aff",
+          "copied_bytes_unchanged": true,
+          "candidate_path": "textures/neutral-oak-normal.png",
+          "physical_tile_cm": 150,
+          "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+        },
+        {
+          "file": "models/textures/neutral-oak-roughness.png",
+          "source": "Original analytic smooth veneer technical map",
+          "license": "Project asset",
+          "sha256": "5a989afeb9a1af5ad044b5ccb3603f9ca1f59cfa31f9108a564518cce2586641",
+          "copied_bytes_unchanged": true,
+          "candidate_path": "textures/neutral-oak-roughness.png",
+          "physical_tile_cm": 150,
+          "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+        },
+        {
+          "file": "models\\textures\\viola-base.png",
+          "source": "Built-in image generation, Calacatta Viola albedo",
+          "license": "Project asset",
+          "sha256": "8592a5575b0842c4b07fa3b61854ef92dee3717e431b95a7ab012b8dbe87b75b",
+          "copied_bytes_unchanged": true,
+          "candidate_path": "textures/viola-base.png",
+          "physical_tile_cm": 200,
+          "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+        },
+        {
+          "file": "models\\textures\\viola-normal.png",
+          "source": "Original constant smooth polished technical map",
+          "license": "Project asset",
+          "sha256": "3d41646de11179347cba387d740809ba54bfe4bd35bc65fd6c1bbc606eb05aff",
+          "copied_bytes_unchanged": true,
+          "candidate_path": "textures/viola-normal.png",
+          "physical_tile_cm": 200,
+          "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+        },
+        {
+          "file": "models\\textures\\viola-roughness.png",
+          "source": "Original constant smooth polished technical map",
+          "license": "Project asset",
+          "sha256": "c5a1a0a489b2d890186ca9365e51175e41b8960762ed0a3b2565ccd60888cbcb",
+          "copied_bytes_unchanged": true,
+          "candidate_path": "textures/viola-roughness.png",
+          "physical_tile_cm": 200,
+          "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+        }
+      ],
+      "limits": [
+        "Oak/Viola use unchanged existing project reconstructions, not an exact source finish.",
+        "Northern blind/sculptural oak feature and high-back lounge chair are separate missing resources.",
+        "LED emission values are authored HDR colors, not measured photometric lux. Native GI contribution not yet proven."
+      ]
+    },
+    "remaining_gaps": [
+      "Oak/Viola use unchanged existing project reconstructions, not an exact source finish.",
+      "Northern blind/sculptural oak feature and high-back lounge chair are separate missing resources.",
+      "LED emission values are authored HDR colors, not measured photometric lux. Native GI contribution not yet proven.",
+      "Reference shelf decor and exact photograph finish still missing"
+    ]
+  }
+}

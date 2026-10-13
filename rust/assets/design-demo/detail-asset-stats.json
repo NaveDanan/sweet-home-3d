@@ -1,0 +1,3123 @@
+{
+  "ivory_black_rug": {
+    "dimensions_cm": [
+      680.8846712112427,
+      520.9593296051025,
+      1.498558046296239
+    ],
+    "minimum_cm": [
+      -340.4610872268677,
+      -260.4473829269409,
+      0.3000000026077032
+    ],
+    "objects": 3,
+    "exported_meshes": 1,
+    "exported_material_sections": 2,
+    "triangles": 6694,
+    "model": "models/ivory_black_rug.obj",
+    "reference_pages": [
+      25,
+      26,
+      38,
+      41,
+      58
+    ],
+    "remaining_gaps": [
+      "Original analytic yarn and mottled pattern; reference pile, motif and wear differ"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "ivory_rug": {
+    "dimensions_cm": [
+      426.1160612106323,
+      371.0576295852661,
+      1.499870279803872
+    ],
+    "minimum_cm": [
+      -213.07134628295898,
+      -185.54253578186035,
+      0.3000000026077032
+    ],
+    "objects": 3,
+    "exported_meshes": 1,
+    "exported_material_sections": 2,
+    "triangles": 6694,
+    "model": "models/ivory_rug.obj",
+    "reference_pages": [
+      25,
+      26,
+      38,
+      41,
+      58
+    ],
+    "remaining_gaps": [
+      "Reference rug pile silhouette and wear remain inferred"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later",
+    "physical_pile": {
+      "home_dimensions_cm": [
+        309.0,
+        374.0,
+        1.0
+      ],
+      "tile_dimensions_cm": [
+        27.32870444699951,
+        27.149999141693115
+      ],
+      "normal_convention": "OpenGL; converted once by native importer",
+      "albedo": "bedroom-ivory-pile-base-v15.png",
+      "normal": "polar-fleece-nor-gl-2k.png",
+      "roughness": "polar-fleece-rough-2k.png",
+      "uv": {
+        "already_calibrated": true
+      }
+    }
+  },
+  "gray_rug": {
+    "dimensions_cm": [
+      106.09819889068604,
+      63.02335560321808,
+      1.4997475314885378
+    ],
+    "minimum_cm": [
+      -53.031301498413086,
+      -31.51818811893463,
+      0.3000000026077032
+    ],
+    "objects": 3,
+    "exported_meshes": 1,
+    "exported_material_sections": 2,
+    "triangles": 6694,
+    "model": "models/gray_rug.obj",
+    "reference_pages": [
+      25,
+      26,
+      38,
+      41,
+      58
+    ],
+    "remaining_gaps": [
+      "Original analytic yarn and mottled pattern; reference pile, motif and wear differ"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "marble_wall_panel": {
+    "dimensions_cm": [
+      174.00000095367432,
+      11.300000548362732,
+      292.00000762939453
+    ],
+    "minimum_cm": [
+      -87.00000047683716,
+      -6.7500002682209015,
+      0.0
+    ],
+    "objects": 9,
+    "exported_meshes": 1,
+    "exported_material_sections": 4,
+    "triangles": 1692,
+    "model": "models/marble_wall_panel.obj",
+    "reference_pages": [
+      7,
+      14
+    ],
+    "remaining_gaps": [
+      "Vein placement is original Viola texture; exact bookmatching and fixture dimensions inferred"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "vanity_mirror": {
+    "dimensions_cm": [
+      216.00000858306885,
+      3.249999973922968,
+      124.15000456385314
+    ],
+    "minimum_cm": [
+      -108.00000429153442,
+      -2.749999985098839,
+      -0.1999999862164259
+    ],
+    "objects": 9,
+    "exported_meshes": 1,
+    "exported_material_sections": 3,
+    "triangles": 1692,
+    "model": "models/vanity_mirror.obj",
+    "reference_pages": [
+      56,
+      58,
+      59
+    ],
+    "remaining_gaps": [
+      "Mirror reflection depends on live renderer; exact bronze extrusion profile inferred"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "wall_toilet": {
+    "dimensions_cm": [
+      43.400001525878906,
+      65.6499981880188,
+      73.00000051036477
+    ],
+    "minimum_cm": [
+      -21.700000762939453,
+      -33.69999825954437,
+      1.4999999664723873
+    ],
+    "objects": 10,
+    "exported_meshes": 1,
+    "exported_material_sections": 2,
+    "triangles": 6336,
+    "model": "models/wall_toilet.obj",
+    "reference_pages": [
+      56,
+      58
+    ],
+    "remaining_gaps": [
+      "Unpictured porcelain model is inferred from plan; flush plate included above the bowl"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "glass_shower_screen": {
+    "dimensions_cm": [
+      85.29999852180481,
+      8.499999903142452,
+      270.5000162124634
+    ],
+    "minimum_cm": [
+      -42.649999260902405,
+      -7.299999892711639,
+      0.0
+    ],
+    "objects": 11,
+    "exported_meshes": 1,
+    "exported_material_sections": 3,
+    "triangles": 1728,
+    "model": "models/glass_shower_screen.obj",
+    "reference_pages": [
+      56,
+      58
+    ],
+    "remaining_gaps": [
+      "Exact glass tint and hardware dimensions inferred; live transparency/reflections renderer dependent"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "black_arc_chandelier": {
+    "dimensions_cm": [
+      189.00001049041748,
+      135.0000023841858,
+      140.30000641942024
+    ],
+    "minimum_cm": [
+      -94.50000524520874,
+      -67.5000011920929,
+      7.800000160932541
+    ],
+    "objects": 39,
+    "exported_meshes": 1,
+    "exported_material_sections": 3,
+    "triangles": 13944,
+    "model": "models/black_arc_chandelier.obj",
+    "reference_pages": [
+      25,
+      26,
+      27
+    ],
+    "remaining_gaps": [
+      "Original three-arc fixture; crystal cluster and suspension dimensions differ from photographed product"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "games_table": {
+    "dimensions_cm": [
+      113.99999856948853,
+      114.25119638442993,
+      77.93999817222357
+    ],
+    "minimum_cm": [
+      -56.99999928474426,
+      -57.125598192214966,
+      0.9999999776482582
+    ],
+    "objects": 120,
+    "exported_meshes": 1,
+    "exported_material_sections": 6,
+    "triangles": 22432,
+    "model": "models/games_table.obj",
+    "reference_pages": [
+      29,
+      30
+    ],
+    "remaining_gaps": [
+      "Original table with unbranded generic game pieces; no product CAD or original tile markings"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "kitchen_base_cabinets": {
+    "dimensions_cm": [
+      392.00000762939453,
+      62.00000047683716,
+      85.03314852714539
+    ],
+    "minimum_cm": [
+      -196.00000381469727,
+      -31.00000023841858,
+      0.0
+    ],
+    "objects": 32,
+    "exported_meshes": 1,
+    "exported_material_sections": 6,
+    "triangles": 9104,
+    "model": "models/kitchen_base_cabinets.obj",
+    "reference_pages": [
+      10,
+      19
+    ],
+    "remaining_gaps": [
+      "Kitchen run details inferred where obscured; exact cabinet metallurgy and appliance layout unavailable"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "bbq_island": {
+    "dimensions_cm": [
+      244.0000057220459,
+      78.00000309944153,
+      129.95104789733887
+    ],
+    "minimum_cm": [
+      -122.00000286102295,
+      -39.000001549720764,
+      0.0
+    ],
+    "objects": 16,
+    "exported_meshes": 1,
+    "exported_material_sections": 4,
+    "triangles": 3320,
+    "model": "models/bbq_island.obj",
+    "reference_pages": [
+      31,
+      32
+    ],
+    "remaining_gaps": [
+      "Pale courtyard marble uses original shared veining; sink and fixture position inferred"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "bbq_grill": {
+    "dimensions_cm": [
+      135.0000023841858,
+      65.15355408191681,
+      124.49999675154686
+    ],
+    "minimum_cm": [
+      -67.5000011920929,
+      -34.15355384349823,
+      3.999999910593033
+    ],
+    "objects": 61,
+    "exported_meshes": 1,
+    "exported_material_sections": 4,
+    "triangles": 4320,
+    "model": "models/bbq_grill.obj",
+    "reference_pages": [
+      31,
+      32
+    ],
+    "remaining_gaps": [
+      "Original unbranded grill; reference has separate gas grill and wood cart, this asset represents gas appliance"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "timber_canopy": {
+    "dimensions_cm": [
+      488.0000114440918,
+      359.99999046325684,
+      19.500000774860382
+    ],
+    "minimum_cm": [
+      -244.0000057220459,
+      -179.99999523162842,
+      3.4999996423721313
+    ],
+    "objects": 64,
+    "exported_meshes": 1,
+    "exported_material_sections": 2,
+    "triangles": 12032,
+    "model": "models/timber_canopy.obj",
+    "reference_pages": [
+      31,
+      32
+    ],
+    "remaining_gaps": [
+      "Canopy extrusion and mounting inferred; individual timber ceiling boards match reference direction"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "woven_headboard": {
+    "dimensions_cm": [
+      425.0,
+      12.849999964237213,
+      285.9999895095825
+    ],
+    "minimum_cm": [
+      -212.5,
+      -5.799999833106995,
+      0.0
+    ],
+    "objects": 180,
+    "exported_meshes": 1,
+    "exported_material_sections": 3,
+    "triangles": 45224,
+    "model": "models/woven_headboard.obj",
+    "reference_pages": [
+      38,
+      39,
+      40
+    ],
+    "remaining_gaps": [
+      "Inferred322.1cm world cream inset for the inside-room p39 camera,91 columns/81 rows; outer timber unchanged; exact compression remains approximate"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later",
+    "physical_linen": {
+      "uv": {
+        "changed_faces": 43908,
+        "appended_uv_records": 44208,
+        "source_to_home_scale_xyz": [
+          0.9411764705882353,
+          0.933852140077821,
+          0.9790209790209791
+        ],
+        "home_dimensions_cm": [
+          400.0,
+          12.0,
+          280.0
+        ],
+        "tile_dimensions_cm": [
+          27.07081392676629,
+          27.129998803138733
+        ]
+      },
+      "binding": {
+        "materials": [
+          "detail_ivory_linen"
+        ],
+        "normal_map": "rough-linen-nor-gl-2k.png",
+        "roughness_map": "rough-linen-rough-2k.png"
+      }
+    },
+    "photographic_inset_width": {
+      "source_width_cm": 331.1,
+      "outer_timber_width_cm": 425,
+      "ratio": 0.7790588235294118,
+      "inferred_width_uncertainty_cm": 8,
+      "reference": "PDF p39 same-plane woven/backing width ratio; not printed dimension",
+      "cove_source_width_cm": 335,
+      "ribbon_pitch_cm": 3.6,
+      "ribbon_section_widths_cm": [
+        2.08,
+        1.4025
+      ],
+      "outer_timber_triangle_corner_contracts_preserved": 1128,
+      "columns": 91,
+      "horizontal_rows": 81,
+      "row_pitch_cm": 1.85625,
+      "density_source": "PDF p39 two independent image crops:24.07\u201324.58px column period,26\u201327.37px over/under vertical period",
+      "vertical_ribbon_material": "Ivory linen; outer timber remains unchanged"
+    },
+    "source15_inset": {
+      "source_width_cm": 342.23125,
+      "world_width_cm": 322.1,
+      "fixed_outer_world_width_cm": 400,
+      "columns": 91,
+      "rows": 81,
+      "cove_source_width_cm": 346.13125,
+      "inferred": "Joint bench/head/woven fit with camera inside bedroom; source photographic uncertainty remains",
+      "outer_exact_position_normal_uv_contracts": 1128
+    },
+    "source17_washed_oak": {
+      "source": "Existing generated washed-oak project maps; visual trial",
+      "selected_faces": 1128,
+      "appended_uv_records": 699,
+      "geometry_and_unselected_uvs": "Unchanged",
+      "grain_axis": "Vertical after selected UV axis swap",
+      "obj_sha256": "e3120349944ebcd457502fda3c5564713119d46efb1a145e7870f3c5f8b82ab5",
+      "exact_position_normals": true,
+      "unselected_face_lines_exact": true
+    }
+  },
+  "bedroom_media_wall": {
+    "dimensions_cm": [
+      402.60000228881836,
+      35.90000048279762,
+      292.00000762939453
+    ],
+    "minimum_cm": [
+      -201.30000114440918,
+      -30.500000715255737,
+      0.0
+    ],
+    "objects": 92,
+    "exported_meshes": 1,
+    "exported_material_sections": 4,
+    "triangles": 6756,
+    "model": "models/bedroom_media_wall.obj",
+    "reference_pages": [
+      41,
+      42
+    ],
+    "remaining_gaps": [
+      "Television uses physically dark glass; original screen imagery unavailable; static flame geometry approximates burner silhouette"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "ivory_wardrobe": {
+    "dimensions_cm": [
+      308.89999866485596,
+      47.599999606609344,
+      293.4999942779541
+    ],
+    "minimum_cm": [
+      -154.44999933242798,
+      -24.699999392032623,
+      0.0
+    ],
+    "objects": 28,
+    "exported_meshes": 1,
+    "exported_material_sections": 4,
+    "triangles": 5264,
+    "model": "models/ivory_wardrobe.obj",
+    "reference_pages": [
+      49,
+      51,
+      53
+    ],
+    "remaining_gaps": [
+      "Original linen wrap; reference embossed pattern and exact door joint heights differ"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "bedside_upholstered_wing": {
+    "dimensions_cm": [
+      90.0,
+      16.200000000000003,
+      110.00000000000001
+    ],
+    "minimum_cm": [
+      -45.0,
+      -8.0,
+      0.0
+    ],
+    "objects": 2,
+    "exported_meshes": 1,
+    "exported_material_sections": 1,
+    "triangles": 3368,
+    "model": "models/bedside_upholstered_wing.obj",
+    "reference_pages": [
+      38,
+      39
+    ],
+    "remaining_gaps": [
+      "Original low padded wing with edge piping; exact reference linen and corner compression remain approximate"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later",
+    "physical_linen": {
+      "uv": {
+        "changed_faces": 3368,
+        "appended_uv_records": 2290,
+        "source_to_home_scale_xyz": [
+          1.0,
+          1.0,
+          0.9999999999999999
+        ],
+        "home_dimensions_cm": [
+          90.0,
+          16.2,
+          110.0
+        ],
+        "tile_dimensions_cm": [
+          27.07081392676629,
+          27.129998803138733
+        ]
+      },
+      "binding": {
+        "materials": [
+          "detail_ivory_linen"
+        ],
+        "normal_map": "rough-linen-nor-gl-2k.png",
+        "roughness_map": "rough-linen-rough-2k.png"
+      }
+    },
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "bedside_reading_sconce": {
+    "dimensions_cm": [
+      7.000000029802322,
+      8.205551281571388,
+      37.99999952316284
+    ],
+    "minimum_cm": [
+      -3.500000014901161,
+      -6.605551391839981,
+      0.0
+    ],
+    "objects": 8,
+    "exported_meshes": 1,
+    "exported_material_sections": 3,
+    "triangles": 1280,
+    "model": "models/bedside_reading_sconce.obj",
+    "reference_pages": [
+      38,
+      39
+    ],
+    "remaining_gaps": [
+      "Original hinged reading light; exact manufacturer head and optics remain approximate"
+    ],
+    "geometry_source": "Original deterministic Blender reconstruction",
+    "geometry_license": "GPL-2.0-or-later"
+  },
+  "bedroom_linen_wall": {
+    "dimensions_cm": [
+      495.90001106262207,
+      3.999999910593033,
+      329.9999952316284
+    ],
+    "objects": 4,
+    "exported_meshes": 1,
+    "material_sections": 2,
+    "model": "models/bedroom_linen_wall.obj",
+    "source_pages": [
+      38,
+      39,
+      40,
+      41
+    ],
+    "remaining_differences": [
+      "Original linen finish; exact weave, trim dimensions and sliding hardware are inferred"
+    ],
+    "physical_linen": {
+      "uv": {
+        "changed_faces": 564,
+        "appended_uv_records": 456,
+        "source_to_home_scale_xyz": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "home_dimensions_cm": [
+          495.9,
+          4.0,
+          330.0
+        ],
+        "tile_dimensions_cm": [
+          27.07081392676629,
+          27.129998803138733
+        ]
+      },
+      "binding": {
+        "materials": [
+          "bedroom_wall_linen"
+        ],
+        "normal_map": "rough-linen-nor-gl-2k.png",
+        "roughness_map": "rough-linen-rough-2k.png"
+      }
+    }
+  },
+  "bedroom_linen_sliding_door": {
+    "dimensions_cm": [
+      130.00000715255737,
+      24.000000208616257,
+      270.0000047683716
+    ],
+    "objects": 7,
+    "exported_meshes": 1,
+    "material_sections": 2,
+    "model": "models/bedroom_linen_sliding_door.obj",
+    "source_pages": [
+      38,
+      39,
+      40,
+      41
+    ],
+    "remaining_differences": [
+      "Original linen finish; exact weave, trim dimensions and sliding hardware are inferred"
+    ],
+    "physical_linen": {
+      "uv": {
+        "changed_faces": 188,
+        "appended_uv_records": 152,
+        "source_to_home_scale_xyz": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "home_dimensions_cm": [
+          130.0,
+          24.0,
+          270.0
+        ],
+        "tile_dimensions_cm": [
+          27.07081392676629,
+          27.129998803138733
+        ]
+      },
+      "binding": {
+        "materials": [
+          "bedroom_wall_linen"
+        ],
+        "normal_map": "rough-linen-nor-gl-2k.png",
+        "roughness_map": "rough-linen-rough-2k.png"
+      }
+    }
+  },
+  "bedroom_oak_return_north": {
+    "dimensions_cm": [
+      50.199997425079346,
+      29.94999885559082,
+      279.9999952316284
+    ],
+    "objects": 3,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/bedroom_oak_return_north.obj",
+    "source_pages": [
+      38,
+      39,
+      40,
+      41
+    ],
+    "remaining_differences": [
+      "Inferred removable thin oak lining and backing-edge reveal; exact photographic front marker may be a curtain transition",
+      "Structural walls, corrected sliding opening and400cm backing remain unchanged",
+      "Sparse skins avoid actual tan/sheer cloth geometry; no filled32cm-deep volume"
+    ],
+    "fixture_integration": {
+      "center_local_plan_cm": [
+        30.2,
+        1037.975
+      ],
+      "home_dimensions_cm": [
+        50.2,
+        29.95,
+        280.0
+      ],
+      "home_angle_radians": 0.0,
+      "elevation_above_level_cm": 0.0,
+      "panels_local_plan_z_bounds_cm": {
+        "north_side_oak_skin": [
+          5.1,
+          1023.0,
+          0.0,
+          55.3,
+          1023.8,
+          280.0
+        ],
+        "north_west_margin_oak_skin": [
+          5.1,
+          1023.8,
+          0.0,
+          5.9,
+          1052.95,
+          280.0
+        ],
+        "north_backing_edge_reveal": [
+          5.9,
+          1052.15,
+          0.0,
+          17.0,
+          1052.95,
+          280.0
+        ]
+      }
+    },
+    "triangles": 564,
+    "source17_washed_oak": {
+      "source": "Existing generated washed-oak project maps; visual trial",
+      "selected_faces": 564,
+      "appended_uv_records": 309,
+      "geometry_and_unselected_uvs": "Unchanged",
+      "grain_axis": "Vertical after selected UV axis swap",
+      "obj_sha256": "7050e847e6465ed9a215288625a34a2c62e55d7f2c902660a5af97ddda4bd676",
+      "exact_position_normals": true,
+      "unselected_face_lines_exact": true
+    }
+  },
+  "bedroom_oak_return_south": {
+    "dimensions_cm": [
+      35.40000021457672,
+      27.3499995470047,
+      279.9999952316284
+    ],
+    "objects": 3,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/bedroom_oak_return_south.obj",
+    "source_pages": [
+      38,
+      39,
+      40,
+      41
+    ],
+    "remaining_differences": [
+      "Inferred removable thin oak lining and backing-edge reveal; exact photographic front marker may be a curtain transition",
+      "Structural walls, corrected sliding opening and400cm backing remain unchanged",
+      "Sparse skins avoid actual tan/sheer cloth geometry; no filled32cm-deep volume"
+    ],
+    "fixture_integration": {
+      "center_local_plan_cm": [
+        22.8,
+        1466.725
+      ],
+      "home_dimensions_cm": [
+        35.4,
+        27.35,
+        280.0
+      ],
+      "home_angle_radians": 0.0,
+      "elevation_above_level_cm": 0.0,
+      "panels_local_plan_z_bounds_cm": {
+        "south_side_oak_skin": [
+          5.1,
+          1479.6,
+          0.0,
+          40.5,
+          1480.4,
+          280.0
+        ],
+        "south_west_margin_oak_skin": [
+          5.1,
+          1453.05,
+          0.0,
+          5.9,
+          1465.14,
+          280.0
+        ],
+        "south_backing_edge_reveal": [
+          5.9,
+          1453.05,
+          0.0,
+          17.0,
+          1453.85,
+          280.0
+        ]
+      }
+    },
+    "triangles": 564,
+    "source17_washed_oak": {
+      "source": "Existing generated washed-oak project maps; visual trial",
+      "selected_faces": 564,
+      "appended_uv_records": 317,
+      "geometry_and_unselected_uvs": "Unchanged",
+      "grain_axis": "Vertical after selected UV axis swap",
+      "obj_sha256": "a0c2886d986a1000f820a987c49cf548b90ca5706346b665833f60d56af06c4f",
+      "exact_position_normals": true,
+      "unselected_face_lines_exact": true
+    }
+  },
+  "reference_terrace_guard_south": {
+    "dimensions_cm": [
+      894.9999999999999,
+      10.0,
+      145.0
+    ],
+    "minimum_cm": [
+      -447.49999999999994,
+      -5.0,
+      0.0
+    ],
+    "triangles": 204,
+    "model": "models/reference_terrace_guard_south.obj",
+    "exported_material_sections": 3,
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "reference_terrace_guard_west": {
+    "dimensions_cm": [
+      10.0,
+      173.8,
+      145.0
+    ],
+    "minimum_cm": [
+      -5.0,
+      -86.9,
+      0.0
+    ],
+    "triangles": 72,
+    "model": "models/reference_terrace_guard_west.obj",
+    "exported_material_sections": 3,
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "reference_terrace_guard_east": {
+    "dimensions_cm": [
+      10.0,
+      173.8,
+      145.0
+    ],
+    "minimum_cm": [
+      -5.0,
+      -86.9,
+      0.0
+    ],
+    "triangles": 72,
+    "model": "models/reference_terrace_guard_east.obj",
+    "exported_material_sections": 3,
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "reference_study_terrace_planter": {
+    "dimensions_cm": [
+      120.0566,
+      115.14940000000001,
+      214.45319999999998
+    ],
+    "minimum_cm": [
+      -63.2204,
+      -56.8337,
+      0.0
+    ],
+    "triangles": 13380,
+    "model": "models/reference_study_terrace_planter.obj",
+    "exported_material_sections": 7,
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "reference_south_near_land": {
+    "dimensions_cm": [
+      80000.0,
+      3772.5,
+      180.0
+    ],
+    "minimum_cm": [
+      -40000.0,
+      -1886.25,
+      0.0
+    ],
+    "triangles": 2912,
+    "model": "models/reference_south_near_land.obj",
+    "exported_material_sections": 1,
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "reference_south_water": {
+    "dimensions_cm": [
+      80000.0,
+      25700.0,
+      5.0
+    ],
+    "minimum_cm": [
+      -40000.0,
+      -12850.0,
+      0.0
+    ],
+    "triangles": 8096,
+    "model": "models/reference_south_water.obj",
+    "exported_material_sections": 2,
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "reference_opposite_bank": {
+    "dimensions_cm": [
+      80000.0,
+      46500.0,
+      1049.81663
+    ],
+    "minimum_cm": [
+      -40000.0,
+      -23250.0,
+      0.0
+    ],
+    "triangles": 8096,
+    "model": "models/reference_opposite_bank.obj",
+    "exported_material_sections": 1,
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "reference_north_forest_ground": {
+    "dimensions_cm": [
+      6400.0,
+      4250.0,
+      221.017836
+    ],
+    "minimum_cm": [
+      -3200.0,
+      -2125.0,
+      0.0
+    ],
+    "triangles": 880,
+    "model": "models/reference_north_forest_ground.obj",
+    "exported_material_sections": 1,
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "reference_east_forest_ground": {
+    "dimensions_cm": [
+      1950.0,
+      2600.0,
+      153.784438
+    ],
+    "minimum_cm": [
+      -975.0,
+      -1300.0,
+      0.0
+    ],
+    "triangles": 392,
+    "model": "models/reference_east_forest_ground.obj",
+    "exported_material_sections": 1,
+    "source16_review_status": "Actual CPU importer checked; native visual parity remains open"
+  },
+  "reference_courtyard_canopy": {
+    "model": "models/reference_courtyard_canopy.obj",
+    "dimensions_cm": [
+      619.9,
+      360.0,
+      29.19999999999999
+    ],
+    "minimum_cm": [
+      -309.94999408721924,
+      -179.99999523162842,
+      0.0
+    ],
+    "triangles": 2124,
+    "material_sections": 2,
+    "exported_material_sections": 2,
+    "objects": 49,
+    "exported_meshes": 1,
+    "reference_pages": [
+      31,
+      32,
+      33
+    ],
+    "geometry_source": "Original deterministic portable closed courtyard geometry",
+    "geometry_license": "GPL-2.0-or-later",
+    "source18_authoring": {
+      "status": "Scratch geometry/portable import candidate; actual native comparison pending",
+      "model": "reference_courtyard_canopy.obj",
+      "home_dimensions_cm": [
+        619.9,
+        360.0,
+        29.19999999999999
+      ],
+      "home_xy_cm": [
+        309.95,
+        180.0
+      ],
+      "home_elevation_cm": 300.8,
+      "home_angle_radians": 0,
+      "role": "slatted-timber-canopy",
+      "source_units": "metres",
+      "source_up": "Y",
+      "source_plan_mapping": "OBJ[X,Z,Y] -> plan[X,Y,Z]; angle0",
+      "source_bounds": [
+        [
+          -3.0995,
+          0.0,
+          -1.8
+        ],
+        [
+          3.0995,
+          0.29199999999999987,
+          1.8
+        ]
+      ],
+      "actual_world_bounds_cm": [
+        [
+          0,
+          0,
+          300.8
+        ],
+        [
+          619.9,
+          360.0,
+          330.0
+        ]
+      ],
+      "triangles": 2124,
+      "closed_parts": 49,
+      "material_sections": 2,
+      "canopy_direction": "Long plank axisplanX/West-East",
+      "timber_underside_cm": 302.22256,
+      "timber_top_cm": 306.72256,
+      "physical_board_width_cm": 8,
+      "physical_shadow_gap_cm": 0.4,
+      "fascia_east_bounds_z_cm": [
+        304,
+        330.0
+      ],
+      "cap_bounds_z_cm": [
+        328.5,
+        330.0
+      ],
+      "cap_continuous": true,
+      "cap_covers_all_gaps": true,
+      "source_signed_volume_m3": 1.4810933578989325,
+      "part_checks": [
+        {
+          "name": "continuous_weather_deck",
+          "bounds_cm": [
+            [
+              0.0,
+              0.0,
+              328.5
+            ],
+            [
+              619.9,
+              360.0,
+              330.0
+            ]
+          ],
+          "triangles": 12,
+          "signed_volume_cm3": 334746.0,
+          "closed": true,
+          "bevel_cm": 0.0
+        },
+        {
+          "name": "east_visible_fascia",
+          "bounds_cm": [
+            [
+              617.9,
+              0.0,
+              304.0
+            ],
+            [
+              619.9,
+              360.0,
+              330.0
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 18702.557999999295,
+          "closed": true,
+          "bevel_cm": 0.15
+        },
+        {
+          "name": "south_fascia",
+          "bounds_cm": [
+            [
+              0.0,
+              358.0,
+              304.0
+            ],
+            [
+              619.9,
+              360.0,
+              330.0
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 32205.66250000233,
+          "closed": true,
+          "bevel_cm": 0.15
+        },
+        {
+          "name": "north_boundary_subframe",
+          "bounds_cm": [
+            [
+              0.0,
+              0.0,
+              300.79999999999995
+            ],
+            [
+              619.9,
+              2.0,
+              330.0
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 36172.87850000006,
+          "closed": true,
+          "bevel_cm": 0.15
+        },
+        {
+          "name": "west_end_subframe",
+          "bounds_cm": [
+            [
+              0.0,
+              0.0,
+              300.79999999999995
+            ],
+            [
+              2.0,
+              360.0,
+              330.0
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21006.41400000003,
+          "closed": true,
+          "bevel_cm": 0.15
+        },
+        {
+          "name": "internal_crossbeam_0",
+          "bounds_cm": [
+            [
+              152.0,
+              2.0,
+              306.72255999999993
+            ],
+            [
+              158.0,
+              358.0,
+              328.5
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 46499.35985519933,
+          "closed": true,
+          "bevel_cm": 0.15
+        },
+        {
+          "name": "internal_crossbeam_1",
+          "bounds_cm": [
+            [
+              307.0,
+              2.0,
+              306.72255999999993
+            ],
+            [
+              313.0,
+              358.0,
+              328.5
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 46499.359855200106,
+          "closed": true,
+          "bevel_cm": 0.15
+        },
+        {
+          "name": "internal_crossbeam_2",
+          "bounds_cm": [
+            [
+              462.0,
+              2.0,
+              306.72255999999993
+            ],
+            [
+              468.0,
+              358.0,
+              328.5
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 46499.35985520061,
+          "closed": true,
+          "bevel_cm": 0.15
+        },
+        {
+          "name": "x_running_timber_board_00",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              8.0,
+              302.22256
+            ],
+            [
+              617.9,
+              16.0,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666666623,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_01",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              16.4,
+              302.22256
+            ],
+            [
+              617.9,
+              24.4,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666666278,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_02",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              24.799999999999997,
+              302.22256
+            ],
+            [
+              617.9,
+              32.8,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666665914,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_03",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              33.2,
+              302.22256
+            ],
+            [
+              617.9,
+              41.2,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666654,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_04",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              41.6,
+              302.22256
+            ],
+            [
+              617.9,
+              49.6,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666728,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_05",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              50.0,
+              302.22256
+            ],
+            [
+              617.9,
+              58.0,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666666223,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_06",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              58.400000000000006,
+              302.22256
+            ],
+            [
+              617.9,
+              66.4,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666666092,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_07",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              66.80000000000001,
+              302.22256
+            ],
+            [
+              617.9,
+              74.80000000000001,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666665823,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_08",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              75.2,
+              302.22256
+            ],
+            [
+              617.9,
+              83.2,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666665695,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_09",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              83.60000000000001,
+              302.22256
+            ],
+            [
+              617.9,
+              91.60000000000001,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666666438,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_10",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              92.0,
+              302.22256
+            ],
+            [
+              617.9,
+              100.0,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666668304,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_11",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              100.4,
+              302.22256
+            ],
+            [
+              617.9,
+              108.4,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666667736,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_12",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              108.80000000000001,
+              302.22256
+            ],
+            [
+              617.9,
+              116.80000000000001,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666421,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_13",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              117.2,
+              302.22256
+            ],
+            [
+              617.9,
+              125.2,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666665128,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_14",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              125.60000000000002,
+              302.22256
+            ],
+            [
+              617.9,
+              133.60000000000002,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666635,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_15",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              134.0,
+              302.22256
+            ],
+            [
+              617.9,
+              142.0,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666605,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_16",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              142.4,
+              302.22256
+            ],
+            [
+              617.9,
+              150.4,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666362,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_17",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              150.8,
+              302.22256
+            ],
+            [
+              617.9,
+              158.8,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666666463,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_18",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              159.20000000000002,
+              302.22256
+            ],
+            [
+              617.9,
+              167.20000000000002,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666668115,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_19",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              167.6,
+              302.22256
+            ],
+            [
+              617.9,
+              175.6,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666667253,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_20",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              176.0,
+              302.22256
+            ],
+            [
+              617.9,
+              184.0,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666507,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_21",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              184.4,
+              302.22256
+            ],
+            [
+              617.9,
+              192.4,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666671236,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_22",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              192.8,
+              302.22256
+            ],
+            [
+              617.9,
+              200.8,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666669795,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_23",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              201.20000000000002,
+              302.22256
+            ],
+            [
+              617.9,
+              209.20000000000002,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666735,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_24",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              209.60000000000002,
+              302.22256
+            ],
+            [
+              617.9,
+              217.60000000000002,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.0186666705,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_25",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              218.0,
+              302.22256
+            ],
+            [
+              617.9,
+              226.0,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666658954,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_26",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              226.4,
+              302.22256
+            ],
+            [
+              617.9,
+              234.4,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666668315,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_27",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              234.8,
+              302.22256
+            ],
+            [
+              617.9,
+              242.8,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666663378,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_28",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              243.20000000000002,
+              302.22256
+            ],
+            [
+              617.9,
+              251.20000000000002,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666826,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_29",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              251.60000000000002,
+              302.22256
+            ],
+            [
+              617.9,
+              259.6,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666968,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_30",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              260.0,
+              302.22256
+            ],
+            [
+              617.9,
+              268.0,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666665117,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_31",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              268.40000000000003,
+              302.22256
+            ],
+            [
+              617.9,
+              276.40000000000003,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.0186666708,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_32",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              276.8,
+              302.22256
+            ],
+            [
+              617.9,
+              284.8,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666302,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_33",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              285.2,
+              302.22256
+            ],
+            [
+              617.9,
+              293.2,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666661508,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_34",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              293.6,
+              302.22256
+            ],
+            [
+              617.9,
+              301.6,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666783,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_35",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              302.0,
+              302.22256
+            ],
+            [
+              617.9,
+              310.0,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666670298,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_36",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              310.40000000000003,
+              302.22256
+            ],
+            [
+              617.9,
+              318.40000000000003,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666663116,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_37",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              318.8,
+              302.22256
+            ],
+            [
+              617.9,
+              326.8,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666639,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_38",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              327.2,
+              302.22256
+            ],
+            [
+              617.9,
+              335.2,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.018666668053,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_39",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              335.6,
+              302.22256
+            ],
+            [
+              617.9,
+              343.6,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666715,
+          "closed": true,
+          "bevel_cm": 0.2
+        },
+        {
+          "name": "x_running_timber_board_40",
+          "bounds_cm": [
+            [
+              7.600000000000023,
+              344.0,
+              302.22256
+            ],
+            [
+              617.9,
+              352.0,
+              306.72256
+            ]
+          ],
+          "triangles": 44,
+          "signed_volume_cm3": 21921.01866666942,
+          "closed": true,
+          "bevel_cm": 0.2
+        }
+      ],
+      "north_clearance": {
+        "structural_wall_center_y_cm": 0,
+        "structural_wall_thickness_cm": 15,
+        "structural_wall_top_cm": 330,
+        "inner_wall_face_y_cm": 7.5,
+        "first_board_y_cm": 8,
+        "nominal_finish_front_y_cm": 7.9,
+        "proposed_finish_top_cm": 302.12255999999996,
+        "finish_to_board_vertical_gap_cm": 0.1
+      },
+      "west_open_band_cm": [
+        220,
+        300.8
+      ],
+      "wood_physical_uv_tile_cm": 100.0,
+      "primary_physical_tile_source": "https://api.polyhaven.com/info/european_walnut_veneer_04",
+      "source_contract": {
+        "mtl_sha256": "1611f56c19325095c917480185e3025319eb128d3166d352aef2839287ea11b2",
+        "original_obj_sha256": "095f045c0dfd04d2dc378b081ba92b3a48adcab873bed5e22a7295c23926d580",
+        "original_mtl_byte_preserved": true,
+        "texture_bytes_preserved": true
+      },
+      "textures": [
+        {
+          "file": "models\\textures\\wood-base.png",
+          "asset": "european_walnut_veneer_04",
+          "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+          "license": "CC0-1.0",
+          "sha256": "751355b7a11d463695c650ea05b6814ae0b8e39cbe7e34ee3038a40ca3f2d847",
+          "copied_bytes_unchanged": true
+        },
+        {
+          "file": "models\\textures\\wood-normal.png",
+          "asset": "european_walnut_veneer_04",
+          "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+          "license": "CC0-1.0",
+          "sha256": "fbe0b141ed32c6707824779a8cf7a523ec1aae256796f95e2b9f66f2bd645e9a",
+          "copied_bytes_unchanged": true
+        },
+        {
+          "file": "models\\textures\\wood-roughness.png",
+          "asset": "european_walnut_veneer_04",
+          "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+          "license": "CC0-1.0",
+          "sha256": "818f6f3b9ac07ca0c07dc0de2da357316fbd0c183c316d0a63e255e8bbbf1f8c",
+          "copied_bytes_unchanged": true
+        }
+      ],
+      "obj_sha256": "6097c671e0e0480b596c66350ae05a5e9bf59df0a57016d2a8cef583c5506876",
+      "limits": [
+        "Only619.9x360cm footprint is dimensioned; all crosssection, board and joinery sizes are photographic inferences.",
+        "Physical UV repeat100cm retains the full primary CC0 tile; photographic timber species/finish remains approximate.",
+        "Closed parts touch/overlap at intended construction joints; this is not one boolean-unioned manifold.",
+        "Existing blackened steel material values are preserved, not calibrated to reference finish.",
+        "No production asset, fixture, Home, Cargo or native GPU change."
+      ]
+    },
+    "remaining_gaps": [
+      "Only619.9x360cm footprint is dimensioned; all crosssection, board and joinery sizes are photographic inferences.",
+      "Physical UV repeat100cm retains the full primary CC0 tile; photographic timber species/finish remains approximate.",
+      "Closed parts touch/overlap at intended construction joints; this is not one boolean-unioned manifold.",
+      "Existing blackened steel material values are preserved, not calibrated to reference finish.",
+      "No production asset, fixture, Home, Cargo or native GPU change."
+    ]
+  },
+  "courtyard_north_wall": {
+    "model": "models/courtyard_north_wall.obj",
+    "dimensions_cm": [
+      619.9,
+      2.0,
+      302.12256
+    ],
+    "minimum_cm": [
+      -309.94999408721924,
+      -0.9999999776482582,
+      0.0
+    ],
+    "triangles": 2300,
+    "material_sections": 1,
+    "exported_material_sections": 1,
+    "objects": 53,
+    "exported_meshes": 1,
+    "reference_pages": [
+      31,
+      32,
+      33
+    ],
+    "geometry_source": "Original deterministic portable closed courtyard geometry",
+    "geometry_license": "GPL-2.0-or-later",
+    "source18_authoring": {
+      "status": "Scratch physical finish candidate; native appearance pending",
+      "model": "courtyard_north_wall.obj",
+      "role": "courtyard-north-wall",
+      "home_dimensions_cm": [
+        619.9,
+        2.0,
+        302.12256
+      ],
+      "home_xy_cm": [
+        309.95,
+        9
+      ],
+      "home_elevation_cm": 0,
+      "home_angle_radians": 0,
+      "source_front": "+Z; angle0 facesHomeSouth/+Y",
+      "source_units": "metres",
+      "source_up": "Y",
+      "source_bounds": [
+        [
+          -3.0995,
+          0.0,
+          -0.01
+        ],
+        [
+          3.0995,
+          3.0212256,
+          0.01
+        ]
+      ],
+      "physical_bounds_cm": [
+        [
+          0,
+          8,
+          0
+        ],
+        [
+          619.9,
+          10,
+          302.12256
+        ]
+      ],
+      "triangles": 2300,
+      "closed_parts": 53,
+      "material_sections": 1,
+      "part_checks": [
+        {
+          "name": "continuous_matte_wall_back",
+          "bounds_cm": [
+            [
+              0.0,
+              8.0,
+              0.0
+            ],
+            [
+              619.9,
+              8.6,
+              302.12256
+            ]
+          ],
+          "triangles": 12,
+          "closed": true,
+          "signed_volume_cm3": 112371.46496639983
+        },
+        {
+          "name": "vertical_dark_rib_00",
+          "bounds_cm": [
+            [
+              0.375,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              11.546153846153846,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544814
+        },
+        {
+          "name": "vertical_dark_rib_01",
+          "bounds_cm": [
+            [
+              12.296153846153848,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              23.467307692307692,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544815
+        },
+        {
+          "name": "vertical_dark_rib_02",
+          "bounds_cm": [
+            [
+              24.217307692307692,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              35.38846153846154,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544824
+        },
+        {
+          "name": "vertical_dark_rib_03",
+          "bounds_cm": [
+            [
+              36.13846153846154,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              47.309615384615384,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544793
+        },
+        {
+          "name": "vertical_dark_rib_04",
+          "bounds_cm": [
+            [
+              48.059615384615384,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              59.230769230769226,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544833
+        },
+        {
+          "name": "vertical_dark_rib_05",
+          "bounds_cm": [
+            [
+              59.980769230769226,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              71.15192307692308,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544813
+        },
+        {
+          "name": "vertical_dark_rib_06",
+          "bounds_cm": [
+            [
+              71.90192307692308,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              83.07307692307694,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544841
+        },
+        {
+          "name": "vertical_dark_rib_07",
+          "bounds_cm": [
+            [
+              83.82307692307691,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              94.99423076923077,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.0552885448315
+        },
+        {
+          "name": "vertical_dark_rib_08",
+          "bounds_cm": [
+            [
+              95.74423076923077,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              106.91538461538462,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.0552885447905
+        },
+        {
+          "name": "vertical_dark_rib_09",
+          "bounds_cm": [
+            [
+              107.6653846153846,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              118.83653846153845,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544796
+        },
+        {
+          "name": "vertical_dark_rib_10",
+          "bounds_cm": [
+            [
+              119.58653846153845,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              130.7576923076923,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.05528854479
+        },
+        {
+          "name": "vertical_dark_rib_11",
+          "bounds_cm": [
+            [
+              131.5076923076923,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              142.67884615384617,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544792
+        },
+        {
+          "name": "vertical_dark_rib_12",
+          "bounds_cm": [
+            [
+              143.42884615384617,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              154.60000000000002,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544882
+        },
+        {
+          "name": "vertical_dark_rib_13",
+          "bounds_cm": [
+            [
+              155.35,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              166.52115384615385,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.05528854481
+        },
+        {
+          "name": "vertical_dark_rib_14",
+          "bounds_cm": [
+            [
+              167.27115384615382,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              178.44230769230768,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544866
+        },
+        {
+          "name": "vertical_dark_rib_15",
+          "bounds_cm": [
+            [
+              179.19230769230768,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              190.36346153846154,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544801
+        },
+        {
+          "name": "vertical_dark_rib_16",
+          "bounds_cm": [
+            [
+              191.11346153846154,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              202.2846153846154,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544793
+        },
+        {
+          "name": "vertical_dark_rib_17",
+          "bounds_cm": [
+            [
+              203.0346153846154,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              214.20576923076925,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544852
+        },
+        {
+          "name": "vertical_dark_rib_18",
+          "bounds_cm": [
+            [
+              214.95576923076922,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              226.12692307692308,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544845
+        },
+        {
+          "name": "vertical_dark_rib_19",
+          "bounds_cm": [
+            [
+              226.87692307692305,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              238.0480769230769,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544788
+        },
+        {
+          "name": "vertical_dark_rib_20",
+          "bounds_cm": [
+            [
+              238.7980769230769,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              249.96923076923076,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.0552885448005
+        },
+        {
+          "name": "vertical_dark_rib_21",
+          "bounds_cm": [
+            [
+              250.71923076923076,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              261.8903846153846,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544917
+        },
+        {
+          "name": "vertical_dark_rib_22",
+          "bounds_cm": [
+            [
+              262.6403846153846,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              273.8115384615385,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544831
+        },
+        {
+          "name": "vertical_dark_rib_23",
+          "bounds_cm": [
+            [
+              274.5615384615385,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              285.73269230769233,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544826
+        },
+        {
+          "name": "vertical_dark_rib_24",
+          "bounds_cm": [
+            [
+              286.48269230769233,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              297.6538461538462,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544837
+        },
+        {
+          "name": "vertical_dark_rib_25",
+          "bounds_cm": [
+            [
+              298.40384615384613,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              309.575,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544714
+        },
+        {
+          "name": "vertical_dark_rib_26",
+          "bounds_cm": [
+            [
+              310.325,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              321.49615384615385,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544777
+        },
+        {
+          "name": "vertical_dark_rib_27",
+          "bounds_cm": [
+            [
+              322.24615384615385,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              333.4173076923077,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544829
+        },
+        {
+          "name": "vertical_dark_rib_28",
+          "bounds_cm": [
+            [
+              334.1673076923077,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              345.33846153846156,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544882
+        },
+        {
+          "name": "vertical_dark_rib_29",
+          "bounds_cm": [
+            [
+              346.0884615384615,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              357.25961538461536,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544731
+        },
+        {
+          "name": "vertical_dark_rib_30",
+          "bounds_cm": [
+            [
+              358.00961538461536,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              369.1807692307692,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.05528854488
+        },
+        {
+          "name": "vertical_dark_rib_31",
+          "bounds_cm": [
+            [
+              369.9307692307692,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              381.1019230769231,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544828
+        },
+        {
+          "name": "vertical_dark_rib_32",
+          "bounds_cm": [
+            [
+              381.8519230769231,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              393.0230769230769,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544785
+        },
+        {
+          "name": "vertical_dark_rib_33",
+          "bounds_cm": [
+            [
+              393.7730769230769,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              404.9442307692308,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544839
+        },
+        {
+          "name": "vertical_dark_rib_34",
+          "bounds_cm": [
+            [
+              405.6942307692308,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              416.86538461538464,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544833
+        },
+        {
+          "name": "vertical_dark_rib_35",
+          "bounds_cm": [
+            [
+              417.6153846153846,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              428.78653846153844,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.0552885449
+        },
+        {
+          "name": "vertical_dark_rib_36",
+          "bounds_cm": [
+            [
+              429.53653846153844,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              440.7076923076923,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544906
+        },
+        {
+          "name": "vertical_dark_rib_37",
+          "bounds_cm": [
+            [
+              441.4576923076923,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              452.62884615384615,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544584
+        },
+        {
+          "name": "vertical_dark_rib_38",
+          "bounds_cm": [
+            [
+              453.37884615384615,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              464.55,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288545081
+        },
+        {
+          "name": "vertical_dark_rib_39",
+          "bounds_cm": [
+            [
+              465.29999999999995,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              476.4711538461538,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544604
+        },
+        {
+          "name": "vertical_dark_rib_40",
+          "bounds_cm": [
+            [
+              477.2211538461538,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              488.39230769230767,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544797
+        },
+        {
+          "name": "vertical_dark_rib_41",
+          "bounds_cm": [
+            [
+              489.14230769230767,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              500.3134615384615,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544864
+        },
+        {
+          "name": "vertical_dark_rib_42",
+          "bounds_cm": [
+            [
+              501.0634615384615,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              512.2346153846154,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544779
+        },
+        {
+          "name": "vertical_dark_rib_43",
+          "bounds_cm": [
+            [
+              512.9846153846154,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              524.1557692307692,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544755
+        },
+        {
+          "name": "vertical_dark_rib_44",
+          "bounds_cm": [
+            [
+              524.9057692307692,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              536.0769230769231,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.05528854496
+        },
+        {
+          "name": "vertical_dark_rib_45",
+          "bounds_cm": [
+            [
+              536.8269230769231,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              547.998076923077,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544814
+        },
+        {
+          "name": "vertical_dark_rib_46",
+          "bounds_cm": [
+            [
+              548.748076923077,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              559.9192307692308,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544791
+        },
+        {
+          "name": "vertical_dark_rib_47",
+          "bounds_cm": [
+            [
+              560.6692307692308,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              571.8403846153847,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288545005
+        },
+        {
+          "name": "vertical_dark_rib_48",
+          "bounds_cm": [
+            [
+              572.5903846153847,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              583.7615384615383,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.05528854471
+        },
+        {
+          "name": "vertical_dark_rib_49",
+          "bounds_cm": [
+            [
+              584.5115384615384,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              595.6826923076923,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544923
+        },
+        {
+          "name": "vertical_dark_rib_50",
+          "bounds_cm": [
+            [
+              596.4326923076923,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              607.6038461538461,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544686
+        },
+        {
+          "name": "vertical_dark_rib_51",
+          "bounds_cm": [
+            [
+              608.3538461538461,
+              8.600000000000001,
+              0.0
+            ],
+            [
+              619.525,
+              10.0,
+              302.12256
+            ]
+          ],
+          "triangles": 44,
+          "closed": true,
+          "signed_volume_cm3": 4721.055288544749
+        }
+      ],
+      "source_signed_volume_m3": 0.3578663399707306,
+      "rib_count": 52,
+      "rib_pitch_cm": 11.921153846153846,
+      "recess_width_cm": 0.75,
+      "recess_depth_cm": 1.4,
+      "rib_bevel_cm": 0.08,
+      "structural_wall_inner_face_y_cm": 7.5,
+      "physical_gap_from_wall_cm": 0.5,
+      "timber_underside_cm": 302.22256,
+      "vertical_clearance_cm": 0.1,
+      "material": {
+        "name": "courtyard_matte_dark",
+        "diffuse_linear": [
+          0.020288563,
+          0.020288563,
+          0.020288563
+        ],
+        "corresponding_wall_srgb": "0x272727",
+        "roughness": 0.82,
+        "metallic": 0,
+        "opacity": 1
+      },
+      "obj_sha256": "e64e9b94655802bb47ddeb44d557720152b34d3186768a9a29abd363082451f2",
+      "mtl_sha256": "dcb85028a2d44e7001f0294dd7385b8a5d857e0afab8c0b19bba5aae2a7daa44",
+      "limits": [
+        "Vertical pitch/reveal depth are inferred candidates, not printed dimensions.",
+        "Matte dark material lacks the reference microplaster bump; this is recorded rather than simulated by a shadow texture.",
+        "Keep the actual editable330cm structural North wall; this model is an inner removable finish.",
+        "Root owns fixture/catalog/Home adoption; no production, Cargo, native or GPU write."
+      ]
+    },
+    "remaining_gaps": [
+      "Vertical pitch/reveal depth are inferred candidates, not printed dimensions.",
+      "Matte dark material lacks the reference microplaster bump; this is recorded rather than simulated by a shadow texture.",
+      "Keep the actual editable330cm structural North wall; this model is an inner removable finish.",
+      "Root owns fixture/catalog/Home adoption; no production, Cargo, native or GPU write."
+    ]
+  }
+}

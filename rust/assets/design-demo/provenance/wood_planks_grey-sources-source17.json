@@ -1,0 +1,136 @@
+{
+  "asset": "wood_planks_grey",
+  "source_url": "https://polyhaven.com/a/wood_planks_grey",
+  "license": "CC0-1.0",
+  "primary_license_url": "https://polyhaven.com/license",
+  "authors": {
+    "Rob Tuytel": "All"
+  },
+  "dimensions_cm": [
+    150.0,
+    150.00001192092896
+  ],
+  "physical_repeat": "Full original tile; no cropped plank strips or recolored pixels",
+  "maps": [
+    {
+      "role": "Diffuse",
+      "file": "Diffuse.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks_grey/wood_planks_grey_diff_1k.jpg",
+      "bytes": 228279,
+      "md5": "f2b4a70fed329c13850917c5f2d1498c",
+      "sha256": "d758be23e8fe7bfbd73bc4ab257cfd59406e1835f6557c12a67cd4fdb15de0d8",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "sRGB",
+      "channel_percentiles_05_50_95": [
+        [
+          49.0,
+          47.0,
+          42.0
+        ],
+        [
+          70.0,
+          68.0,
+          64.0
+        ],
+        [
+          91.0,
+          89.0,
+          85.0
+        ]
+      ]
+    },
+    {
+      "role": "nor_gl",
+      "file": "nor_gl.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/wood_planks_grey/wood_planks_grey_nor_gl_1k.png",
+      "bytes": 5350344,
+      "md5": "0133a783487fff34b45edd8196878465",
+      "sha256": "a9f2ad602eca2d59e84f203b1087e819e62ae517532bb25f7eb02a13c826e08b",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          110.0,
+          117.0,
+          245.0
+        ],
+        [
+          127.0,
+          128.0,
+          255.0
+        ],
+        [
+          147.0,
+          138.0,
+          255.0
+        ]
+      ]
+    },
+    {
+      "role": "Rough",
+      "file": "Rough.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/wood_planks_grey/wood_planks_grey_rough_1k.png",
+      "bytes": 1832684,
+      "md5": "d519c5f0d242e2fd3534536572118597",
+      "sha256": "f6d4d20bd344335b9f114d2f6873dffe8b62e774d268dd6fe43750caa045643e",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "I;16",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        51035.0,
+        55325.0,
+        59090.0
+      ]
+    },
+    {
+      "role": "AO",
+      "file": "AO.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/wood_planks_grey/wood_planks_grey_ao_1k.png",
+      "bytes": 1264854,
+      "md5": "e5fd885bc3eda550b457c5028abf82d0",
+      "sha256": "fa5198238930aacb7a081fde36372fab1c3895f806046165da1566c4fbdb27cf",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          231.0,
+          231.0,
+          231.0
+        ],
+        [
+          255.0,
+          255.0,
+          255.0
+        ],
+        [
+          255.0,
+          255.0,
+          255.0
+        ]
+      ]
+    }
+  ],
+  "primary_responses": {
+    "info": "e46a145a8c5a86e3a339dd28af837bf79927a170c4bef0fed2579b419b2f40b8",
+    "files": "2e9310f310cf0544d7a75a91290af2d6a361265222ac007b94b36b0ad27dabff"
+  }
+}

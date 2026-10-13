@@ -220,12 +220,12 @@ fn run_obj_export(
     if cancellation.load(Ordering::Acquire) {
         return Ok(None);
     }
+    let resolver = match request.source_path.as_ref() {
+        Some(source) => Sh3dArchiveModelResolver::new(source),
+        // An unsaved home still references catalog libraries directly.
+        None => Sh3dArchiveModelResolver::external(),
+    };
     let models = request.cached_models.unwrap_or_else(|| {
-        let resolver = match request.source_path.as_ref() {
-            Some(source) => Sh3dArchiveModelResolver::new(source),
-            // An unsaved home still references catalog libraries directly.
-            None => Sh3dArchiveModelResolver::external(),
-        };
         project_furniture_models(&request.home, &resolver, &FurnitureModelOptions::default())
     });
     if cancellation.load(Ordering::Acquire) {
@@ -237,9 +237,12 @@ fn run_obj_export(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "home.mtl".to_owned());
     let graph = SceneGraph::from_home(&request.home);
+    let environment =
+        sh3d_scene::project_environment_3d(&request.home, &graph, &resolver, &Default::default());
     let report = export_scene_obj(
         &graph,
         &models,
+        &environment,
         &ObjOptions {
             header: request.header,
             material_library_name,

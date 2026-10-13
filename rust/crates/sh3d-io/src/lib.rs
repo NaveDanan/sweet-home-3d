@@ -9,10 +9,60 @@ mod legacy;
 mod recovery;
 mod xml;
 
+/// Java-stream-only carriers. XML loading migrates them to typed model fields.
+pub(crate) const TERRAIN_JAVA_PROPERTY: &str = "sh3d.terrain.json";
+pub(crate) const DRAWING_SET_JAVA_PROPERTY: &str = "sh3d.drawingSet.json";
+/// Internal XML recovery slots. The exporter writes their values back as typed
+/// element payloads rather than leaking these implementation keys as properties.
+pub(crate) const TERRAIN_UNREADABLE_PROPERTY: &str = "sh3d.terrain.unreadable";
+pub(crate) const DRAWING_SET_UNREADABLE_PROPERTY: &str = "sh3d.drawingSet.unreadable";
+
+const UNREADABLE_ELEMENT_FORMAT: &str = "sh3d-unreadable-element-v1";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct UnreadableElementEnvelope {
+    format: String,
+    pub attributes: Vec<(String, String)>,
+    pub text: String,
+}
+
+pub(crate) fn encode_unreadable_element(attributes: &[(String, String)], text: &str) -> String {
+    serde_json::to_string(&UnreadableElementEnvelope {
+        format: UNREADABLE_ELEMENT_FORMAT.to_owned(),
+        attributes: attributes.to_vec(),
+        text: text.to_owned(),
+    })
+    .expect("the unreadable-element envelope must serialize")
+}
+
+pub(crate) fn decode_unreadable_element(value: &str) -> Option<UnreadableElementEnvelope> {
+    let envelope = serde_json::from_str::<UnreadableElementEnvelope>(value).ok()?;
+    if envelope.format != UNREADABLE_ELEMENT_FORMAT {
+        return None;
+    }
+    let mut names = std::collections::BTreeSet::new();
+    if envelope
+        .attributes
+        .iter()
+        .any(|(name, _)| !valid_xml_attribute_name(name) || !names.insert(name))
+    {
+        return None;
+    }
+    Some(envelope)
+}
+
+fn valid_xml_attribute_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|ch| ch == '_' || ch == ':' || ch.is_alphabetic())
+        && chars.all(|ch| ch == '_' || ch == ':' || ch == '-' || ch == '.' || ch.is_alphanumeric())
+}
+
 pub use archive::{
     Sh3dCompression, Sh3dContentMode, Sh3dWriteOptions, asset_manifest_sources_from_archive,
-    content_sources_from_archive, replace_content_locator, restore_saved_content_locators, save_sh3d, save_sh3d_xml_only,
-    write_sh3d, write_sh3d_xml_only,
+    content_sources_from_archive, replace_content_locator, restore_saved_content_locators,
+    save_sh3d, save_sh3d_xml_only, write_sh3d, write_sh3d_xml_only,
 };
 pub use asset_licence::{
     ASSET_LICENCE_MANIFEST_ENTRY, AssetLicenceIdentity, AssetLicenceManifest,

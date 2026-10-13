@@ -1,0 +1,1051 @@
+{
+  "status": "Scratch geometry/portable import candidate; actual native comparison pending",
+  "model": "reference_courtyard_canopy.obj",
+  "home_dimensions_cm": [
+    619.9,
+    360.0,
+    29.19999999999999
+  ],
+  "home_xy_cm": [
+    309.95,
+    180.0
+  ],
+  "home_elevation_cm": 300.8,
+  "home_angle_radians": 0,
+  "role": "slatted-timber-canopy",
+  "source_units": "metres",
+  "source_up": "Y",
+  "source_plan_mapping": "OBJ[X,Z,Y] -> plan[X,Y,Z]; angle0",
+  "source_bounds": [
+    [
+      -3.0995,
+      0.0,
+      -1.8
+    ],
+    [
+      3.0995,
+      0.29199999999999987,
+      1.8
+    ]
+  ],
+  "actual_world_bounds_cm": [
+    [
+      0,
+      0,
+      300.8
+    ],
+    [
+      619.9,
+      360.0,
+      330.0
+    ]
+  ],
+  "triangles": 2124,
+  "closed_parts": 49,
+  "material_sections": 2,
+  "canopy_direction": "Long plank axisplanX/West-East",
+  "timber_underside_cm": 302.22256,
+  "timber_top_cm": 306.72256,
+  "physical_board_width_cm": 8,
+  "physical_shadow_gap_cm": 0.4,
+  "fascia_east_bounds_z_cm": [
+    304,
+    330.0
+  ],
+  "cap_bounds_z_cm": [
+    328.5,
+    330.0
+  ],
+  "cap_continuous": true,
+  "cap_covers_all_gaps": true,
+  "source_signed_volume_m3": 1.4810933578989325,
+  "part_checks": [
+    {
+      "name": "continuous_weather_deck",
+      "bounds_cm": [
+        [
+          0.0,
+          0.0,
+          328.5
+        ],
+        [
+          619.9,
+          360.0,
+          330.0
+        ]
+      ],
+      "triangles": 12,
+      "signed_volume_cm3": 334746.0,
+      "closed": true,
+      "bevel_cm": 0.0
+    },
+    {
+      "name": "east_visible_fascia",
+      "bounds_cm": [
+        [
+          617.9,
+          0.0,
+          304.0
+        ],
+        [
+          619.9,
+          360.0,
+          330.0
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 18702.557999999295,
+      "closed": true,
+      "bevel_cm": 0.15
+    },
+    {
+      "name": "south_fascia",
+      "bounds_cm": [
+        [
+          0.0,
+          358.0,
+          304.0
+        ],
+        [
+          619.9,
+          360.0,
+          330.0
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 32205.66250000233,
+      "closed": true,
+      "bevel_cm": 0.15
+    },
+    {
+      "name": "north_boundary_subframe",
+      "bounds_cm": [
+        [
+          0.0,
+          0.0,
+          300.79999999999995
+        ],
+        [
+          619.9,
+          2.0,
+          330.0
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 36172.87850000006,
+      "closed": true,
+      "bevel_cm": 0.15
+    },
+    {
+      "name": "west_end_subframe",
+      "bounds_cm": [
+        [
+          0.0,
+          0.0,
+          300.79999999999995
+        ],
+        [
+          2.0,
+          360.0,
+          330.0
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21006.41400000003,
+      "closed": true,
+      "bevel_cm": 0.15
+    },
+    {
+      "name": "internal_crossbeam_0",
+      "bounds_cm": [
+        [
+          152.0,
+          2.0,
+          306.72255999999993
+        ],
+        [
+          158.0,
+          358.0,
+          328.5
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 46499.35985519933,
+      "closed": true,
+      "bevel_cm": 0.15
+    },
+    {
+      "name": "internal_crossbeam_1",
+      "bounds_cm": [
+        [
+          307.0,
+          2.0,
+          306.72255999999993
+        ],
+        [
+          313.0,
+          358.0,
+          328.5
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 46499.359855200106,
+      "closed": true,
+      "bevel_cm": 0.15
+    },
+    {
+      "name": "internal_crossbeam_2",
+      "bounds_cm": [
+        [
+          462.0,
+          2.0,
+          306.72255999999993
+        ],
+        [
+          468.0,
+          358.0,
+          328.5
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 46499.35985520061,
+      "closed": true,
+      "bevel_cm": 0.15
+    },
+    {
+      "name": "x_running_timber_board_00",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          8.0,
+          302.22256
+        ],
+        [
+          617.9,
+          16.0,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666666623,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_01",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          16.4,
+          302.22256
+        ],
+        [
+          617.9,
+          24.4,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666666278,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_02",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          24.799999999999997,
+          302.22256
+        ],
+        [
+          617.9,
+          32.8,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666665914,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_03",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          33.2,
+          302.22256
+        ],
+        [
+          617.9,
+          41.2,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666654,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_04",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          41.6,
+          302.22256
+        ],
+        [
+          617.9,
+          49.6,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666728,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_05",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          50.0,
+          302.22256
+        ],
+        [
+          617.9,
+          58.0,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666666223,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_06",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          58.400000000000006,
+          302.22256
+        ],
+        [
+          617.9,
+          66.4,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666666092,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_07",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          66.80000000000001,
+          302.22256
+        ],
+        [
+          617.9,
+          74.80000000000001,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666665823,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_08",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          75.2,
+          302.22256
+        ],
+        [
+          617.9,
+          83.2,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666665695,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_09",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          83.60000000000001,
+          302.22256
+        ],
+        [
+          617.9,
+          91.60000000000001,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666666438,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_10",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          92.0,
+          302.22256
+        ],
+        [
+          617.9,
+          100.0,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666668304,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_11",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          100.4,
+          302.22256
+        ],
+        [
+          617.9,
+          108.4,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666667736,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_12",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          108.80000000000001,
+          302.22256
+        ],
+        [
+          617.9,
+          116.80000000000001,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666421,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_13",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          117.2,
+          302.22256
+        ],
+        [
+          617.9,
+          125.2,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666665128,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_14",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          125.60000000000002,
+          302.22256
+        ],
+        [
+          617.9,
+          133.60000000000002,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666635,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_15",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          134.0,
+          302.22256
+        ],
+        [
+          617.9,
+          142.0,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666605,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_16",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          142.4,
+          302.22256
+        ],
+        [
+          617.9,
+          150.4,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666362,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_17",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          150.8,
+          302.22256
+        ],
+        [
+          617.9,
+          158.8,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666666463,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_18",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          159.20000000000002,
+          302.22256
+        ],
+        [
+          617.9,
+          167.20000000000002,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666668115,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_19",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          167.6,
+          302.22256
+        ],
+        [
+          617.9,
+          175.6,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666667253,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_20",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          176.0,
+          302.22256
+        ],
+        [
+          617.9,
+          184.0,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666507,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_21",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          184.4,
+          302.22256
+        ],
+        [
+          617.9,
+          192.4,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666671236,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_22",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          192.8,
+          302.22256
+        ],
+        [
+          617.9,
+          200.8,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666669795,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_23",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          201.20000000000002,
+          302.22256
+        ],
+        [
+          617.9,
+          209.20000000000002,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666735,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_24",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          209.60000000000002,
+          302.22256
+        ],
+        [
+          617.9,
+          217.60000000000002,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.0186666705,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_25",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          218.0,
+          302.22256
+        ],
+        [
+          617.9,
+          226.0,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666658954,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_26",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          226.4,
+          302.22256
+        ],
+        [
+          617.9,
+          234.4,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666668315,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_27",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          234.8,
+          302.22256
+        ],
+        [
+          617.9,
+          242.8,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666663378,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_28",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          243.20000000000002,
+          302.22256
+        ],
+        [
+          617.9,
+          251.20000000000002,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666826,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_29",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          251.60000000000002,
+          302.22256
+        ],
+        [
+          617.9,
+          259.6,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666968,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_30",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          260.0,
+          302.22256
+        ],
+        [
+          617.9,
+          268.0,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666665117,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_31",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          268.40000000000003,
+          302.22256
+        ],
+        [
+          617.9,
+          276.40000000000003,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.0186666708,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_32",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          276.8,
+          302.22256
+        ],
+        [
+          617.9,
+          284.8,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666302,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_33",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          285.2,
+          302.22256
+        ],
+        [
+          617.9,
+          293.2,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666661508,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_34",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          293.6,
+          302.22256
+        ],
+        [
+          617.9,
+          301.6,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666783,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_35",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          302.0,
+          302.22256
+        ],
+        [
+          617.9,
+          310.0,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666670298,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_36",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          310.40000000000003,
+          302.22256
+        ],
+        [
+          617.9,
+          318.40000000000003,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666663116,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_37",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          318.8,
+          302.22256
+        ],
+        [
+          617.9,
+          326.8,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666639,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_38",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          327.2,
+          302.22256
+        ],
+        [
+          617.9,
+          335.2,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.018666668053,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_39",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          335.6,
+          302.22256
+        ],
+        [
+          617.9,
+          343.6,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666715,
+      "closed": true,
+      "bevel_cm": 0.2
+    },
+    {
+      "name": "x_running_timber_board_40",
+      "bounds_cm": [
+        [
+          7.600000000000023,
+          344.0,
+          302.22256
+        ],
+        [
+          617.9,
+          352.0,
+          306.72256
+        ]
+      ],
+      "triangles": 44,
+      "signed_volume_cm3": 21921.01866666942,
+      "closed": true,
+      "bevel_cm": 0.2
+    }
+  ],
+  "north_clearance": {
+    "structural_wall_center_y_cm": 0,
+    "structural_wall_thickness_cm": 15,
+    "structural_wall_top_cm": 330,
+    "inner_wall_face_y_cm": 7.5,
+    "first_board_y_cm": 8,
+    "nominal_finish_front_y_cm": 7.9,
+    "proposed_finish_top_cm": 302.12255999999996,
+    "finish_to_board_vertical_gap_cm": 0.1
+  },
+  "west_open_band_cm": [
+    220,
+    300.8
+  ],
+  "wood_physical_uv_tile_cm": 100.0,
+  "primary_physical_tile_source": "https://api.polyhaven.com/info/european_walnut_veneer_04",
+  "source_contract": {
+    "mtl_sha256": "1611f56c19325095c917480185e3025319eb128d3166d352aef2839287ea11b2",
+    "original_obj_sha256": "095f045c0dfd04d2dc378b081ba92b3a48adcab873bed5e22a7295c23926d580",
+    "original_mtl_byte_preserved": true,
+    "texture_bytes_preserved": true
+  },
+  "textures": [
+    {
+      "file": "models\\textures\\wood-base.png",
+      "asset": "european_walnut_veneer_04",
+      "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+      "license": "CC0-1.0",
+      "sha256": "751355b7a11d463695c650ea05b6814ae0b8e39cbe7e34ee3038a40ca3f2d847",
+      "copied_bytes_unchanged": true
+    },
+    {
+      "file": "models\\textures\\wood-normal.png",
+      "asset": "european_walnut_veneer_04",
+      "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+      "license": "CC0-1.0",
+      "sha256": "fbe0b141ed32c6707824779a8cf7a523ec1aae256796f95e2b9f66f2bd645e9a",
+      "copied_bytes_unchanged": true
+    },
+    {
+      "file": "models\\textures\\wood-roughness.png",
+      "asset": "european_walnut_veneer_04",
+      "source": "https://polyhaven.com/a/european_walnut_veneer_04",
+      "license": "CC0-1.0",
+      "sha256": "818f6f3b9ac07ca0c07dc0de2da357316fbd0c183c316d0a63e255e8bbbf1f8c",
+      "copied_bytes_unchanged": true
+    }
+  ],
+  "obj_sha256": "6097c671e0e0480b596c66350ae05a5e9bf59df0a57016d2a8cef583c5506876",
+  "limits": [
+    "Only619.9x360cm footprint is dimensioned; all crosssection, board and joinery sizes are photographic inferences.",
+    "Physical UV repeat100cm retains the full primary CC0 tile; photographic timber species/finish remains approximate.",
+    "Closed parts touch/overlap at intended construction joints; this is not one boolean-unioned manifold.",
+    "Existing blackened steel material values are preserved, not calibrated to reference finish.",
+    "No production asset, fixture, Home, Cargo or native GPU change."
+  ]
+}

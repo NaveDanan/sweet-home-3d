@@ -1435,6 +1435,11 @@ impl ProtocolPeer {
             internal_width: 0,
             internal_height: 0,
             rendering_suspended: false,
+            print_capture: false,
+            cinematic_capture: false,
+            path_tracing: false,
+            cinematic_capture_active: false,
+            dedicated_video_memory: 0,
             message: if healthy { "healthy" } else { "unhealthy" }.to_owned(),
         };
         publish_json(&self.session_dir, RENDERER_STATUS_FILE, &status)

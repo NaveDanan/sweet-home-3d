@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "landscape-plan-source17.json",
+      "bytes": 71232,
+      "sha256": "abdc9ea693a8629d969bb5a4dd7e8d8818e46ed75a09cd650c2cc402b6d4f01b"
+    },
+    {
+      "path": "models/reference_north_forest_ground.obj",
+      "bytes": 114714,
+      "sha256": "6bc07f5b5afd6cab57cee29300b6851dea9aa447db641109f012025e6609ffcc"
+    },
+    {
+      "path": "models/reference_north_forest_ground.mtl",
+      "bytes": 249,
+      "sha256": "b61390eee8e69b3539a5e769e240bdc57a0f33481d3cdbaa12a9e7ee37bc344e"
+    },
+    {
+      "path": "provenance/exterior-finish-authoring-inputs-source17.json",
+      "bytes": 8107,
+      "sha256": "048a77396836f5d1a8450d2e178c1915b44d923725a65f30083df0040a8bcee2"
+    },
+    {
+      "path": "provenance/leafy_grass-info-source17.json",
+      "bytes": 910,
+      "sha256": "688286fad6d28b0c3649515077f1087a8112c02ab9080cd2964bdb96d43b607e"
+    },
+    {
+      "path": "provenance/leafy_grass-files-source17.json",
+      "bytes": 29115,
+      "sha256": "705daf71157e399391d094d14cd9e932d5c337bb2c3044bb91823145162afc83"
+    },
+    {
+      "path": "provenance/leafy_grass-sources-source17.json",
+      "bytes": 3508,
+      "sha256": "5e5df830369bd84a5312128686f5a0bc90e40f48cbb92b7b0e0047fe7d81c095"
+    },
+    {
+      "path": "vegetation/manifest.json",
+      "bytes": 13340,
+      "sha256": "9da5b624494fbce93ac47305bb81251bf721d409a1e23170d0bb5d4eeb9025be"
+    },
+    {
+      "path": "vegetation/tree_small_02_native.obj",
+      "bytes": 63749324,
+      "sha256": "428dfd2e39c0fc0d0fbe4a7593399807ab4c18c3253a22a9c98947a79c40b3aa"
+    },
+    {
+      "path": "vegetation/tree_small_02_native.mtl",
+      "bytes": 715,
+      "sha256": "9b6d802118d6a947219427e5a881dbb91190ac399923c415f3e2b56a3b447001"
+    },
+    {
+      "path": "models/textures/leafy_grass-Diffuse.jpg",
+      "bytes": 1195394,
+      "sha256": "cfa40bc9d9417d1852db8753a8d5917f110c40101179f63543c382e39bc05e4a"
+    },
+    {
+      "path": "models/textures/leafy_grass-nor_gl.png",
+      "bytes": 6111876,
+      "sha256": "7cba8d8a3cbd14663fd974b73ecebcbb42e0cc258d912867e9dd67a5582ca4d9"
+    },
+    {
+      "path": "models/textures/leafy_grass-Rough.png",
+      "bytes": 2444449,
+      "sha256": "3b2e89d11950b1ea33731514eff86ed211f4e2e7af3b4be4a2deb6bb8a1cba84"
+    },
+    {
+      "path": "models/textures/leafy_grass-AO.png",
+      "bytes": 2018347,
+      "sha256": "529ecd598fd16824cfc67bfb5891709a5b323e0f627ca6ddfb44fe8e166489d1"
+    }
+  ],
+  "calibration_cameras": [
+    {
+      "page": 31,
+      "source_camera_json_sha256": "a7daa791b4a44d9aa57c59d88d245d3c020b24d1d8ea9e1d93dc0bad43a48c64",
+      "camera": {
+        "position_cm": [
+          1260.0,
+          163.0,
+          169.0
+        ],
+        "forward": [
+          -1.0,
+          4.371139e-08,
+          0.0
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "horizontal_field_of_view_degrees": 70.0,
+        "projection_offset": [
+          0,
+          0
+        ]
+      },
+      "window": [
+        0.393,
+        0.384,
+        0.6035,
+        0.448
+      ],
+      "note": "Reference West open band"
+    },
+    {
+      "page": 31,
+      "source_camera_json_sha256": "a7daa791b4a44d9aa57c59d88d245d3c020b24d1d8ea9e1d93dc0bad43a48c64",
+      "camera": {
+        "position_cm": [
+          1260.0,
+          163.0,
+          169.0
+        ],
+        "forward": [
+          -1.0,
+          4.371139e-08,
+          0.0
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "horizontal_field_of_view_degrees": 70.0,
+        "projection_offset": [
+          0,
+          0
+        ]
+      },
+      "window": [
+        0.35,
+        0.02,
+        0.68,
+        0.186
+      ],
+      "note": "Reference above front roof"
+    },
+    {
+      "page": 16,
+      "source_camera_json_sha256": "8cd9a01a01d180c76bffd63167e8a9603234981549807958cfa223e92de5bb19",
+      "camera": {
+        "position_cm": [
+          962.0,
+          1320.0,
+          160.0
+        ],
+        "forward": [
+          -0.98557323,
+          -0.16924948,
+          0.0
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "horizontal_field_of_view_degrees": 87.17,
+        "projection_offset": [
+          0,
+          0
+        ]
+      },
+      "window": [
+        0.38,
+        0.08,
+        0.66,
+        0.76
+      ],
+      "note": "Broad West glazing box band; mullions/furniture not modeled by coverage check"
+    }
+  ],
+  "cooked_bbox_contract": {
+    "resource_key": "broadleaf-tree-small-02",
+    "full_min_cm": [
+      -131.0724,
+      -138.3023,
+      0
+    ],
+    "full_max_cm": [
+      161.0711,
+      290.9646,
+      456.403748
+    ],
+    "canopy_min_z_cm": 148.2847,
+    "source_y_reflected_by_native_obj_importer": true
+  },
+  "baseline_tree_count": 151,
+  "baseline_hedge_count": 14,
+  "baseline_model_count": 5,
+  "baseline_records_sha256": "b62598ebdf402b2cba758a4f8de797eb97fd48877e7dd551ad7639f474070ab2"
+}

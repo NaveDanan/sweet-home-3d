@@ -23,6 +23,14 @@
       "Name": "PythonScriptPlugin",
       "Enabled": true,
       "TargetAllowList": ["Editor"]
+    },
+    {
+      "Name": "NNEDenoiser",
+      "Enabled": true
+    },
+    {
+      "Name": "NNERuntimeORT",
+      "Enabled": true
     }
   ]
 }

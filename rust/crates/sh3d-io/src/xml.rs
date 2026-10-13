@@ -6,7 +6,11 @@ use crate::recovery::{
     HomeReadOptions, HomeRecovery, UnrecoverableHomeError, collect_archive,
     validate_and_repair_content,
 };
-use crate::{AssetLicenceManifest, Sh3dError};
+use crate::{
+    AssetLicenceManifest, DRAWING_SET_JAVA_PROPERTY, DRAWING_SET_UNREADABLE_PROPERTY, Sh3dError,
+    TERRAIN_JAVA_PROPERTY, TERRAIN_UNREADABLE_PROPERTY, decode_unreadable_element,
+    encode_unreadable_element,
+};
 use glam::Vec2;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
@@ -91,6 +95,17 @@ pub enum CompatibilityIssue {
     LegacyJavaProjection {
         path: String,
         detail: String,
+    },
+    UnreadableEmbeddedData {
+        path: String,
+        element: String,
+        detail: String,
+    },
+    NewerEmbeddedSchema {
+        path: String,
+        element: String,
+        version: u32,
+        supported: u32,
     },
 }
 
@@ -217,6 +232,7 @@ struct ElementFrame {
     name: String,
     path: String,
     attrs: BTreeMap<String, String>,
+    attributes_in_order: Vec<(String, String)>,
     properties: BTreeMap<String, PropertyValue>,
     points: Vec<Vec2>,
     text: String,
@@ -347,6 +363,7 @@ impl XmlDecoder {
     ) -> Result<ElementFrame, Sh3dError> {
         let name = String::from_utf8_lossy(start.name().as_ref()).into_owned();
         let mut attrs = BTreeMap::new();
+        let mut attributes_in_order = Vec::new();
         for attribute in start.attributes().with_checks(true) {
             let attribute = attribute.map_err(|error| Sh3dError::Xml(error.to_string()))?;
             let key = String::from_utf8_lossy(attribute.key.as_ref()).into_owned();
@@ -354,7 +371,8 @@ impl XmlDecoder {
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, decoder)
                 .map_err(|error| Sh3dError::Xml(error.to_string()))?
                 .into_owned();
-            attrs.insert(key, value);
+            attrs.insert(key.clone(), value.clone());
+            attributes_in_order.push((key, value));
         }
         let path = if let Some(parent) = self.frames.last() {
             format!("{}/{}", parent.path, name)
@@ -365,6 +383,7 @@ impl XmlDecoder {
             name,
             path,
             attrs,
+            attributes_in_order,
             ..ElementFrame::default()
         })
     }
@@ -432,13 +451,23 @@ impl XmlDecoder {
                 let site = sh3d_core::Site {
                     id: object_id_attr(&frame, "id").unwrap_or_else(|| ObjectId::generated("site")),
                     properties: frame.properties.clone(),
-                    x: required_f32(&frame, "x")?, y: required_f32(&frame, "y")?,
-                    width: required_f32(&frame, "width")?, depth: required_f32(&frame, "depth")?,
+                    x: required_f32(&frame, "x")?,
+                    y: required_f32(&frame, "y")?,
+                    width: required_f32(&frame, "width")?,
+                    depth: required_f32(&frame, "depth")?,
                     angle: optional_f32(&frame, "angle")?.unwrap_or(0.0),
                     visible: !is_false(frame.attrs.get("visible")),
                 };
-                if !site.is_valid() { return Err(Sh3dError::Xml("Invalid Site dimensions".into())); }
+                if !site.is_valid() {
+                    return Err(Sh3dError::Xml("Invalid Site dimensions".into()));
+                }
                 self.home_mut()?.site = Some(site);
+            }
+            "terrain" if parent_name.as_deref() == Some("home") => {
+                self.finish_terrain(frame)?;
+            }
+            "drawingSet" if parent_name.as_deref() == Some("home") => {
+                self.finish_drawing_set(frame)?;
             }
             "compass" if parent_name.as_deref() == Some("home") => {
                 self.home_mut()?.compass = self.create_compass(&frame)?;
@@ -544,17 +573,26 @@ impl XmlDecoder {
                 matches!(value, PropertyValue::Content(_)).then_some(name.clone())
             })
             .collect::<Vec<_>>();
-        let home = self.home_mut()?;
-        home.background_image = frame.background_image.clone();
-        if !frame.furniture_visible_properties.is_empty() {
-            home.furniture_visible_property_names = frame.furniture_visible_properties.clone();
-        }
-        for (name, value) in &frame.properties {
-            match value {
-                PropertyValue::String(value) => {
-                    home.properties.insert(name.clone(), value.clone());
+        {
+            let home = self.home_mut()?;
+            home.background_image = frame.background_image.clone();
+            if !frame.furniture_visible_properties.is_empty() {
+                home.furniture_visible_property_names = frame.furniture_visible_properties.clone();
+            }
+            for (name, value) in &frame.properties {
+                match value {
+                    PropertyValue::String(value) => {
+                        if matches!(
+                            name.as_str(),
+                            TERRAIN_UNREADABLE_PROPERTY | DRAWING_SET_UNREADABLE_PROPERTY
+                        ) && home.properties.contains_key(name)
+                        {
+                            continue;
+                        }
+                        home.properties.insert(name.clone(), value.clone());
+                    }
+                    PropertyValue::Content(_) => {}
                 }
-                PropertyValue::Content(_) => {}
             }
         }
         for name in unsupported_content_properties {
@@ -562,7 +600,76 @@ impl XmlDecoder {
                 .issues
                 .push(CompatibilityIssue::UnsupportedHomeContentProperty { name });
         }
+        let home = self
+            .home
+            .as_mut()
+            .ok_or_else(|| Sh3dError::Xml("home child encountered before <home>".to_owned()))?;
+        migrate_embedded_properties(home, &mut self.report);
         Ok(())
+    }
+
+    fn finish_terrain(&mut self, frame: ElementFrame) -> Result<(), Sh3dError> {
+        self.report_newer_embedded_schema(&frame, sh3d_core::terrain::TERRAIN_SCHEMA_VERSION);
+        match embedded_json::<sh3d_core::Terrain>(&frame) {
+            Ok((terrain, _)) => {
+                self.home_mut()?.terrain = Some(terrain);
+            }
+            Err(detail) => {
+                self.report
+                    .issues
+                    .push(CompatibilityIssue::UnreadableEmbeddedData {
+                        path: frame.path,
+                        element: frame.name,
+                        detail,
+                    });
+                let unreadable = encode_unreadable_element(&frame.attributes_in_order, &frame.text);
+                self.home_mut()?
+                    .properties
+                    .insert(TERRAIN_UNREADABLE_PROPERTY.to_owned(), unreadable);
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_drawing_set(&mut self, frame: ElementFrame) -> Result<(), Sh3dError> {
+        self.report_newer_embedded_schema(&frame, sh3d_core::drawing::DRAWING_SET_SCHEMA_VERSION);
+        match embedded_json::<sh3d_core::DrawingSet>(&frame) {
+            Ok((drawing_set, _)) => {
+                self.home_mut()?.drawing_set = Some(drawing_set);
+            }
+            Err(detail) => {
+                self.report
+                    .issues
+                    .push(CompatibilityIssue::UnreadableEmbeddedData {
+                        path: frame.path,
+                        element: frame.name,
+                        detail,
+                    });
+                let unreadable = encode_unreadable_element(&frame.attributes_in_order, &frame.text);
+                self.home_mut()?
+                    .properties
+                    .insert(DRAWING_SET_UNREADABLE_PROPERTY.to_owned(), unreadable);
+            }
+        }
+        Ok(())
+    }
+
+    fn report_newer_embedded_schema(&mut self, frame: &ElementFrame, supported: u32) {
+        if let Some(version) = frame
+            .attrs
+            .get("schemaVersion")
+            .and_then(|version| version.parse::<u32>().ok())
+            .filter(|version| *version > supported)
+        {
+            self.report
+                .issues
+                .push(CompatibilityIssue::NewerEmbeddedSchema {
+                    path: frame.path.clone(),
+                    element: frame.name.clone(),
+                    version,
+                    supported,
+                });
+        }
     }
 
     fn finish_property(&mut self, frame: ElementFrame) -> Result<(), Sh3dError> {
@@ -1616,6 +1723,7 @@ fn supported_attributes(element: &str) -> Option<&'static [&'static str]> {
         ],
         "printedLevel" => &["level"],
         "site" => &["id", "x", "y", "width", "depth", "angle", "visible"],
+        "terrain" | "drawingSet" => &["id", "schemaVersion", "encoding"],
         "compass" => &[
             "id",
             "x",
@@ -1630,6 +1738,137 @@ fn supported_attributes(element: &str) -> Option<&'static [&'static str]> {
         "text" => &[],
         _ => return None,
     })
+}
+
+fn embedded_json<T: serde::de::DeserializeOwned>(frame: &ElementFrame) -> Result<(T, u32), String> {
+    match frame.attrs.get("encoding").map(String::as_str) {
+        Some("json") => {}
+        Some(encoding) => return Err(format!("unsupported encoding {encoding:?}")),
+        None => return Err("missing encoding attribute".to_owned()),
+    }
+    let schema_version = frame
+        .attrs
+        .get("schemaVersion")
+        .ok_or_else(|| "missing schemaVersion attribute".to_owned())?
+        .parse::<u32>()
+        .map_err(|_| "schemaVersion isn't an unsigned integer".to_owned())?;
+    let value = serde_json::from_str(&frame.text)
+        .map_err(|error| format!("invalid JSON payload: {error}"))?;
+    Ok((value, schema_version))
+}
+
+pub(crate) fn migrate_embedded_properties(home: &mut Home, report: &mut CompatibilityReport) {
+    if home.terrain.is_some() {
+        home.properties.remove(TERRAIN_JAVA_PROPERTY);
+    } else if let Some(payload) = home.properties.remove(TERRAIN_JAVA_PROPERTY) {
+        if let Some(envelope) = decode_unreadable_element(&payload) {
+            if let Some(version) = envelope
+                .attributes
+                .iter()
+                .find_map(|(name, value)| (name == "schemaVersion").then_some(value))
+                .and_then(|version| version.parse::<u32>().ok())
+                .filter(|version| *version > sh3d_core::terrain::TERRAIN_SCHEMA_VERSION)
+            {
+                report.issues.push(CompatibilityIssue::NewerEmbeddedSchema {
+                    path: format!("/home/property[@name='{TERRAIN_JAVA_PROPERTY}']"),
+                    element: "terrain".to_owned(),
+                    version,
+                    supported: sh3d_core::terrain::TERRAIN_SCHEMA_VERSION,
+                });
+            }
+            report
+                .issues
+                .push(CompatibilityIssue::UnreadableEmbeddedData {
+                    path: format!("/home/property[@name='{TERRAIN_JAVA_PROPERTY}']"),
+                    element: "terrain".to_owned(),
+                    detail: "preserved unreadable element from Java carrier".to_owned(),
+                });
+            home.properties
+                .insert(TERRAIN_UNREADABLE_PROPERTY.to_owned(), payload);
+        } else {
+            match serde_json::from_str::<sh3d_core::Terrain>(&payload) {
+                Ok(terrain) => {
+                    if terrain.schema_version > sh3d_core::terrain::TERRAIN_SCHEMA_VERSION {
+                        report.issues.push(CompatibilityIssue::NewerEmbeddedSchema {
+                            path: format!("/home/property[@name='{TERRAIN_JAVA_PROPERTY}']"),
+                            element: "terrain".to_owned(),
+                            version: terrain.schema_version,
+                            supported: sh3d_core::terrain::TERRAIN_SCHEMA_VERSION,
+                        });
+                    }
+                    home.terrain = Some(terrain);
+                    home.properties.remove(TERRAIN_UNREADABLE_PROPERTY);
+                }
+                Err(error) => {
+                    report
+                        .issues
+                        .push(CompatibilityIssue::UnreadableEmbeddedData {
+                            path: format!("/home/property[@name='{TERRAIN_JAVA_PROPERTY}']"),
+                            element: "terrain".to_owned(),
+                            detail: format!("invalid JSON payload: {error}"),
+                        });
+                    home.properties
+                        .insert(TERRAIN_UNREADABLE_PROPERTY.to_owned(), payload);
+                }
+            }
+        }
+    }
+
+    if home.drawing_set.is_some() {
+        home.properties.remove(DRAWING_SET_JAVA_PROPERTY);
+    } else if let Some(payload) = home.properties.remove(DRAWING_SET_JAVA_PROPERTY) {
+        if let Some(envelope) = decode_unreadable_element(&payload) {
+            if let Some(version) = envelope
+                .attributes
+                .iter()
+                .find_map(|(name, value)| (name == "schemaVersion").then_some(value))
+                .and_then(|version| version.parse::<u32>().ok())
+                .filter(|version| *version > sh3d_core::drawing::DRAWING_SET_SCHEMA_VERSION)
+            {
+                report.issues.push(CompatibilityIssue::NewerEmbeddedSchema {
+                    path: format!("/home/property[@name='{DRAWING_SET_JAVA_PROPERTY}']"),
+                    element: "drawingSet".to_owned(),
+                    version,
+                    supported: sh3d_core::drawing::DRAWING_SET_SCHEMA_VERSION,
+                });
+            }
+            report
+                .issues
+                .push(CompatibilityIssue::UnreadableEmbeddedData {
+                    path: format!("/home/property[@name='{DRAWING_SET_JAVA_PROPERTY}']"),
+                    element: "drawingSet".to_owned(),
+                    detail: "preserved unreadable element from Java carrier".to_owned(),
+                });
+            home.properties
+                .insert(DRAWING_SET_UNREADABLE_PROPERTY.to_owned(), payload);
+        } else {
+            match serde_json::from_str::<sh3d_core::DrawingSet>(&payload) {
+                Ok(drawing_set) => {
+                    if drawing_set.schema_version > sh3d_core::drawing::DRAWING_SET_SCHEMA_VERSION {
+                        report.issues.push(CompatibilityIssue::NewerEmbeddedSchema {
+                            path: format!("/home/property[@name='{DRAWING_SET_JAVA_PROPERTY}']"),
+                            element: "drawingSet".to_owned(),
+                            version: drawing_set.schema_version,
+                            supported: sh3d_core::drawing::DRAWING_SET_SCHEMA_VERSION,
+                        });
+                    }
+                    home.drawing_set = Some(drawing_set);
+                    home.properties.remove(DRAWING_SET_UNREADABLE_PROPERTY);
+                }
+                Err(error) => {
+                    report
+                        .issues
+                        .push(CompatibilityIssue::UnreadableEmbeddedData {
+                            path: format!("/home/property[@name='{DRAWING_SET_JAVA_PROPERTY}']"),
+                            element: "drawingSet".to_owned(),
+                            detail: format!("invalid JSON payload: {error}"),
+                        });
+                    home.properties
+                        .insert(DRAWING_SET_UNREADABLE_PROPERTY.to_owned(), payload);
+                }
+            }
+        }
+    }
 }
 
 fn required<'a>(frame: &'a ElementFrame, attribute: &str) -> Result<&'a str, Sh3dError> {
@@ -2043,44 +2282,55 @@ mod tests {
         if !path.exists() {
             return;
         }
-        let result = read_home(File::open(path).unwrap()).unwrap();
+        let result = read_home(File::open(&path).unwrap()).unwrap();
         assert_eq!(result.source, HomeSource::Sh3dArchiveXml);
-        assert_eq!(result.home.version, 7400);
-        assert_eq!(result.home.furniture.len(), 51);
-        assert_eq!(result.home.walls.len(), 21);
-        assert_eq!(result.home.rooms.len(), 7);
-        assert_eq!(result.home.dimension_lines.len(), 8);
-        assert_eq!(result.home.environment.camera_path.len(), 46);
-        assert_eq!(result.home.furniture_visible_property_names.len(), 5);
+        assert!(result.home.version >= 7400);
+        assert!(!result.home.walls.is_empty());
+        assert!(!result.home.furniture.is_empty());
+
+        // The fixture is a user-edited home, so instead of pinning its counts,
+        // check the decoded model against the elements in its Home.xml entry.
+        let mut archive = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        archive
+            .by_name("Home.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        let elements = |name: &str| xml.matches(&format!("<{name} ")).count();
+        fn flattened(furniture: &[HomePieceOfFurniture]) -> Vec<&HomePieceOfFurniture> {
+            furniture
+                .iter()
+                .flat_map(|piece| std::iter::once(piece).chain(flattened(&piece.children)))
+                .collect()
+        }
+        let pieces = flattened(&result.home.furniture);
+        assert_eq!(result.home.walls.len(), elements("wall"));
+        assert_eq!(result.home.rooms.len(), elements("room"));
+        assert_eq!(result.home.dimension_lines.len(), elements("dimensionLine"));
         assert_eq!(
-            result
-                .home
-                .furniture
+            pieces
                 .iter()
                 .filter(|piece| matches!(&piece.kind, FurnitureKind::DoorOrWindow(_)))
                 .count(),
-            16
+            elements("doorOrWindow")
         );
         assert_eq!(
-            result
-                .home
-                .furniture
+            pieces
                 .iter()
                 .filter_map(|piece| match &piece.kind {
                     FurnitureKind::DoorOrWindow(data) => Some(data.sashes.len()),
                     _ => None,
                 })
                 .sum::<usize>(),
-            14
+            elements("sash")
         );
         assert_eq!(
-            result
-                .home
-                .furniture
+            pieces
                 .iter()
                 .map(|piece| piece.transformations.len())
                 .sum::<usize>(),
-            5
+            elements("transformation")
         );
         assert!(result.compatibility.is_lossless_for_current_model());
     }

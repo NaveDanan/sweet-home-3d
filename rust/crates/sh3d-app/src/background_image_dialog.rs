@@ -1007,7 +1007,7 @@ impl BackgroundImageWizardDialog {
                 });
             });
             if let Some(error) = self.error.as_ref() {
-                ui.colored_label(Color32::from_rgb(170, 30, 30), error);
+                ui.colored_label(theme::palette().error_text, error);
             }
             ui.separator();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

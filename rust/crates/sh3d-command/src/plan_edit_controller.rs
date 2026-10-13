@@ -268,14 +268,25 @@ impl PlanEditController {
 
     /// Mirrors HomeController's one-or-two-free-wall eligibility rule.
     pub fn can_join_selected_walls(home: &Home) -> bool {
-        let selected: Vec<_> = home.selected_item_ids().iter()
-            .filter_map(|id| home.walls.iter().find(|wall| wall.id == *id)).collect();
-        if selected.len() < 2 { return false; }
-        let free: Vec<_> = selected.iter().copied().filter(|wall|
-            wall.arc_extent.unwrap_or(0.0) == 0.0
-                && (wall.wall_at_start_id.is_none() || wall.wall_at_end_id.is_none())).collect();
-        let linked = |wall: &Wall, id: &ObjectId| wall.wall_at_start_id.as_ref() == Some(id)
-            || wall.wall_at_end_id.as_ref() == Some(id);
+        let selected: Vec<_> = home
+            .selected_item_ids()
+            .iter()
+            .filter_map(|id| home.walls.iter().find(|wall| wall.id == *id))
+            .collect();
+        if selected.len() < 2 {
+            return false;
+        }
+        let free: Vec<_> = selected
+            .iter()
+            .copied()
+            .filter(|wall| {
+                wall.arc_extent.unwrap_or(0.0) == 0.0
+                    && (wall.wall_at_start_id.is_none() || wall.wall_at_end_id.is_none())
+            })
+            .collect();
+        let linked = |wall: &Wall, id: &ObjectId| {
+            wall.wall_at_start_id.as_ref() == Some(id) || wall.wall_at_end_id.as_ref() == Some(id)
+        };
         match free.as_slice() {
             [first] => !selected.iter().any(|wall| linked(first, &wall.id)),
             [first, second] => !linked(first, &second.id),
@@ -286,36 +297,72 @@ impl PlanEditController {
     /// Joins free ends, or extends one free wall to the closest selected wall
     /// with no free ends, matching Java PlanController.joinSelectedWalls.
     pub fn join_selected_walls(home: &mut Home, history: &mut ContextUndoHistory<Home>) -> usize {
-        if !Self::can_join_selected_walls(home) { return 0; }
-        let selected: Vec<_> = home.selected_item_ids().iter()
-            .filter_map(|id| home.walls.iter().position(|wall| wall.id == *id)).collect();
-        let free: Vec<_> = selected.iter().copied().filter(|index| {
-            let wall = &home.walls[*index];
-            wall.arc_extent.unwrap_or(0.0) == 0.0
-                && (wall.wall_at_start_id.is_none() || wall.wall_at_end_id.is_none())
-        }).collect();
+        if !Self::can_join_selected_walls(home) {
+            return 0;
+        }
+        let selected: Vec<_> = home
+            .selected_item_ids()
+            .iter()
+            .filter_map(|id| home.walls.iter().position(|wall| wall.id == *id))
+            .collect();
+        let free: Vec<_> = selected
+            .iter()
+            .copied()
+            .filter(|index| {
+                let wall = &home.walls[*index];
+                wall.arc_extent.unwrap_or(0.0) == 0.0
+                    && (wall.wall_at_start_id.is_none() || wall.wall_at_end_id.is_none())
+            })
+            .collect();
         let first_index = free[0];
         let first = &home.walls[first_index];
         let first_start = glam::Vec2::new(first.x_start, first.y_start);
         let first_end = glam::Vec2::new(first.x_end, first.y_end);
-        let second_index = free.get(1).copied().or_else(|| selected.iter().copied()
-            .filter(|index| *index != first_index)
-            .filter_map(|index| {
-                let wall = &home.walls[index];
-                let point = line_intersection(first_start, first_end,
-                    glam::Vec2::new(wall.x_start, wall.y_start), glam::Vec2::new(wall.x_end, wall.y_end))?;
-                Some((index, point.distance_squared(first_start).min(point.distance_squared(first_end))))
-            }).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(index, _)| index));
-        let Some(second_index) = second_index else { return 0; };
+        let second_index = free.get(1).copied().or_else(|| {
+            selected
+                .iter()
+                .copied()
+                .filter(|index| *index != first_index)
+                .filter_map(|index| {
+                    let wall = &home.walls[index];
+                    let point = line_intersection(
+                        first_start,
+                        first_end,
+                        glam::Vec2::new(wall.x_start, wall.y_start),
+                        glam::Vec2::new(wall.x_end, wall.y_end),
+                    )?;
+                    Some((
+                        index,
+                        point
+                            .distance_squared(first_start)
+                            .min(point.distance_squared(first_end)),
+                    ))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(index, _)| index)
+        });
+        let Some(second_index) = second_index else {
+            return 0;
+        };
         let second = &home.walls[second_index];
         let second_start = glam::Vec2::new(second.x_start, second.y_start);
         let second_end = glam::Vec2::new(second.x_end, second.y_end);
-        let angle = ((first_end - first_start).to_angle() - (second_end - second_start).to_angle()).abs() % std::f32::consts::PI;
-        let parallel = angle <= std::f32::consts::PI / 360.0 || std::f32::consts::PI - angle <= std::f32::consts::PI / 360.0;
-        let join = if parallel { collinear_join_point(first, second) }
-            else { line_intersection(first_start, first_end, second_start, second_end) };
-        let Some(join) = join else { return 0; };
-        let Some(first_endpoint) = closest_free_endpoint(first, join) else { return 0; };
+        let angle = ((first_end - first_start).to_angle() - (second_end - second_start).to_angle())
+            .abs()
+            % std::f32::consts::PI;
+        let parallel = angle <= std::f32::consts::PI / 360.0
+            || std::f32::consts::PI - angle <= std::f32::consts::PI / 360.0;
+        let join = if parallel {
+            collinear_join_point(first, second)
+        } else {
+            line_intersection(first_start, first_end, second_start, second_end)
+        };
+        let Some(join) = join else {
+            return 0;
+        };
+        let Some(first_endpoint) = closest_free_endpoint(first, join) else {
+            return 0;
+        };
         let second_endpoint = closest_free_endpoint(second, join);
         let before = PlanState::capture(home);
         let selected_ids = {
@@ -465,13 +512,18 @@ impl PlanEditController {
         history: &mut ContextUndoHistory<Home>,
         horizontally: bool,
     ) -> usize {
-        Self::flip_selected_items_with_text_metrics(home, history, horizontally, &|text, style, default_size| {
-            let size = style.map_or(default_size, |style| style.font_size);
-            let ascent = size.ceil();
-            let descent = (size * 0.207).ceil();
-            let lines = text.trim_end_matches('\n').split('\n').count().max(1) as f32;
-            (descent - ascent - (lines - 1.0) * (ascent + descent)) / 2.0
-        })
+        Self::flip_selected_items_with_text_metrics(
+            home,
+            history,
+            horizontally,
+            &|text, style, default_size| {
+                let size = style.map_or(default_size, |style| style.font_size);
+                let ascent = size.ceil();
+                let descent = (size * 0.207).ceil();
+                let lines = text.trim_end_matches('\n').split('\n').count().max(1) as f32;
+                (descent - ascent - (lines - 1.0) * (ascent + descent)) / 2.0
+            },
+        )
     }
 
     /// The view supplies the same font bounds it uses to paint text. Offsets
@@ -502,22 +554,41 @@ impl PlanEditController {
         };
         let before = PlanState::capture(home);
         let mut changed = 0;
-        let linked_ends = home.walls.iter().filter(|wall| !selected.contains(&wall.id))
-            .map(|wall| (wall.id.clone(), wall.wall_at_start_id.as_ref().is_some_and(|id| selected.contains(id)),
-                wall.wall_at_end_id.as_ref().is_some_and(|id| selected.contains(id))))
+        let linked_ends = home
+            .walls
+            .iter()
+            .filter(|wall| !selected.contains(&wall.id))
+            .map(|wall| {
+                (
+                    wall.id.clone(),
+                    wall.wall_at_start_id
+                        .as_ref()
+                        .is_some_and(|id| selected.contains(id)),
+                    wall.wall_at_end_id
+                        .as_ref()
+                        .is_some_and(|id| selected.contains(id)),
+                )
+            })
             .collect::<Vec<_>>();
         for id in &selected {
             if let Some(piece) = find_piece_mut(&mut home.furniture, id) {
-                use crate::home_furniture_controller::{set_x, set_y, set_angle, set_mirrored};
+                use crate::home_furniture_controller::{set_angle, set_mirrored, set_x, set_y};
                 if horizontally {
                     set_x(piece, axis * 2.0 - piece.x);
                     set_angle(piece, (-piece.angle).rem_euclid(std::f32::consts::TAU));
                 } else {
                     set_y(piece, axis * 2.0 - piece.y);
-                    set_angle(piece, (std::f32::consts::PI - piece.angle).rem_euclid(std::f32::consts::TAU));
+                    set_angle(
+                        piece,
+                        (std::f32::consts::PI - piece.angle).rem_euclid(std::f32::consts::TAU),
+                    );
                 }
-                if piece.horizontally_rotatable { piece.roll = (-piece.roll).rem_euclid(std::f32::consts::TAU); }
-                if piece.resizable { set_mirrored(piece, !piece.model_mirrored); }
+                if piece.horizontally_rotatable {
+                    piece.roll = (-piece.roll).rem_euclid(std::f32::consts::TAU);
+                }
+                if piece.resizable {
+                    set_mirrored(piece, !piece.model_mirrored);
+                }
                 flip_furniture_names(piece, horizontally, text_base_offset);
                 changed += 1;
                 continue;
@@ -549,8 +620,20 @@ impl PlanEditController {
             if let Some(room) = home.rooms.iter_mut().find(|room| room.id == *id) {
                 mirror_points(&mut room.points, axis, horizontally);
                 for (text, style, x, y, angle) in [
-                    (room.name.as_deref().unwrap_or("Ag"), &mut room.name_style, &mut room.name_x_offset, &mut room.name_y_offset, &mut room.name_angle),
-                    ("Ag", &mut room.area_style, &mut room.area_x_offset, &mut room.area_y_offset, &mut room.area_angle),
+                    (
+                        room.name.as_deref().unwrap_or("Ag"),
+                        &mut room.name_style,
+                        &mut room.name_x_offset,
+                        &mut room.name_y_offset,
+                        &mut room.name_angle,
+                    ),
+                    (
+                        "Ag",
+                        &mut room.area_style,
+                        &mut room.area_x_offset,
+                        &mut room.area_y_offset,
+                        &mut room.area_angle,
+                    ),
                 ] {
                     if horizontally {
                         *x = -*x;
@@ -572,7 +655,8 @@ impl PlanEditController {
                 continue;
             }
             if let Some(line) = home.dimension_lines.iter_mut().find(|item| item.id == *id) {
-                let elevation_line = line.x_start == line.x_end && line.y_start == line.y_end
+                let elevation_line = line.x_start == line.x_end
+                    && line.y_start == line.y_end
                     && line.elevation_start != line.elevation_end;
                 if elevation_line {
                     if horizontally {
@@ -605,7 +689,11 @@ impl PlanEditController {
                     label.angle = -label.angle;
                 } else {
                     label.y = axis * 2.0 - label.y;
-                    label.angle = if label.pitch.is_some() { std::f32::consts::PI - label.angle } else { -label.angle };
+                    label.angle = if label.pitch.is_some() {
+                        std::f32::consts::PI - label.angle
+                    } else {
+                        -label.angle
+                    };
                 }
                 label.angle = label.angle.rem_euclid(std::f32::consts::TAU);
                 flip_text_alignment(&mut label.style);
@@ -620,17 +708,28 @@ impl PlanEditController {
                 home.compass.y = axis * 2.0 - home.compass.y;
                 home.compass.north_direction = std::f32::consts::PI - home.compass.north_direction;
             }
-            home.compass.north_direction = home.compass.north_direction.rem_euclid(std::f32::consts::TAU);
+            home.compass.north_direction = home
+                .compass
+                .north_direction
+                .rem_euclid(std::f32::consts::TAU);
             changed += 1;
         }
         for (id, start, end) in linked_ends {
             let wall = home.walls.iter_mut().find(|wall| wall.id == id).unwrap();
             if horizontally {
-                if start { wall.x_start = axis * 2.0 - wall.x_start; }
-                if end { wall.x_end = axis * 2.0 - wall.x_end; }
+                if start {
+                    wall.x_start = axis * 2.0 - wall.x_start;
+                }
+                if end {
+                    wall.x_end = axis * 2.0 - wall.x_end;
+                }
             } else {
-                if start { wall.y_start = axis * 2.0 - wall.y_start; }
-                if end { wall.y_end = axis * 2.0 - wall.y_end; }
+                if start {
+                    wall.y_start = axis * 2.0 - wall.y_start;
+                }
+                if end {
+                    wall.y_end = axis * 2.0 - wall.y_end;
+                }
             }
         }
         if changed == 0 {
@@ -1665,7 +1764,7 @@ impl PlanEditController {
             options: PlanSnappingOptions,
         ) -> Option<DimensionLine> {
             for piece in furniture {
-                if piece.visible && visible_at_level(home, piece.level_id.as_ref()) {
+                if piece.visible && piece.plan_visible() && visible_at_level(home, piece.level_id.as_ref()) {
                     if let Some(line) = between_points(&piece.points(), point, margin_cm, options) {
                         return Some(line);
                     }
@@ -1937,7 +2036,7 @@ fn wall_maximum_height(wall: &Wall) -> f32 {
 }
 
 fn piece_visible_at_selected_level(home: &Home, piece: &HomePieceOfFurniture) -> bool {
-    if !piece.visible {
+    if !piece.visible || !piece.plan_visible() {
         return false;
     }
     let piece_level = piece
@@ -1958,16 +2057,16 @@ fn piece_visible_at_selected_level(home: &Home, piece: &HomePieceOfFurniture) ->
             (Some(piece_level), Some(selected_level)) => {
                 piece_level.elevation == selected_level.elevation
                     && piece_level.elevation_index < selected_level.elevation_index
-                    || piece_level.elevation < selected_level.elevation
-                        && {
-                            let top = piece_level.elevation + piece.elevation
-                                + piece.height_in_plan.unwrap_or(piece.height);
-                            if piece.staircase_cut_out_shape.is_some() {
-                                top >= selected_level.elevation
-                            } else {
-                                top > selected_level.elevation
-                            }
+                    || piece_level.elevation < selected_level.elevation && {
+                        let top = piece_level.elevation
+                            + piece.elevation
+                            + piece.height_in_plan.unwrap_or(piece.height);
+                        if piece.staircase_cut_out_shape.is_some() {
+                            top >= selected_level.elevation
+                        } else {
+                            top > selected_level.elevation
                         }
+                    }
             }
             _ => false,
         },
@@ -2407,9 +2506,17 @@ fn collinear_join_point(first: &Wall, second: &Wall) -> Option<glam::Vec2> {
     let other_end = glam::Vec2::new(second.x_end, second.y_end);
     let direction = other_end - other_start;
     let length2 = direction.length_squared();
-    if length2 <= f32::EPSILON || [start, end].iter().any(|point|
-        direction.perp_dot(*point - other_start).powi(2) / length2 >= 1E-2) { return None; }
-    match (second.wall_at_start_id.is_none(), second.wall_at_end_id.is_none()) {
+    if length2 <= f32::EPSILON
+        || [start, end]
+            .iter()
+            .any(|point| direction.perp_dot(*point - other_start).powi(2) / length2 >= 1E-2)
+    {
+        return None;
+    }
+    match (
+        second.wall_at_start_id.is_none(),
+        second.wall_at_end_id.is_none(),
+    ) {
         (true, false) => Some(other_start),
         (false, true) => Some(other_end),
         (true, true) => {
@@ -2418,10 +2525,23 @@ fn collinear_join_point(first: &Wall, second: &Wall) -> Option<glam::Vec2> {
                 point.distance_squared(other_start + direction * t)
             };
             let (start_distance, end_distance) = (distance(start), distance(end));
-            if start_distance <= 1E-2 || end_distance <= 1E-2 { return None; }
+            if start_distance <= 1E-2 || end_distance <= 1E-2 {
+                return None;
+            }
             let point = if first.wall_at_end_id.is_some()
-                || first.wall_at_start_id.is_none() && start_distance <= end_distance { start } else { end };
-            Some(if point.distance_squared(other_start) < point.distance_squared(other_end) { other_start } else { other_end })
+                || first.wall_at_start_id.is_none() && start_distance <= end_distance
+            {
+                start
+            } else {
+                end
+            };
+            Some(
+                if point.distance_squared(other_start) < point.distance_squared(other_end) {
+                    other_start
+                } else {
+                    other_end
+                },
+            )
         }
         _ => None,
     }
@@ -2520,8 +2640,11 @@ fn flip_text_alignment(style: &mut Option<TextStyle>) {
     }
 }
 
-fn flip_furniture_names(piece: &mut HomePieceOfFurniture, horizontal: bool,
-    metrics: &dyn Fn(&str, Option<&TextStyle>, f32) -> f32) {
+fn flip_furniture_names(
+    piece: &mut HomePieceOfFurniture,
+    horizontal: bool,
+    metrics: &dyn Fn(&str, Option<&TextStyle>, f32) -> f32,
+) {
     if horizontal {
         piece.name_x_offset = -piece.name_x_offset;
         flip_text_alignment(&mut piece.name_style);
@@ -2534,7 +2657,9 @@ fn flip_furniture_names(piece: &mut HomePieceOfFurniture, horizontal: bool,
         }
         piece.name_angle = (-piece.name_angle).rem_euclid(std::f32::consts::TAU);
     }
-    for child in &mut piece.children { flip_furniture_names(child, horizontal, metrics); }
+    for child in &mut piece.children {
+        flip_furniture_names(child, horizontal, metrics);
+    }
 }
 
 fn selected_item_points(home: &Home, id: &ObjectId) -> Vec<glam::Vec2> {
@@ -2631,6 +2756,7 @@ fn selectable_viewable_item_ids(home: &Home) -> Vec<ObjectId> {
             .iter()
             .filter(|piece| {
                 piece.visible
+                    && piece.plan_visible()
                     && level_is_viewable(piece.level_id.as_ref())
                     && (!home.base_plan_locked || piece.movable && !piece.door_or_window)
             })
@@ -4504,6 +4630,21 @@ mod tests {
         assert_eq!(home.selected_item_ids(), expected);
         assert!(home.all_levels_selection);
         assert!(!home.modified);
+    }
+
+    #[test]
+    fn distant_scene_resources_are_excluded_from_plan_select_all() {
+        let mut home = Home::default();
+        home.compass.visible = false;
+        let chair = HomePieceOfFurniture::new("chair", "Chair", 40., 40., 90.);
+        let mut bank = HomePieceOfFurniture::new("bank", "Bank", 80000., 46500., 1049.8);
+        bank.set_plan_visible(false);
+        home.furniture.extend([chair, bank]);
+        assert_eq!(PlanEditController::select_all(&mut home), 1);
+        assert_eq!(home.selected_item_ids(), &[ObjectId::from("chair")]);
+        assert_eq!(PlanEditController::select_all_at_all_levels(&mut home), 1);
+        home.furniture[1].set_plan_visible(true);
+        assert_eq!(PlanEditController::select_all_at_all_levels(&mut home), 2);
     }
 
     #[test]
@@ -7392,32 +7533,60 @@ mod tests {
     #[test]
     fn join_menu_matches_java_free_end_rules_and_collinear_endpoint() {
         let mut home = Home::default();
-        home.walls = vec![test_wall("a", glam::Vec2::ZERO, glam::Vec2::new(100.0, 0.0)),
-            test_wall("b", glam::Vec2::new(150.0, 0.0), glam::Vec2::new(250.0, 0.0))];
+        home.walls = vec![
+            test_wall("a", glam::Vec2::ZERO, glam::Vec2::new(100.0, 0.0)),
+            test_wall(
+                "b",
+                glam::Vec2::new(150.0, 0.0),
+                glam::Vec2::new(250.0, 0.0),
+            ),
+        ];
         home.set_selected_items(vec!["a".into(), "b".into()]);
         let mut history = ContextUndoHistory::new();
         assert!(PlanEditController::can_join_selected_walls(&home));
-        assert_eq!(PlanEditController::join_selected_walls(&mut home, &mut history), 2);
-        assert_eq!(home.walls[0].x_end, 150.0, "Java joins at the other endpoint, not the midpoint");
-        assert!(!PlanEditController::can_join_selected_walls(&home), "already joined walls");
+        assert_eq!(
+            PlanEditController::join_selected_walls(&mut home, &mut history),
+            2
+        );
+        assert_eq!(
+            home.walls[0].x_end, 150.0,
+            "Java joins at the other endpoint, not the midpoint"
+        );
+        assert!(
+            !PlanEditController::can_join_selected_walls(&home),
+            "already joined walls"
+        );
         history.undo(&mut home).unwrap();
-        home.walls.push(test_wall("c", glam::Vec2::Y, glam::Vec2::new(50.0, 70.0)));
+        home.walls
+            .push(test_wall("c", glam::Vec2::Y, glam::Vec2::new(50.0, 70.0)));
         home.set_selected_items(vec!["a".into(), "b".into(), "c".into()]);
-        assert!(!PlanEditController::can_join_selected_walls(&home), "three free walls");
+        assert!(
+            !PlanEditController::can_join_selected_walls(&home),
+            "three free walls"
+        );
     }
 
     #[test]
     fn join_extends_a_free_wall_to_a_fully_connected_wall_without_breaking_links() {
         let mut home = Home::default();
-        home.walls = vec![test_wall("a", glam::Vec2::ZERO, glam::Vec2::new(80.0, 0.0)),
-            test_wall("b", glam::Vec2::new(100.0, -50.0), glam::Vec2::new(100.0, 50.0))];
+        home.walls = vec![
+            test_wall("a", glam::Vec2::ZERO, glam::Vec2::new(80.0, 0.0)),
+            test_wall(
+                "b",
+                glam::Vec2::new(100.0, -50.0),
+                glam::Vec2::new(100.0, 50.0),
+            ),
+        ];
         home.walls[1].wall_at_start_id = Some("c".into());
         home.walls[1].wall_at_end_id = Some("d".into());
         home.set_selected_items(vec!["a".into(), "b".into()]);
         let before = PlanState::capture(&home);
         let mut history = ContextUndoHistory::new();
         assert!(PlanEditController::can_join_selected_walls(&home));
-        assert_eq!(PlanEditController::join_selected_walls(&mut home, &mut history), 1);
+        assert_eq!(
+            PlanEditController::join_selected_walls(&mut home, &mut history),
+            1
+        );
         assert_eq!(home.walls[0].x_end, 100.0);
         assert!(home.walls[0].wall_at_end_id.is_none());
         assert_eq!(home.walls[1].wall_at_start_id, Some("c".into()));
@@ -7428,21 +7597,33 @@ mod tests {
     #[test]
     fn plan_edit_undo_and_redo_keep_subsequent_camera_navigation() {
         let mut home = Home::default();
-        home.walls.push(test_wall("wall", glam::Vec2::ZERO, glam::Vec2::new(100.0, 0.0)));
+        home.walls.push(test_wall(
+            "wall",
+            glam::Vec2::ZERO,
+            glam::Vec2::new(100.0, 0.0),
+        ));
         home.set_selected_items(vec!["wall".into()]);
         let mut history = ContextUndoHistory::new();
-        assert_eq!(PlanEditController::reverse_selected_walls(&mut home, &mut history), 1);
+        assert_eq!(
+            PlanEditController::reverse_selected_walls(&mut home, &mut history),
+            1
+        );
         home.top_camera.x += 125.0;
         home.observer_camera.y += 50.0;
         let cameras = (home.top_camera.clone(), home.observer_camera.clone());
         history.undo(&mut home).unwrap();
-        assert_eq!((home.top_camera.clone(), home.observer_camera.clone()), cameras);
+        assert_eq!(
+            (home.top_camera.clone(), home.observer_camera.clone()),
+            cameras
+        );
         assert_eq!(home.walls[0].x_start, 0.0);
         history.redo(&mut home).unwrap();
-        assert_eq!((home.top_camera.clone(), home.observer_camera.clone()), cameras);
+        assert_eq!(
+            (home.top_camera.clone(), home.observer_camera.clone()),
+            cameras
+        );
         assert_eq!(home.walls[0].x_start, 100.0);
     }
-
 
     #[test]
     fn flips_match_java_furniture_group_and_text_semantics() {
@@ -7458,34 +7639,62 @@ mod tests {
         child.name_x_offset = 7.0;
         child.name_y_offset = 3.0;
         child.name_angle = 0.2;
-        child.name_style = Some(TextStyle {font_name: None, font_size: 18.0, bold: false,
-            italic: false, alignment: TextAlignment::Left});
+        child.name_style = Some(TextStyle {
+            font_name: None,
+            font_size: 18.0,
+            bold: false,
+            italic: false,
+            alignment: TextAlignment::Left,
+        });
         group.children.push(child);
         home.furniture.push(group);
         home.set_selected_items(vec!["group".into()]);
         let before = PlanState::capture(&home);
         let mut history = ContextUndoHistory::new();
-        assert_eq!(PlanEditController::flip_selected_items_with_text_metrics(
-            &mut home, &mut history, true, &|_, _, _| -8.0), 1);
+        assert_eq!(
+            PlanEditController::flip_selected_items_with_text_metrics(
+                &mut home,
+                &mut history,
+                true,
+                &|_, _, _| -8.0
+            ),
+            1
+        );
         let child = &home.furniture[0].children[0];
         assert!((child.x - 80.0).abs() < 0.001);
         assert!((child.y - 30.0).abs() < 0.001);
-        assert!((child.angle.rem_euclid(std::f32::consts::TAU) - (std::f32::consts::TAU - 0.4)).abs() < 0.001);
+        assert!(
+            (child.angle.rem_euclid(std::f32::consts::TAU) - (std::f32::consts::TAU - 0.4)).abs()
+                < 0.001
+        );
         assert!(child.model_mirrored);
         assert_eq!(child.name_x_offset, -7.0);
         assert_eq!(child.name_angle, 0.2);
-        assert_eq!(child.name_style.as_ref().unwrap().alignment, TextAlignment::Right);
+        assert_eq!(
+            child.name_style.as_ref().unwrap().alignment,
+            TextAlignment::Right
+        );
         history.undo(&mut home).unwrap();
         assert_eq!(PlanState::capture(&home), before);
         PlanEditController::flip_selected_items_with_text_metrics(
-            &mut home, &mut history, false, &|_, _, _| -8.0);
+            &mut home,
+            &mut history,
+            false,
+            &|_, _, _| -8.0,
+        );
         let child = &home.furniture[0].children[0];
         assert!((child.x - 20.0).abs() < 0.001);
         assert!((child.y - 50.0).abs() < 0.001);
-        assert!((child.angle.rem_euclid(std::f32::consts::TAU) - (std::f32::consts::PI - 0.4)).abs() < 0.001);
+        assert!(
+            (child.angle.rem_euclid(std::f32::consts::TAU) - (std::f32::consts::PI - 0.4)).abs()
+                < 0.001
+        );
         assert!((child.name_x_offset - (7.0 + 8.0 * 0.2_f32.sin())).abs() < 0.001);
         assert!((child.name_y_offset - (-3.0 + 8.0 * 0.2_f32.cos())).abs() < 0.001);
-        assert_eq!(child.name_style.as_ref().unwrap().alignment, TextAlignment::Left);
+        assert_eq!(
+            child.name_style.as_ref().unwrap().alignment,
+            TextAlignment::Left
+        );
         history.undo(&mut home).unwrap();
         assert_eq!(PlanState::capture(&home), before);
         home.furniture[0].kind = FurnitureKind::Piece;
@@ -7502,11 +7711,21 @@ mod tests {
     fn dimension_flip_includes_extension_bounds_and_preserves_java_direction() {
         let mut home = Home::default();
         home.dimension_lines.push(DimensionLine {
-            id: "dimension".into(), properties: Default::default(),
-            x_start: 0.0, y_start: 0.0, elevation_start: 0.0,
-            x_end: 100.0, y_end: 0.0, elevation_end: 0.0,
-            offset: 20.0, end_mark_size: 10.0, pitch: 0.0,
-            length_style: None, color: None, visible_in_3d: false, level_id: None,
+            id: "dimension".into(),
+            properties: Default::default(),
+            x_start: 0.0,
+            y_start: 0.0,
+            elevation_start: 0.0,
+            x_end: 100.0,
+            y_end: 0.0,
+            elevation_end: 0.0,
+            offset: 20.0,
+            end_mark_size: 10.0,
+            pitch: 0.0,
+            length_style: None,
+            color: None,
+            visible_in_3d: false,
+            level_id: None,
         });
         home.set_selected_items(vec!["dimension".into()]);
         let before = PlanState::capture(&home);
@@ -7530,7 +7749,11 @@ mod tests {
     fn flipping_wall_keeps_unselected_join_attached_and_undo_restores_both() {
         let mut home = Home::default();
         let mut a = test_wall("a", glam::Vec2::ZERO, glam::Vec2::new(100.0, 0.0));
-        let mut b = test_wall("b", glam::Vec2::new(100.0, 0.0), glam::Vec2::new(100.0, 100.0));
+        let mut b = test_wall(
+            "b",
+            glam::Vec2::new(100.0, 0.0),
+            glam::Vec2::new(100.0, 100.0),
+        );
         a.wall_at_end_id = Some(b.id.clone());
         b.wall_at_start_id = Some(a.id.clone());
         home.walls = vec![a, b];
@@ -7603,21 +7826,52 @@ mod tests {
         home.polylines[0].end_arrow_style = sh3d_core::PolylineArrowStyle::Disc;
         home.labels[0].angle = 0.4;
         home.labels[0].pitch = Some(0.0);
-        home.labels[0].style = Some(TextStyle {font_name: None, font_size: 18.0,
-            bold: false, italic: false, alignment: TextAlignment::Left});
-        home.rooms.push(test_room("room", vec![glam::Vec2::ZERO, glam::Vec2::new(100.0, 0.0), glam::Vec2::new(100.0, 100.0)]));
+        home.labels[0].style = Some(TextStyle {
+            font_name: None,
+            font_size: 18.0,
+            bold: false,
+            italic: false,
+            alignment: TextAlignment::Left,
+        });
+        home.rooms.push(test_room(
+            "room",
+            vec![
+                glam::Vec2::ZERO,
+                glam::Vec2::new(100.0, 0.0),
+                glam::Vec2::new(100.0, 100.0),
+            ],
+        ));
         home.rooms[0].name_angle = 0.2;
         home.rooms[0].name_x_offset = 7.0;
         home.rooms[0].name_y_offset = 3.0;
         home.compass.north_direction = 0.3;
-        home.set_selected_items(vec!["polyline".into(), "label".into(), "room".into(), home.compass.id.clone()]);
+        home.set_selected_items(vec![
+            "polyline".into(),
+            "label".into(),
+            "room".into(),
+            home.compass.id.clone(),
+        ]);
         let before = PlanState::capture(&home);
         let mut history = ContextUndoHistory::new();
-        PlanEditController::flip_selected_items_with_text_metrics(&mut home, &mut history, false, &|_, _, _| -8.0);
-        assert_eq!(home.polylines[0].start_arrow_style, sh3d_core::PolylineArrowStyle::Delta);
-        assert_eq!(home.polylines[0].end_arrow_style, sh3d_core::PolylineArrowStyle::Disc);
+        PlanEditController::flip_selected_items_with_text_metrics(
+            &mut home,
+            &mut history,
+            false,
+            &|_, _, _| -8.0,
+        );
+        assert_eq!(
+            home.polylines[0].start_arrow_style,
+            sh3d_core::PolylineArrowStyle::Delta
+        );
+        assert_eq!(
+            home.polylines[0].end_arrow_style,
+            sh3d_core::PolylineArrowStyle::Disc
+        );
         assert!((home.labels[0].angle - (std::f32::consts::PI - 0.4)).abs() < 0.001);
-        assert_eq!(home.labels[0].style.as_ref().unwrap().alignment, TextAlignment::Right);
+        assert_eq!(
+            home.labels[0].style.as_ref().unwrap().alignment,
+            TextAlignment::Right
+        );
         assert!((home.compass.north_direction - (std::f32::consts::PI - 0.3)).abs() < 0.001);
         assert!((home.rooms[0].name_x_offset - (7.0 + 8.0 * 0.2_f32.sin())).abs() < 0.001);
         assert!((home.rooms[0].name_y_offset - (-3.0 + 8.0 * 0.2_f32.cos())).abs() < 0.001);

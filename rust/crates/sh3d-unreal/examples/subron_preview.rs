@@ -62,10 +62,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         colors.len() >= 20,
         "Surroundings materials collapsed during export"
     );
-    let materials: Vec<_> = snapshot.groups.iter().flat_map(|g| &g.sections).map(|s| &s.material).collect();
-    assert!(materials.iter().any(|m| m.normal_texture_file.is_some()), "normal maps lost during projection");
-    assert!(materials.iter().any(|m| m.roughness < 0.3), "glass and painted metal lost their roughness");
-    assert!(materials.iter().any(|m| m.two_sided && m.alpha_mode == sh3d_unreal::UnrealAlphaMode::Masked), "foliage must export as two-sided masked geometry");
+    let materials: Vec<_> = snapshot
+        .groups
+        .iter()
+        .flat_map(|g| &g.sections)
+        .map(|s| &s.material)
+        .collect();
+    assert!(
+        materials.iter().any(|m| m.normal_texture_file.is_some()),
+        "normal maps lost during projection"
+    );
+    assert!(
+        materials.iter().any(|m| m.roughness < 0.3),
+        "glass and painted metal lost their roughness"
+    );
+    assert!(
+        materials
+            .iter()
+            .any(|m| m.two_sided && m.alpha_mode == sh3d_unreal::UnrealAlphaMode::Masked),
+        "foliage must export as two-sided masked geometry"
+    );
     let payload = ImmutablePayload {
         logical_name: snapshot.geometry_file.clone(),
         kind: PayloadKind::GeometryBin,
@@ -94,6 +110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         forward,
         up: [0.0, 0.0, 1.0],
         horizontal_field_of_view_degrees: 67.0,
+        projection_offset: [0.0; 2],
         time_epoch_millis: 1_784_980_800_000,
         sun: Some(CameraSunState {
             direction: [0.4, -0.3, 0.8660254],
@@ -107,9 +124,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     println!("{}", output.join(reference.manifest_name).display());
     println!("{} triangles", scene.triangles.len());
-    fs::write(output.join("authoring-metrics.json"), serde_json::to_vec_pretty(&serde_json::json!({
-        "cold_projection_ms": projection_ms, "projection_and_file_export_ms": export_ms,
-        "triangles": scene.triangles.len(), "textures": scene.textures.len(),
-    }))?)?;
+    fs::write(
+        output.join("authoring-metrics.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "cold_projection_ms": projection_ms, "projection_and_file_export_ms": export_ms,
+            "triangles": scene.triangles.len(), "textures": scene.textures.len(),
+        }))?,
+    )?;
     Ok(())
 }

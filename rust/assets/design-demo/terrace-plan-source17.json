@@ -1,0 +1,313 @@
+{
+  "status": "Scratch terrace candidate; source heights/material matching inferred and actual native comparison pending",
+  "source": "PDF38/39/43; immutable Source13 Room polygons",
+  "shared_room": {
+    "id": "design-demo-third-front-terrace",
+    "bounds_xy_cm": [
+      353.9,
+      1804.7,
+      1248.9,
+      1990.7
+    ],
+    "global_floor_z_cm": 660
+  },
+  "separate_side_terrace": {
+    "id": "design-demo-third-side-terrace",
+    "bounds_xy_cm": [
+      13.899994,
+      1080.7,
+      353.9,
+      1520.7
+    ],
+    "action": "Leave unchanged in this candidate; these views do not establish its guard layout"
+  },
+  "planter": {
+    "id": "reference_study_terrace_planter",
+    "source_model": "rust/assets/design-demo/models/terrace_planter.obj",
+    "home_position_xy_cm": [
+      1176.8079,
+      1873.741
+    ],
+    "desired_pot_center_xy_cm": [
+      1180,
+      1873
+    ],
+    "home_elevation_cm": 0,
+    "global_base_z_cm": 660,
+    "level_id": "design-demo-level-third",
+    "angle_radians": 0,
+    "home_dimensions_cm": {
+      "width": 120.0566,
+      "depth": 115.1494,
+      "height": 214.4532
+    },
+    "source_geometry": "Unchanged existing original olive-like tree and planter;14724triangles",
+    "whole_canopy_bounds_xy_cm": [
+      1116.7796,
+      1816.1663,
+      1236.8362,
+      1931.3157
+    ],
+    "material_change": "Scratch-only planter finish changes warm porcelain to matte gray stone-like color; leaves/trunk unchanged",
+    "limits": "Tree species/density and p43 pose/lens remain approximate. Current stored63degree camera does not frame this legal terrace placement.",
+    "relative_model": "reference_study_terrace_planter.obj"
+  },
+  "preferred_floor_finish": {
+    "id": "design-demo-front-terrace-gray-weathered-v17",
+    "name": "Raw weathered gray terrace timber candidate",
+    "category": "Wood",
+    "source": "Poly Haven",
+    "source_url": "https://polyhaven.com/a/wood_planks_grey",
+    "license": "CC0-1.0",
+    "dimensions_cm": [
+      150,
+      150.00001192092896
+    ],
+    "size_cm": [
+      150,
+      150.00001192092896
+    ],
+    "rotation_degrees": 90,
+    "offset_cm": [
+      353.9,
+      -1804.7
+    ],
+    "tint": [
+      1,
+      1,
+      1
+    ],
+    "glossiness": 0.5,
+    "relief": 1,
+    "mesh_depth_cm": 0,
+    "metallic": 0,
+    "normal_opengl": true,
+    "quality": "1k",
+    "maps": {
+      "base": "textures/wood_planks_grey-Diffuse.jpg",
+      "normal": "textures/wood_planks_grey-nor_gl.png",
+      "roughness": "textures/wood_planks_grey-Rough.png",
+      "ao": "textures/wood_planks_grey-AO.png"
+    },
+    "target_room_id": "design-demo-third-front-terrace",
+    "target_surface": "Floor",
+    "scalar_note": "Finish producer roughness=rawR+.5-glossiness. .5 therefore retains raw roughness before8bit runtime decode; tint1 retains vendor albedo.",
+    "physical_layout_note": "Five original board strips per150cm full tile imply~30cm pitch; no crop or recolor. Photographic pitch remains uncertain."
+  },
+  "inferred_dimensions": {
+    "board_pitch_cm": 18.6,
+    "board_gap_cm": 0.4,
+    "board_nominal_length_cm": 180,
+    "board_skin_thickness_cm": 2,
+    "skin_top_separation_cm": 0.05,
+    "guard_total_height_cm": 145,
+    "curb_height_cm": 30,
+    "curb_width_cm": 10,
+    "glass_thickness_cm": 1.2,
+    "glass_height_cm": 112.5,
+    "post_width_cm": 2,
+    "metal_cap_width_cm": 3,
+    "metal_cap_height_cm": 2
+  },
+  "adoption": "Use typed Finish for actual Room floor. Three straight guard pieces plus existing planter have narrow/actual footprints. Optional skin is separate diagnostic geometry.",
+  "optical_contract": "Explicit illum9/d.14/Pr.025 copied from existing glass_shower_screen intent; no name heuristic or new native material family. Ni1.5 is importer-only, not native IOR/refraction proof.",
+  "model_instances": [
+    {
+      "id": "reference_terrace_plank_skin",
+      "relative_model": "reference_terrace_plank_skin.obj",
+      "home_position_xy_cm": [
+        801.4,
+        1897.7
+      ],
+      "global_base_z_cm": 658.05,
+      "home_elevation_cm": -1.9500000000000455,
+      "level_id": "design-demo-level-third",
+      "home_dimensions_cm": {
+        "width": 894.6000000000001,
+        "depth": 185.5999999999999,
+        "height": 2.0
+      },
+      "angle_radians": 0,
+      "world_bounds_cm": [
+        [
+          354.09999999999997,
+          1804.9,
+          658.05
+        ],
+        [
+          1248.7,
+          1990.5,
+          660.05
+        ]
+      ],
+      "triangles": 672,
+      "parts": 56,
+      "materials": [
+        "terrace_gray_timber"
+      ],
+      "role": "Optional diagnostic skin. Prefer typed Room Floor Finish; do not add a broad furniture picker rectangle.",
+      "sha256": "d6adc3ca3034d469ead1f94b074680bb9f4a32c7e52a30059187dd4a0f7e4a66"
+    },
+    {
+      "id": "reference_terrace_guard_south",
+      "relative_model": "reference_terrace_guard_south.obj",
+      "home_position_xy_cm": [
+        801.4000000000001,
+        1985.7
+      ],
+      "global_base_z_cm": 660,
+      "home_elevation_cm": 0.0,
+      "level_id": "design-demo-level-third",
+      "home_dimensions_cm": {
+        "width": 895.0000000000001,
+        "depth": 10.0,
+        "height": 145
+      },
+      "angle_radians": 0,
+      "world_bounds_cm": [
+        [
+          353.9,
+          1980.7,
+          660
+        ],
+        [
+          1248.9,
+          1990.7,
+          805
+        ]
+      ],
+      "triangles": 204,
+      "parts": 17,
+      "materials": [
+        "terrace_clear_guard",
+        "terrace_dark_metal",
+        "terrace_white_curb"
+      ],
+      "role": "Narrow outer terrace guard furniture; retains printed Room polygon",
+      "sha256": "93b7bb7c1e6704ab8fd45c942288c0baf381ed03db1b0e12a084d3c64e620f3d"
+    },
+    {
+      "id": "reference_terrace_guard_west",
+      "relative_model": "reference_terrace_guard_west.obj",
+      "home_position_xy_cm": [
+        358.9,
+        1897.6
+      ],
+      "global_base_z_cm": 660,
+      "home_elevation_cm": 0.0,
+      "level_id": "design-demo-level-third",
+      "home_dimensions_cm": {
+        "width": 10.0,
+        "depth": 173.79999999999995,
+        "height": 145
+      },
+      "angle_radians": 0,
+      "world_bounds_cm": [
+        [
+          353.9,
+          1810.7,
+          660
+        ],
+        [
+          363.9,
+          1984.5,
+          805
+        ]
+      ],
+      "triangles": 72,
+      "parts": 6,
+      "materials": [
+        "terrace_clear_guard",
+        "terrace_dark_metal",
+        "terrace_white_curb"
+      ],
+      "role": "Narrow outer terrace guard furniture; retains printed Room polygon",
+      "sha256": "a173bb1d4b61a7cb69d8d5e8b11a359fcdabadffa2a49bdaa55246d4a2182cb4"
+    },
+    {
+      "id": "reference_terrace_guard_east",
+      "relative_model": "reference_terrace_guard_east.obj",
+      "home_position_xy_cm": [
+        1243.9,
+        1897.6
+      ],
+      "global_base_z_cm": 660,
+      "home_elevation_cm": 0.0,
+      "level_id": "design-demo-level-third",
+      "home_dimensions_cm": {
+        "width": 10.0,
+        "depth": 173.79999999999995,
+        "height": 145
+      },
+      "angle_radians": 0,
+      "world_bounds_cm": [
+        [
+          1238.9,
+          1810.7,
+          660
+        ],
+        [
+          1248.9,
+          1984.5,
+          805
+        ]
+      ],
+      "triangles": 72,
+      "parts": 6,
+      "materials": [
+        "terrace_clear_guard",
+        "terrace_dark_metal",
+        "terrace_white_curb"
+      ],
+      "role": "Narrow outer terrace guard furniture; retains printed Room polygon",
+      "sha256": "96e597a802b2ed58c09f0135a9010a03366ec3baf63a35117e1483c93f112a37"
+    }
+  ],
+  "textures": [
+    {
+      "file": "models\\textures\\floor-base.png",
+      "asset": "wood_floor",
+      "source": "https://polyhaven.com/a/wood_floor",
+      "license": "CC0-1.0",
+      "sha256": "71050a1d2cccfbd50e7d18bbb443e51576ef50a28f4106770dc1553169e9184c",
+      "staged_path": "textures/terrace-timber-base.png",
+      "reused_repo_bytes_unchanged": true,
+      "color_space": "sRGB",
+      "convention": null
+    },
+    {
+      "file": "models\\textures\\floor-normal.png",
+      "asset": "wood_floor",
+      "source": "https://polyhaven.com/a/wood_floor",
+      "license": "CC0-1.0",
+      "sha256": "70e1a41420a161bb7dd046b1e6c5e5d4cbacb681f1731279c06ffd54855682c6",
+      "staged_path": "textures/terrace-timber-normal.png",
+      "reused_repo_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "convention": "OpenGL; native runtime flips green once"
+    },
+    {
+      "file": "models\\textures\\floor-roughness.png",
+      "asset": "wood_floor",
+      "source": "https://polyhaven.com/a/wood_floor",
+      "license": "CC0-1.0",
+      "sha256": "4a9f632f8ce6db0c80ee70a9bcfb8e4d7afa03f4ae9e1becf0b1fcfc95136747",
+      "staged_path": "textures/terrace-timber-roughness.png",
+      "reused_repo_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "convention": null
+    },
+    {
+      "file": "models\\textures\\floor-ao.png",
+      "asset": "wood_floor",
+      "source": "https://polyhaven.com/a/wood_floor",
+      "license": "CC0-1.0",
+      "sha256": "867502dc06194e26a739617d70e8cb1dd5da5a3cc71467d8938023ef1fb6a625",
+      "staged_path": "textures/terrace-timber-ao.png",
+      "reused_repo_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "convention": null
+    }
+  ],
+  "source17_change": "Raw complete150cm weathered-gray tile with neutral tint and glossiness.5; guard/planter/Room geometry unchanged"
+}

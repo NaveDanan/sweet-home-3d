@@ -1,0 +1,110 @@
+# Blender 5.2.2 LTS MTL File: 'None'
+# www.blender.org
+
+newmtl charcoal_pillow_piping
+Kd 0.048000 0.040000 0.032000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.920000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl chocolate_woven_throw
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.910000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/chocolate_throw-base.png
+
+
+Kd 1.0 1.0 1.0
+map_Bump textures/rough-linen-nor-gl-2k.png
+map_Pr textures/rough-linen-rough-2k.png
+
+newmtl original_ivory_fabric
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.880000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/bedroom-ivory-fabric-base.png
+Kd 1.0 1.0 1.0
+map_Bump textures/rough-linen-nor-gl-2k.png
+map_Pr textures/rough-linen-rough-2k.png
+
+newmtl quilted_ivory_duvet
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.910000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/quilted_duvet-base.png
+
+
+Kd 1.0 1.0 1.0
+map_Bump textures/headpad-curly-teddy-normal-gl-v16.png
+map_Pr textures/headpad-curly-teddy-roughness-v16.png
+newmtl white_bed_linen
+Kd 0.880000 0.860000 0.800000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.920000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/bedroom-linen-neutral-white.png
+map_Bump textures/rough-linen-nor-gl-2k.png
+map_Pr textures/rough-linen-rough-2k.png
+
+newmtl original_ivory_fabric_headpad_curly_v16
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.880000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/bedroom-ivory-fabric-base.png
+Kd 1.0 1.0 1.0
+map_Bump textures/headpad-curly-teddy-normal-gl-v16.png
+map_Pr textures/headpad-curly-teddy-roughness-v16.png

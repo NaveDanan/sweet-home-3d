@@ -1,0 +1,2313 @@
+{
+  "status": "Scoped production forest candidate; native appearance and timing pending",
+  "coordinates": "Planworld cm XEast YSouth ZUp; actual root position",
+  "ground_model": {
+    "id": "reference_west_forest_ground",
+    "model": "reference_west_forest_ground.obj",
+    "role": "west-forest-ground",
+    "plan_visible": false,
+    "home_position_xy_cm": [
+      -2003.75,
+      750.0
+    ],
+    "home_elevation_cm": -100.0,
+    "home_dimensions_cm": [
+      3992.5,
+      2000.0,
+      204.8144887971294
+    ],
+    "angle_radians": 0,
+    "source_up": "Y",
+    "source_units": "metres",
+    "physical_bounds_cm": [
+      [
+        -4000.0,
+        -250.0,
+        -100.0
+      ],
+      [
+        -7.5,
+        1750.0,
+        104.8144887971294
+      ]
+    ],
+    "triangles": 1116,
+    "closed": true,
+    "source_signed_volume_m3": 821.9097653724107,
+    "physical_uv_tile_cm": 200,
+    "obj_sha256": "8fce41e59eaa10630630cbb69e1c9db1b785c72217c2e01bb437c169f6da54ef",
+    "mtl_sha256": "b61390eee8e69b3539a5e769e240bdc57a0f33481d3cdbaa12a9e7ee37bc344e"
+  },
+  "north_connection": {
+    "boundary_y_cm": -250,
+    "x_cm": [
+      -3000,
+      -7.5
+    ],
+    "maximum_seam_error_cm": 2.842170943040401e-14,
+    "actual_existing_north_obj_sha256": "6bc07f5b5afd6cab57cee29300b6851dea9aa447db641109f012025e6609ffcc",
+    "caveat": "X[-4000,-3000] extends the existing endpoint grade; no existing North mesh there"
+  },
+  "ground_grade": {
+    "site_adjoining_z_cm": 0,
+    "site_adjacent_x_cm": -7.5,
+    "flat_zone_y_cm": [
+      0,
+      1750
+    ],
+    "transition_y_cm": [
+      -250,
+      0
+    ],
+    "bottom_z_cm": -100.0,
+    "printed_site_polygon_changed": false,
+    "existing_home_furniture_changed": false
+  },
+  "source17_plan_sha256": "abdc9ea693a8629d969bb5a4dd7e8d8818e46ed75a09cd650c2cc402b6d4f01b",
+  "maps": [
+    {
+      "role": "Diffuse",
+      "file": "Diffuse.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leafy_grass/leafy_grass_diff_1k.jpg",
+      "bytes": 1195394,
+      "md5": "0dbc071e91d6905edfcfbe8eb785a1ab",
+      "sha256": "cfa40bc9d9417d1852db8753a8d5917f110c40101179f63543c382e39bc05e4a",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "sRGB",
+      "channel_percentiles_05_50_95": [
+        [
+          116.0,
+          101.0,
+          62.0
+        ],
+        [
+          149.0,
+          130.0,
+          87.0
+        ],
+        [
+          192.0,
+          167.0,
+          125.0
+        ]
+      ],
+      "asset": "leafy_grass",
+      "candidate_path": "textures/leafy_grass-Diffuse.jpg"
+    },
+    {
+      "role": "nor_gl",
+      "file": "nor_gl.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/leafy_grass/leafy_grass_nor_gl_1k.png",
+      "bytes": 6111876,
+      "md5": "a98f306f4dafb1e956d562b78503e174",
+      "sha256": "7cba8d8a3cbd14663fd974b73ecebcbb42e0cc258d912867e9dd67a5582ca4d9",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          66.0,
+          66.0,
+          197.0
+        ],
+        [
+          127.0,
+          128.0,
+          227.0
+        ],
+        [
+          189.0,
+          190.0,
+          251.0
+        ]
+      ],
+      "asset": "leafy_grass",
+      "candidate_path": "textures/leafy_grass-nor_gl.png"
+    },
+    {
+      "role": "Rough",
+      "file": "Rough.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/leafy_grass/leafy_grass_rough_1k.png",
+      "bytes": 2444449,
+      "md5": "5dff12e1e81532a92d074e63473ab127",
+      "sha256": "3b2e89d11950b1ea33731514eff86ed211f4e2e7af3b4be4a2deb6bb8a1cba84",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          168.0,
+          168.0,
+          168.0
+        ],
+        [
+          175.0,
+          175.0,
+          175.0
+        ],
+        [
+          180.0,
+          180.0,
+          180.0
+        ]
+      ],
+      "asset": "leafy_grass",
+      "candidate_path": "textures/leafy_grass-Rough.png"
+    },
+    {
+      "role": "AO",
+      "file": "AO.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/leafy_grass/leafy_grass_ao_1k.png",
+      "bytes": 2018347,
+      "md5": "30333f7caa6a2984bf3fcea54b0f95b1",
+      "sha256": "529ecd598fd16824cfc67bfb5891709a5b323e0f627ca6ddfb44fe8e166489d1",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "I;16",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        34036.0,
+        49342.0,
+        59938.0
+      ],
+      "asset": "leafy_grass",
+      "candidate_path": "textures/leafy_grass-AO.png"
+    }
+  ],
+  "preserved_source17_tree_count": 151,
+  "new_west_trees": 38,
+  "new_north_trees": 2,
+  "new_total_tree_count": 191,
+  "resource_key": "broadleaf-tree-small-02",
+  "shared_fallback_mesh_triangles": 495064,
+  "instance_weighted_fallback_triangle_count": 94557224,
+  "zones": [
+    [
+      "west-bbq",
+      12,
+      [
+        -1800,
+        -500
+      ],
+      [
+        -160,
+        570
+      ],
+      [
+        460,
+        720
+      ]
+    ],
+    [
+      "west-dining",
+      14,
+      [
+        -2000,
+        -500
+      ],
+      [
+        650,
+        1690
+      ],
+      [
+        520,
+        780
+      ]
+    ],
+    [
+      "west-middle",
+      4,
+      [
+        -2900,
+        -2100
+      ],
+      [
+        100,
+        1450
+      ],
+      [
+        660,
+        850
+      ]
+    ],
+    [
+      "west-upper",
+      8,
+      [
+        -2000,
+        -1100
+      ],
+      [
+        -200,
+        650
+      ],
+      [
+        1100,
+        1600
+      ]
+    ],
+    [
+      "north-upper",
+      2,
+      [
+        -2400,
+        700
+      ],
+      [
+        -1900,
+        -650
+      ],
+      [
+        900,
+        1350
+      ]
+    ]
+  ],
+  "root_contacts": [
+    {
+      "id": "design-demo-landscape18-west-bbq-0",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1034.8838230551578,
+        189.152299014075,
+        176.6779823299918
+      ],
+      "canopy_max_cm": [
+        -463.6438975452309,
+        807.7189360436364,
+        543.7951004013634
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-1",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1460.823389908104,
+        261.2141757279852,
+        173.86652569173722
+      ],
+      "canopy_max_cm": [
+        -890.6503458820929,
+        869.9489387747742,
+        535.1417508174961
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-2",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -880.0691710569965,
+        -105.15586375031194,
+        175.95281660437468
+      ],
+      "canopy_max_cm": [
+        -309.1944292157172,
+        510.9459904740819,
+        541.5631212754467
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-3",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1839.882701885474,
+        -375.94456839098825,
+        189.68958176989364
+      ],
+      "canopy_max_cm": [
+        -1410.5713105784002,
+        209.39025026795943,
+        583.8433505029982
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-4",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1782.9767589337716,
+        -96.17088652048898,
+        188.71365917598325
+      ],
+      "canopy_max_cm": [
+        -1127.6208691972406,
+        482.37479047961676,
+        580.8395697378985
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-5",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2210.3758344053294,
+        -164.61830686312823,
+        195.86732675577935
+      ],
+      "canopy_max_cm": [
+        -1527.5534759367986,
+        494.2700647207208,
+        602.8577597154554
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-6",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -669.2566212390782,
+        211.85386156343742,
+        151.7858140265114
+      ],
+      "canopy_max_cm": [
+        -203.17827906211943,
+        551.6927245701428,
+        467.1797860125203
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-7",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1532.989013336121,
+        -230.38341864471283,
+        214.1352964134712
+      ],
+      "canopy_max_cm": [
+        -1096.9123547124113,
+        399.08685001658574,
+        659.0845303810793
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-8",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1412.8714562100354,
+        -352.6829480576979,
+        226.29210405341124
+      ],
+      "canopy_max_cm": [
+        -631.8475073200939,
+        422.9717291053692,
+        696.5018267750004
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-9",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1576.6381439791328,
+        302.918344390038,
+        154.54292328138246
+      ],
+      "canopy_max_cm": [
+        -1061.4385292363472,
+        721.4279392948545,
+        475.6658604191762
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-10",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1630.7478955897454,
+        -296.51721151845965,
+        198.04692694421095
+      ],
+      "canopy_max_cm": [
+        -1020.478890730478,
+        176.8411138583187,
+        591.0159467109027
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-11",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1380.003330965803,
+        -386.53028348765247,
+        238.12505931204294
+      ],
+      "canopy_max_cm": [
+        -661.7069869457436,
+        221.45257799884092,
+        675.3449703756858
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-0",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -907.7101480291915,
+        1334.4662008890364,
+        173.94567473763968
+      ],
+      "canopy_max_cm": [
+        -342.8735059954686,
+        1776.272295874082,
+        535.3853627423981
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-1",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1517.1226917385106,
+        949.8502400598143,
+        238.445312454731
+      ],
+      "canopy_max_cm": [
+        -688.9844638580283,
+        1759.3212170665706,
+        733.9080451143667
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-2",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1416.0038476130073,
+        1284.7880074161626,
+        226.99920308146454
+      ],
+      "canopy_max_cm": [
+        -801.0906323973314,
+        2041.6260498707734,
+        698.6781986232805
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-3",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1313.121970249896,
+        947.1445043582801,
+        240.61403400511543
+      ],
+      "canopy_max_cm": [
+        -476.036171760606,
+        1690.6831243298823,
+        740.5831278704691
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-4",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2267.8281135272555,
+        897.9633723873251,
+        216.91456368022565
+      ],
+      "canopy_max_cm": [
+        -1508.2601269008571,
+        1604.7227646454257,
+        667.6388046739796
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-5",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -963.9417718390607,
+        343.5721447425472,
+        209.5635265673434
+      ],
+      "canopy_max_cm": [
+        -431.9445125417764,
+        1023.9176014799687,
+        645.0131333133702
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-6",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2061.9724261022043,
+        1414.2857862015044,
+        174.9419791182614
+      ],
+      "canopy_max_cm": [
+        -1473.7423936722084,
+        2024.2486231507946,
+        538.4518763710096
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-7",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1431.4527500322527,
+        373.79963564415567,
+        180.1703110537088
+      ],
+      "canopy_max_cm": [
+        -1041.3588195295472,
+        918.6136038813936,
+        554.5440982329163
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-8",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1107.9698951376183,
+        652.6286137196747,
+        193.8263085263985
+      ],
+      "canopy_max_cm": [
+        -450.81317222366414,
+        1201.6848087969584,
+        596.5757335210757
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-9",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1859.4801975393025,
+        527.1679673477033,
+        216.14630744540975
+      ],
+      "canopy_max_cm": [
+        -1129.1635354330529,
+        1279.4743690471703,
+        665.2741977725641
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-10",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1613.0590469544327,
+        1212.5579720646729,
+        250.99402930240856
+      ],
+      "canopy_max_cm": [
+        -1002.9623573894148,
+        2012.2275821551793,
+        772.531594286134
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-11",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1870.6202164964152,
+        1140.692006134701,
+        173.5239706877082
+      ],
+      "canopy_max_cm": [
+        -1263.0245671845996,
+        1703.6285065445916,
+        534.087404767398
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-12",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -823.6525706813419,
+        776.3379912611304,
+        237.8884689313321
+      ],
+      "canopy_max_cm": [
+        -104.21785577635188,
+        1291.5366355542005,
+        732.1941429307376
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-13",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1706.1817811461926,
+        431.04906898536717,
+        192.88518802807144
+      ],
+      "canopy_max_cm": [
+        -1096.3345721154005,
+        891.849025847704,
+        593.6790697199141
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-middle-0",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -3203.291072648321,
+        1101.9249571370963,
+        238.46782608905283
+      ],
+      "canopy_max_cm": [
+        -2375.348197282592,
+        1911.9903211945466,
+        733.9773395667652
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-middle-1",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2906.1241192761563,
+        -181.34182476481186,
+        247.49927063038547
+      ],
+      "canopy_max_cm": [
+        -2060.1348247841784,
+        674.6930000518466,
+        761.7751173450414
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-middle-2",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2437.0910511253965,
+        537.0758409708606,
+        254.2387187317365
+      ],
+      "canopy_max_cm": [
+        -1677.5548150941988,
+        1073.2513525711697,
+        782.518386022849
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-middle-3",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -3147.9686120871206,
+        897.1328944452123,
+        241.21211718824554
+      ],
+      "canopy_max_cm": [
+        -2370.418058921211,
+        1499.4095449570116,
+        742.423961121616
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-0",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2202.296496983965,
+        -484.64848901879685,
+        426.8129295991323
+      ],
+      "canopy_max_cm": [
+        -1226.2017662386165,
+        828.0642547753656,
+        1300.8135909329249
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-1",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2191.9048531851054,
+        -68.1271538394625,
+        464.516704901251
+      ],
+      "canopy_max_cm": [
+        -965.8584445283758,
+        1464.606029164449,
+        1429.730546209696
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-2",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2346.227576183839,
+        -374.3036344988468,
+        360.49529135083156
+      ],
+      "canopy_max_cm": [
+        -1144.478654732875,
+        601.8644907425701,
+        1109.5642511255141
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-3",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2179.094914988785,
+        -639.6966059312138,
+        476.6472014957872
+      ],
+      "canopy_max_cm": [
+        -730.2143403657917,
+        1012.1453977940306,
+        1467.0668601439563
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-4",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2539.1708944702864,
+        -322.9006448016987,
+        479.29729986305176
+      ],
+      "canopy_max_cm": [
+        -862.5953398874394,
+        1265.0754448734106,
+        1475.223566988211
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-5",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1834.5066647798901,
+        -614.9950873837752,
+        483.54416399444307
+      ],
+      "canopy_max_cm": [
+        -702.6270989671838,
+        874.5363695016451,
+        1458.0716124761932
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-6",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1939.152997160988,
+        -444.6186025266274,
+        453.32291902731896
+      ],
+      "canopy_max_cm": [
+        -558.4100515691596,
+        552.4838116368221,
+        1395.277323273196
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-7",
+      "support": "new West actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -2652.8206122566,
+        -749.186916384775,
+        538.1280970840519
+      ],
+      "canopy_max_cm": [
+        -1314.3557811534956,
+        922.1165860435995,
+        1589.7543866361957
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-north-upper-0",
+      "support": "existing North actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -247.09511988569898,
+        -2556.889514807326,
+        462.33317755775624
+      ],
+      "canopy_max_cm": [
+        979.0571386592491,
+        -1390.6956025081222,
+        1191.0989937625077
+      ]
+    },
+    {
+      "id": "design-demo-landscape18-north-upper-1",
+      "support": "existing North actual triangles",
+      "root_contact_error_cm": 0.0,
+      "canopy_min_cm": [
+        -1427.347291470936,
+        -1582.8807979125836,
+        512.02789946785
+      ],
+      "canopy_max_cm": [
+        53.541929311177455,
+        -143.34787313425807,
+        1396.468622740437
+      ]
+    }
+  ],
+  "new_surroundings_vegetation_instances": [
+    {
+      "id": "design-demo-landscape18-west-bbq-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -813.9945534154926,
+        432.09812740267193,
+        0.0
+      ],
+      "yaw_radians": -0.5791080913437856,
+      "scale": 1.1914781655153353
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1138.4654901724966,
+        482.33290257067654,
+        0.0
+      ],
+      "yaw_radians": 0.6149805961399135,
+      "scale": 1.172518308980881
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -659.6529050606241,
+        137.3770850469308,
+        0.0
+      ],
+      "yaw_radians": -0.5875604219649024,
+      "scale": 1.1865878044354858
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1616.398455582951,
+        15.842556327897114,
+        0.0
+      ],
+      "yaw_radians": -3.036396358676423,
+      "scale": 1.279225582746525
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-4",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1533.3293909204176,
+        254.0302480156654,
+        0.0
+      ],
+      "yaw_radians": -2.039704470900384,
+      "scale": 1.2726441714889214
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-5",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1778.6818876362254,
+        213.88909710016043,
+        0.0
+      ],
+      "yaw_radians": 2.262620143952887,
+      "scale": 1.3208869610673208
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-6",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -512.5162410166113,
+        404.55597063418475,
+        0.0
+      ],
+      "yaw_radians": -1.6669350810296142,
+      "scale": 1.0236107570539064
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-7",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1290.751620350869,
+        194.05078604095195,
+        0.0
+      ],
+      "yaw_radians": 3.1185063527988444,
+      "scale": 1.444082204121337
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-8",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -922.6210166854534,
+        99.52799732916509,
+        0.0
+      ],
+      "yaw_radians": 2.338050216668396,
+      "scale": 1.5260650900154316
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-9",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1390.9286926259083,
+        549.6534080811359,
+        0.0
+      ],
+      "yaw_radians": -1.8573487541436176,
+      "scale": 1.0422041065692043
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-10",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1226.4014979269355,
+        -59.36934697887874,
+        8.927514873984336
+      ],
+      "yaw_radians": 1.7695519830354351,
+      "scale": 1.2753804813998115
+    },
+    {
+      "id": "design-demo-landscape18-west-bbq-11",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -927.7404091370383,
+        -141.8220705859568,
+        27.70955995577159
+      ],
+      "yaw_radians": 1.1978816672429309,
+      "scale": 1.41899669592528
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -716.5264858786309,
+        1553.550623799612,
+        0.0
+      ],
+      "yaw_radians": -1.356834041821411,
+      "scale": 1.1730520730570295
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1210.8888688195975,
+        1291.1904370598027,
+        0.0
+      ],
+      "yaw_radians": -0.8452973713706191,
+      "scale": 1.6080237034213984
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1097.5007183469895,
+        1544.6355499022457,
+        0.0
+      ],
+      "yaw_radians": 0.2869266973830693,
+      "scale": 1.5308336131877702
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -796.2361143908411,
+        1239.7809843950265,
+        0.0
+      ],
+      "yaw_radians": 1.0872506630829788,
+      "scale": 1.6226490932990083
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-4",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1808.1266184267456,
+        1170.3345717832922,
+        0.0
+      ],
+      "yaw_radians": 0.9726502258694012,
+      "scale": 1.4628249824845427
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-5",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -700.0743541022334,
+        793.6623022682288,
+        0.0
+      ],
+      "yaw_radians": -2.9281744338096654,
+      "scale": 1.4132511753899317
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-6",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1838.842706858386,
+        1661.096587678699,
+        0.0
+      ],
+      "yaw_radians": -0.6902617363858652,
+      "scale": 1.1797709346834935
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-7",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1211.8273151528895,
+        737.4732622937106,
+        0.0
+      ],
+      "yaw_radians": 3.0725611058275257,
+      "scale": 1.2150296763840693
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-8",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -866.6655097979308,
+        979.3346369149124,
+        0.0
+      ],
+      "yaw_radians": -1.9156119565685432,
+      "scale": 1.307122774813575
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-9",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1550.0225017338435,
+        1002.0888748107914,
+        0.0
+      ],
+      "yaw_radians": -2.434066441323293,
+      "scale": 1.4576440283145178
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-10",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1354.853287096725,
+        1489.333918176454,
+        0.0
+      ],
+      "yaw_radians": -0.1696850641280645,
+      "scale": 1.6926495403936386
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-11",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1650.9044801865193,
+        1387.2754977950058,
+        0.0
+      ],
+      "yaw_radians": -0.9834891663035195,
+      "scale": 1.1702081919962628
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-12",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -587.762249452177,
+        1049.470513868968,
+        0.0
+      ],
+      "yaw_radians": -1.5015557674679294,
+      "scale": 1.6042684709301238
+    },
+    {
+      "id": "design-demo-landscape18-west-dining-13",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1496.405690830702,
+        695.8884534869554,
+        0.0
+      ],
+      "yaw_radians": -1.7240527605517095,
+      "scale": 1.300776061374312
+    },
+    {
+      "id": "design-demo-landscape18-west-middle-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -2897.003569673111,
+        1443.2823839369778,
+        0.0
+      ],
+      "yaw_radians": -0.8427550000374033,
+      "scale": 1.6081755305102472
+    },
+    {
+      "id": "design-demo-landscape18-west-middle-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -2414.124783181058,
+        136.69097293642352,
+        0.0
+      ],
+      "yaw_radians": 0.7543569660952243,
+      "scale": 1.669081642478189
+    },
+    {
+      "id": "design-demo-landscape18-west-middle-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -2186.785648422211,
+        837.2303215024792,
+        0.0
+      ],
+      "yaw_radians": -1.6195690150662159,
+      "scale": 1.7145310253298993
+    },
+    {
+      "id": "design-demo-landscape18-west-middle-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -2642.1690376531224,
+        1150.1259853509841,
+        0.0
+      ],
+      "yaw_radians": 1.374522087421573,
+      "scale": 1.6266824371512743
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1729.0574613752972,
+        -48.45386693563398,
+        6.193280450784355
+      ],
+      "yaw_radians": 0.12687145987335446,
+      "scale": 2.836568096023042
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1563.744490456179,
+        455.0222111776495,
+        0.0
+      ],
+      "yaw_radians": 0.25618846597351697,
+      "scale": 3.132600362014766
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1933.6634477912933,
+        96.32456662208818,
+        0.0
+      ],
+      "yaw_radians": -1.2843317236732374,
+      "scale": 2.431102408750408
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1303.7687459234007,
+        385.62154369462564,
+        0.0
+      ],
+      "yaw_radians": 2.6878421880707,
+      "scale": 3.214405811899591
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-4",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1927.3432487331852,
+        361.8226559661317,
+        0.0
+      ],
+      "yaw_radians": -0.9272231625778868,
+      "scale": 3.2322775030940605
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-5",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1354.5178115522822,
+        -100.76729322652768,
+        14.545212849164518
+      ],
+      "yaw_radians": -0.1628333955848107,
+      "scale": 3.1628276629030414
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-6",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1477.620722138072,
+        118.65380928712221,
+        0.0
+      ],
+      "yaw_radians": -1.6523903079950897,
+      "scale": 3.057111886980376
+    },
+    {
+      "id": "design-demo-landscape18-west-upper-7",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1966.4911278465813,
+        -178.48850746886984,
+        32.02472609624858
+      ],
+      "yaw_radians": 0.2584707018308432,
+      "scale": 3.413051858942988
+    },
+    {
+      "id": "design-demo-landscape18-north-upper-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        530.8253477172871,
+        -1892.0655985100605,
+        111.60893273217607
+      ],
+      "yaw_radians": 2.2250957949642176,
+      "scale": 2.3652085806936265
+    },
+    {
+      "id": "design-demo-landscape18-north-upper-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -824.8173404714737,
+        -687.5005366371447,
+        86.38388891560876
+      ],
+      "yaw_radians": -2.2818300635399673,
+      "scale": 2.8704513044989897
+    }
+  ],
+  "projected_comparisons": [
+    {
+      "page": 31,
+      "camera": {
+        "position_cm": [
+          1260.0,
+          163.0,
+          169.0
+        ],
+        "forward": [
+          -1.0,
+          4.371139e-08,
+          0.0
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "horizontal_field_of_view_degrees": 70.0,
+        "projection_offset": [
+          0,
+          0
+        ]
+      },
+      "source_camera_json_sha256": "a7daa791b4a44d9aa57c59d88d245d3c020b24d1d8ea9e1d93dc0bad43a48c64",
+      "window_normalized": [
+        0.393,
+        0.384,
+        0.6035,
+        0.448
+      ],
+      "note": "Reference West open band",
+      "source17": {
+        "intersecting_canopies": 0,
+        "box_coverage_upper_bound": 0.0,
+        "mean_box_overlap": 0.0,
+        "canopies": []
+      },
+      "candidate": {
+        "intersecting_canopies": 24,
+        "box_coverage_upper_bound": 1.0,
+        "mean_box_overlap": 10.312569444444444,
+        "canopies": [
+          {
+            "id": "design-demo-landscape18-west-bbq-0",
+            "bbox": [
+              0.2715219075550143,
+              0.22396315855597781,
+              0.49067926374264853,
+              0.49575275711419226
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-1",
+            "bbox": [
+              0.29319717184314686,
+              0.2838774223301588,
+              0.471144209851284,
+              0.4977294066575342
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-2",
+            "bbox": [
+              0.36625537034924194,
+              0.19859961727573855,
+              0.6034177417352162,
+              0.4958756676032362
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-3",
+            "bbox": [
+              0.48785807202099185,
+              0.3028028412647029,
+              0.6336138281666185,
+              0.4915271962619601
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-4",
+            "bbox": [
+              0.42067461861036803,
+              0.2810306141328734,
+              0.5724152479061194,
+              0.4917758825451025
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-5",
+            "bbox": [
+              0.42202622491981995,
+              0.30241914646992074,
+              0.5725586942130119,
+              0.490171920916828
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-6",
+            "bbox": [
+              0.330890925738193,
+              0.2412968930686688,
+              0.4766166548960526,
+              0.5149351619510796
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-7",
+            "bbox": [
+              0.43142332671159944,
+              0.23603383978710257,
+              0.618464203006157,
+              0.47948517721071304
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-8",
+            "bbox": [
+              0.41566944804434436,
+              0.14603645408583854,
+              0.6558080997885598,
+              0.47278944525655975
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-9",
+            "bbox": [
+              0.355027368142656,
+              0.33230159395070225,
+              0.45849964510159025,
+              0.5079057666168991
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-10",
+            "bbox": [
+              0.49580148393169265,
+              0.2650781003866898,
+              0.6164744404255621,
+              0.48724411278870516
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-11",
+            "bbox": [
+              0.4832302533731207,
+              0.16551239530868384,
+              0.689317141851633,
+              0.46676070988245544
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-5",
+            "bbox": [
+              0.16230144638536975,
+              0.14284765039248554,
+              0.43846580534891366,
+              0.47684562929701546
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-7",
+            "bbox": [
+              0.2731425347428976,
+              0.28732795286616286,
+              0.4375764710423731,
+              0.49473135179756045
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-9",
+            "bbox": [
+              0.2148472083195132,
+              0.23630827041482144,
+              0.40414197214168657,
+              0.4808139248429095
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-13",
+            "bbox": [
+              0.3049581463380686,
+              0.2712060203403669,
+              0.42072106940834164,
+              0.4897776300346262
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-middle-1",
+            "bbox": [
+              0.40411804710548693,
+              0.2733504083885741,
+              0.5668992327268985,
+              0.47608038903781996
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-middle-2",
+            "bbox": [
+              0.28745442121926595,
+              0.23486791147340685,
+              0.4208187865330668,
+              0.47073170254835117
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-0",
+            "bbox": [
+              0.32013027392864324,
+              -0.07790870172411801,
+              0.655898472248581,
+              0.405471856167405
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-1",
+            "bbox": [
+              0.1378706139147174,
+              -0.21902738209989991,
+              0.5530483985764744,
+              0.3913214316160767
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-2",
+            "bbox": [
+              0.3797074896615108,
+              0.0034211257826966546,
+              0.6126618223919508,
+              0.4325897924229056
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-3",
+            "bbox": [
+              0.28606298281352466,
+              -0.32797629426431385,
+              0.7208760680659332,
+              0.3864389224773562
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-4",
+            "bbox": [
+              0.20736405985345574,
+              -0.2812157692799995,
+              0.6073362693845785,
+              0.3963164493324708
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-6",
+            "bbox": [
+              0.38905472678376907,
+              -0.356086338375329,
+              0.7294227163285554,
+              0.3871770223853279
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "page": 31,
+      "camera": {
+        "position_cm": [
+          1260.0,
+          163.0,
+          169.0
+        ],
+        "forward": [
+          -1.0,
+          4.371139e-08,
+          0.0
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "horizontal_field_of_view_degrees": 70.0,
+        "projection_offset": [
+          0,
+          0
+        ]
+      },
+      "source_camera_json_sha256": "a7daa791b4a44d9aa57c59d88d245d3c020b24d1d8ea9e1d93dc0bad43a48c64",
+      "window_normalized": [
+        0.35,
+        0.02,
+        0.68,
+        0.186
+      ],
+      "note": "Reference above front roof",
+      "source17": {
+        "intersecting_canopies": 1,
+        "box_coverage_upper_bound": 0.21875,
+        "mean_box_overlap": 0.21875,
+        "canopies": [
+          {
+            "id": "design-demo-landscape16-north-1",
+            "bbox": [
+              0.6074960347915594,
+              -0.4639471164674841,
+              1.0917792802138206,
+              0.3575046828694777
+            ]
+          }
+        ]
+      },
+      "candidate": {
+        "intersecting_canopies": 13,
+        "box_coverage_upper_bound": 1.0,
+        "mean_box_overlap": 7.671458333333334,
+        "canopies": [
+          {
+            "id": "design-demo-landscape16-north-1",
+            "bbox": [
+              0.6074960347915594,
+              -0.4639471164674841,
+              1.0917792802138206,
+              0.3575046828694777
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-8",
+            "bbox": [
+              0.41566944804434436,
+              0.14603645408583854,
+              0.6558080997885598,
+              0.47278944525655975
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-11",
+            "bbox": [
+              0.4832302533731207,
+              0.16551239530868384,
+              0.689317141851633,
+              0.46676070988245544
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-5",
+            "bbox": [
+              0.16230144638536975,
+              0.14284765039248554,
+              0.43846580534891366,
+              0.47684562929701546
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-0",
+            "bbox": [
+              0.32013027392864324,
+              -0.07790870172411801,
+              0.655898472248581,
+              0.405471856167405
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-1",
+            "bbox": [
+              0.1378706139147174,
+              -0.21902738209989991,
+              0.5530483985764744,
+              0.3913214316160767
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-2",
+            "bbox": [
+              0.3797074896615108,
+              0.0034211257826966546,
+              0.6126618223919508,
+              0.4325897924229056
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-3",
+            "bbox": [
+              0.28606298281352466,
+              -0.32797629426431385,
+              0.7208760680659332,
+              0.3864389224773562
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-4",
+            "bbox": [
+              0.20736405985345574,
+              -0.2812157692799995,
+              0.6073362693845785,
+              0.3963164493324708
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-5",
+            "bbox": [
+              0.2956180385218983,
+              -0.3337962618650173,
+              0.7545189630906188,
+              0.37096399494987475
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-6",
+            "bbox": [
+              0.38905472678376907,
+              -0.356086338375329,
+              0.7294227163285554,
+              0.3871770223853279
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-7",
+            "bbox": [
+              0.31617684742822505,
+              -0.2006016229062415,
+              0.6840891495850394,
+              0.3802410831574473
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-north-upper-1",
+            "bbox": [
+              0.6022185315144303,
+              -0.791572767168774,
+              1.2108771175050541,
+              0.33795846394996415
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "page": 16,
+      "camera": {
+        "position_cm": [
+          962.0,
+          1320.0,
+          160.0
+        ],
+        "forward": [
+          -0.98557323,
+          -0.16924948,
+          0.0
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "horizontal_field_of_view_degrees": 87.17,
+        "projection_offset": [
+          0,
+          0
+        ]
+      },
+      "source_camera_json_sha256": "8cd9a01a01d180c76bffd63167e8a9603234981549807958cfa223e92de5bb19",
+      "window_normalized": [
+        0.38,
+        0.08,
+        0.66,
+        0.76
+      ],
+      "note": "Broad West glazing box band; mullions/furniture not modeled by coverage check",
+      "source17": {
+        "intersecting_canopies": 9,
+        "box_coverage_upper_bound": 0.619375,
+        "mean_box_overlap": 1.3580555555555556,
+        "canopies": [
+          {
+            "id": "design-demo-west-tree-0",
+            "bbox": [
+              0.28672128716844525,
+              -0.0228433042350622,
+              0.6169937705393579,
+              0.4480815710689547
+            ]
+          },
+          {
+            "id": "design-demo-west-tree-1",
+            "bbox": [
+              0.05097916133175473,
+              -0.30480425729409677,
+              0.4834443653033665,
+              0.435743244971675
+            ]
+          },
+          {
+            "id": "design-demo-west-tree-2",
+            "bbox": [
+              0.28411313727633875,
+              -0.061378914634474646,
+              0.5381448929774371,
+              0.4384094046746145
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-0",
+            "bbox": [
+              0.5055459642489488,
+              0.46051731629385306,
+              0.5923820714953781,
+              0.5724676268948395
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-1",
+            "bbox": [
+              0.3888715373905816,
+              0.4730773582783715,
+              0.48525424865592764,
+              0.5881890471372208
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-3",
+            "bbox": [
+              0.5036177251796703,
+              0.39721366574108247,
+              0.630943544826284,
+              0.5459092040570201
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-4",
+            "bbox": [
+              0.4370890712819576,
+              0.3729157243435884,
+              0.5272349962649177,
+              0.5394586422389063
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-5",
+            "bbox": [
+              0.30104857269274155,
+              0.39082487233156327,
+              0.4296199996247683,
+              0.5552422492952158
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-7",
+            "bbox": [
+              0.3264003108811322,
+              0.34152261380977555,
+              0.4766848719951486,
+              0.5198365930535529
+            ]
+          }
+        ]
+      },
+      "candidate": {
+        "intersecting_canopies": 46,
+        "box_coverage_upper_bound": 0.7088194444444444,
+        "mean_box_overlap": 6.821458333333333,
+        "canopies": [
+          {
+            "id": "design-demo-west-tree-0",
+            "bbox": [
+              0.28672128716844525,
+              -0.0228433042350622,
+              0.6169937705393579,
+              0.4480815710689547
+            ]
+          },
+          {
+            "id": "design-demo-west-tree-1",
+            "bbox": [
+              0.05097916133175473,
+              -0.30480425729409677,
+              0.4834443653033665,
+              0.435743244971675
+            ]
+          },
+          {
+            "id": "design-demo-west-tree-2",
+            "bbox": [
+              0.28411313727633875,
+              -0.061378914634474646,
+              0.5381448929774371,
+              0.4384094046746145
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-0",
+            "bbox": [
+              0.5055459642489488,
+              0.46051731629385306,
+              0.5923820714953781,
+              0.5724676268948395
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-1",
+            "bbox": [
+              0.3888715373905816,
+              0.4730773582783715,
+              0.48525424865592764,
+              0.5881890471372208
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-3",
+            "bbox": [
+              0.5036177251796703,
+              0.39721366574108247,
+              0.630943544826284,
+              0.5459092040570201
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-4",
+            "bbox": [
+              0.4370890712819576,
+              0.3729157243435884,
+              0.5272349962649177,
+              0.5394586422389063
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-5",
+            "bbox": [
+              0.30104857269274155,
+              0.39082487233156327,
+              0.4296199996247683,
+              0.5552422492952158
+            ]
+          },
+          {
+            "id": "design-demo-west-understory-7",
+            "bbox": [
+              0.3264003108811322,
+              0.34152261380977555,
+              0.4766848719951486,
+              0.5198365930535529
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-0",
+            "bbox": [
+              0.5632829603234953,
+              0.26481176808276286,
+              0.7317153726114641,
+              0.49267788568795834
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-1",
+            "bbox": [
+              0.5194090617402661,
+              0.32230806205424745,
+              0.6572150126790369,
+              0.49481473124255404
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-3",
+            "bbox": [
+              0.6171196803505542,
+              0.34676269403826265,
+              0.746991716316679,
+              0.4907317533237377
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-4",
+            "bbox": [
+              0.5762836244364564,
+              0.3247777005582235,
+              0.716041849315255,
+              0.4907635035039707
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-5",
+            "bbox": [
+              0.5649795636887363,
+              0.3435550773580235,
+              0.6621832770671425,
+              0.48993353062822387
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-6",
+            "bbox": [
+              0.6493475606007397,
+              0.27684155893102846,
+              0.8427551803119335,
+              0.5059674009162166
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-7",
+            "bbox": [
+              0.5985255075425943,
+              0.28684873415967327,
+              0.7681925963084641,
+              0.48141086693312796
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-8",
+            "bbox": [
+              0.6455882926816632,
+              0.21803614646083808,
+              0.794299649412431,
+              0.4759043804799932
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-9",
+            "bbox": [
+              0.5364690668190337,
+              0.3607411299042861,
+              0.6506012152356482,
+              0.5024074391093518
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-10",
+            "bbox": [
+              0.650811140960683,
+              0.31779090548129274,
+              0.77372901400859,
+              0.4871589901575336
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-bbq-11",
+            "bbox": [
+              0.6594553737435438,
+              0.2361027338222898,
+              0.856119002069869,
+              0.471493422279473
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-0",
+            "bbox": [
+              0.2198669099317483,
+              0.22297359933831246,
+              0.4054273284716326,
+              0.4926979101883585
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-1",
+            "bbox": [
+              0.28389263161290546,
+              0.16756677582611573,
+              0.4995160436363043,
+              0.470054903163829
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-2",
+            "bbox": [
+              0.19595768457462204,
+              0.20788438859860475,
+              0.4184508153889069,
+              0.4721034305807048
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-3",
+            "bbox": [
+              0.30910146141095673,
+              0.11527614275264608,
+              0.5268565988763226,
+              0.46654812000487744
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-4",
+            "bbox": [
+              0.35741693595950186,
+              0.30619905447960055,
+              0.4917900588633416,
+              0.48336261888380966
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-5",
+            "bbox": [
+              0.511566146506844,
+              0.2028388631969149,
+              0.720646951923598,
+              0.4764205370526554
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-6",
+            "bbox": [
+              0.26219513368493974,
+              0.3475592757032526,
+              0.39119084051536523,
+              0.49523287772454916
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-7",
+            "bbox": [
+              0.4992517987981832,
+              0.31995396310044943,
+              0.642196013780557,
+              0.4925097701238668
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-8",
+            "bbox": [
+              0.4424135689426175,
+              0.2177510880001451,
+              0.6276727241546785,
+              0.48510536998351644
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-9",
+            "bbox": [
+              0.4185371617225988,
+              0.2803495941166385,
+              0.5778736111728144,
+              0.4815007033474972
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-10",
+            "bbox": [
+              0.23283447669106855,
+              0.1880149161770588,
+              0.43737670469421175,
+              0.4665688464361027
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-11",
+            "bbox": [
+              0.3214472518570931,
+              0.3394577961236004,
+              0.4460527346661009,
+              0.4954468192150274
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-12",
+            "bbox": [
+              0.42373652731098677,
+              0.008665691098627415,
+              0.6427696614093054,
+              0.4600311751428195
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-dining-13",
+            "bbox": [
+              0.4960683005997509,
+              0.3085495652612139,
+              0.6216694729785865,
+              0.48889547541570993
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-middle-0",
+            "bbox": [
+              0.3195583915355198,
+              0.3349797493102471,
+              0.44010480328899015,
+              0.48205076469061925
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-middle-1",
+            "bbox": [
+              0.5060983452699106,
+              0.32305243102873893,
+              0.6331409156416203,
+              0.4794580833995002
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-middle-2",
+            "bbox": [
+              0.44884034490636865,
+              0.2805544934552097,
+              0.5610938806741762,
+              0.4746839661772541
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-middle-3",
+            "bbox": [
+              0.3854479165181206,
+              0.33401580522134544,
+              0.4751712329319811,
+              0.48149754986368865
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-0",
+            "bbox": [
+              0.5085864500197318,
+              0.0545408691089907,
+              0.7804496767778402,
+              0.4238500321514494
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-1",
+            "bbox": [
+              0.37493262605908995,
+              -0.06582495877822547,
+              0.703855025341586,
+              0.4089412801491879
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-2",
+            "bbox": [
+              0.5671186844838504,
+              0.11658676964727055,
+              0.7322840842387486,
+              0.4454405364085873
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-3",
+            "bbox": [
+              0.47409218661371966,
+              -0.1821116425554925,
+              0.8122201226091719,
+              0.4119296832397631
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-4",
+            "bbox": [
+              0.4221605820745664,
+              -0.13464682328106448,
+              0.686007927312326,
+              0.41718768628010605
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-5",
+            "bbox": [
+              0.5005991406023838,
+              -0.19617365464850323,
+              0.8818090149491107,
+              0.401199350227579
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-6",
+            "bbox": [
+              0.5500116251526143,
+              -0.2006728535295732,
+              0.9130684231202806,
+              0.41275443051348215
+            ]
+          },
+          {
+            "id": "design-demo-landscape18-west-upper-7",
+            "bbox": [
+              0.48892274343096537,
+              -0.023513869516816333,
+              0.788941150688502,
+              0.4038591722523289
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "limits": [
+    "Coverage uses actual cooked canopy bounding boxes, not rendered alpha-leaf silhouettes; it is an optimistic bound, not parity proof.",
+    "Reference31 rear roof-edge and island residuals remain; preserve actual savedcamera for isolated architecture comparison.",
+    "The new West/North nearlayer does not solve the separate South reservoir farbank crown/species mismatch visible in39.",
+    "191shared instances exceed151Source17budget; alpha ray cost/navigation timing require explicit review.",
+    "Existing11Westroots0 formerly sat2cm above native padZ-2; new portable ground supports their0 roots exactly.",
+    "Explicit adoption installs only this candidate and its derived plan; the default fixture retains Source17 forest."
+  ]
+}

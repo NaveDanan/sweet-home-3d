@@ -240,6 +240,26 @@ impl PlanSnapService {
         point_cm: Vec2,
         options: PlanSnappingOptions,
     ) -> Option<PlanSnap> {
+        Self::wall_endpoint_with_alignment_points(
+            home,
+            edited_wall_id,
+            opposite_cm,
+            point_cm,
+            &[],
+            options,
+        )
+    }
+
+    /// Resolves a wall point while also considering points from walls that
+    /// haven't been committed to `home` yet.
+    pub fn wall_endpoint_with_alignment_points(
+        home: &Home,
+        edited_wall_id: Option<&ObjectId>,
+        opposite_cm: Vec2,
+        point_cm: Vec2,
+        alignment_points_cm: &[Vec2],
+        options: PlanSnappingOptions,
+    ) -> Option<PlanSnap> {
         if !options.magnetism_enabled() && !options.alignment_activated {
             return None;
         }
@@ -251,7 +271,25 @@ impl PlanSnapService {
             return changed_snap(point_cm, angled, PlanSnapTarget::AngleAndLength, tolerance);
         }
 
-        let candidates = wall_endpoint_candidates(home, edited_wall_id);
+        let mut candidates = wall_endpoint_candidates(home, edited_wall_id);
+        candidates.extend(wall_alignment_candidates(home, edited_wall_id));
+        if opposite_cm != point_cm {
+            candidates.retain(|(candidate, _)| *candidate != opposite_cm);
+        }
+        candidates.extend(
+            alignment_points_cm
+                .iter()
+                .copied()
+                .map(|point| (point, PlanSnapTarget::AngleAndLength)),
+        );
+        if let Some((snapped, target)) = nearest_point(angled, &candidates, tolerance) {
+            return Some(concrete_snap(point_cm, snapped, target, tolerance));
+        }
+        if opposite_cm == point_cm
+            && let Some((snapped, target)) = align_axes(angled, &candidates, tolerance)
+        {
+            return Some(concrete_snap(point_cm, snapped, target, tolerance));
+        }
         if let Some((snapped, target)) =
             align_on_angle_ray(opposite_cm, angled, &candidates, tolerance)
         {
@@ -327,6 +365,7 @@ impl PlanSnapService {
         for candidate in flatten_furniture(&home.furniture) {
             if candidate.id == piece.id
                 || !candidate.visible
+                || !candidate.plan_visible()
                 || !same_level(home, candidate.level_id.as_ref())
                 || !footprint_contains(candidate, piece)
             {
@@ -549,6 +588,38 @@ fn wall_endpoint_candidates(
     points
 }
 
+fn wall_alignment_candidates(
+    home: &Home,
+    edited_wall_id: Option<&ObjectId>,
+) -> Vec<(Vec2, PlanSnapTarget)> {
+    let mut points = Vec::new();
+    for wall in &home.walls {
+        if edited_wall_id == Some(&wall.id) || !same_level(home, wall.level_id.as_ref()) {
+            continue;
+        }
+        let target = PlanSnapTarget::WallSide {
+            wall_id: wall.id.clone(),
+        };
+        points.extend([
+            (Vec2::new(wall.x_start, wall.y_start), target.clone()),
+            (Vec2::new(wall.x_end, wall.y_end), target.clone()),
+        ]);
+        let polygon = home.wall_plan_points(wall);
+        if polygon.len() >= 4 {
+            points.extend(
+                [
+                    polygon[0],
+                    polygon[polygon.len() / 2 - 1],
+                    polygon[polygon.len() / 2],
+                    polygon[polygon.len() - 1],
+                ]
+                .map(|point| (point, target.clone())),
+            );
+        }
+    }
+    points
+}
+
 fn room_corner_candidates(
     home: &Home,
     edited_room_id: Option<&ObjectId>,
@@ -614,6 +685,32 @@ fn nearest_point(
         }
     }
     best.map(|(_, point, target)| (point, target))
+}
+
+fn align_axes(
+    point: Vec2,
+    candidates: &[(Vec2, PlanSnapTarget)],
+    tolerance: f32,
+) -> Option<(Vec2, PlanSnapTarget)> {
+    let closest_x = candidates
+        .iter()
+        .filter(|(candidate, _)| (point.x - candidate.x).abs() < tolerance)
+        .min_by(|(a, _), (b, _)| (point.y - a.y).abs().total_cmp(&(point.y - b.y).abs()));
+    let closest_y = candidates
+        .iter()
+        .filter(|(candidate, _)| (point.y - candidate.y).abs() < tolerance)
+        .min_by(|(a, _), (b, _)| (point.x - a.x).abs().total_cmp(&(point.x - b.x).abs()));
+    let mut snapped = point;
+    let mut target = None;
+    if let Some((candidate, candidate_target)) = closest_x {
+        snapped.x = candidate.x;
+        target = Some(candidate_target.clone());
+    }
+    if let Some((candidate, candidate_target)) = closest_y {
+        snapped.y = candidate.y;
+        target = Some(candidate_target.clone());
+    }
+    (snapped != point).then(|| (snapped, target.expect("changed axis has a target")))
 }
 
 fn align_on_angle_ray(
@@ -687,6 +784,9 @@ fn find_piece<'a>(
 
 fn flatten_furniture(furniture: &[HomePieceOfFurniture]) -> Vec<&HomePieceOfFurniture> {
     fn push<'a>(piece: &'a HomePieceOfFurniture, flattened: &mut Vec<&'a HomePieceOfFurniture>) {
+        if !piece.plan_visible() {
+            return;
+        }
         flattened.push(piece);
         for child in &piece.children {
             push(child, flattened);
@@ -921,6 +1021,38 @@ mod tests {
     }
 
     #[test]
+    fn wall_creation_axis_snaps_to_wall_sides_and_prior_sequence_points() {
+        let mut home = Home::default();
+        home.walls.push(wall(
+            "wall",
+            Vec2::new(50.0, 0.0),
+            Vec2::new(50.0, 20.0),
+            10.0,
+        ));
+        let side = PlanSnapService::wall_endpoint_with_alignment_points(
+            &home,
+            None,
+            Vec2::new(54.0, 100.0),
+            Vec2::new(54.0, 100.0),
+            &[],
+            PlanSnappingOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(side.point_cm, Vec2::new(55.0, 100.0));
+
+        let sequence = PlanSnapService::wall_endpoint_with_alignment_points(
+            &Home::default(),
+            None,
+            Vec2::new(100.0, 100.0),
+            Vec2::new(1.0, 100.0),
+            &[Vec2::ZERO],
+            PlanSnappingOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(sequence.point_cm, Vec2::new(0.0, 100.0));
+    }
+
+    #[test]
     fn furniture_and_door_window_snap_to_straight_wall() {
         let mut home = Home::default();
         home.walls.push(wall(
@@ -981,6 +1113,27 @@ mod tests {
         .unwrap();
         assert!((open_door_snap.center_cm.y - 30.499_626).abs() < 1e-5);
         assert!((open_door_snap.depth_cm - 68.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn distant_scene_resources_do_not_supply_plan_elevation_snap_targets() {
+        let mut home = Home::default();
+        let piece = HomePieceOfFurniture::new("chair", "Chair", 20., 20., 30.);
+        let mut bank = HomePieceOfFurniture::new("bank", "Bank", 80000., 46500., 80.);
+        bank.set_plan_visible(false);
+        home.furniture.extend([piece, bank]);
+        let options = PlanSnappingOptions::default();
+        let requested = 80.5;
+        assert_eq!(
+            PlanSnapService::furniture_elevation_cm(&home, &"chair".into(), requested, options),
+            (PlanSnapService::length_cm(requested, options), None),
+        );
+        home.furniture[1].set_plan_visible(true);
+        let (elevation, target) = PlanSnapService::furniture_elevation_cm(
+            &home, &"chair".into(), requested, options,
+        );
+        assert_eq!(elevation, 80.);
+        assert!(matches!(target, Some(PlanSnapTarget::FurnitureTop { furniture_id }) if furniture_id == "bank"));
     }
 
     #[test]

@@ -1,0 +1,355 @@
+{
+  "asset": "tree_small_02",
+  "source_lod": 1,
+  "license": "CC0-1.0",
+  "authors": {
+    "Rico Cilliers": "All"
+  },
+  "asset_page": "https://polyhaven.com/a/tree_small_02",
+  "license_page": "https://polyhaven.com/license",
+  "units": "centimetres",
+  "up_axis": "Z",
+  "native_material_normals": "OpenGL; import with flip_green_channel=true for Unreal",
+  "wind": "none; static individual-leaf geometry supports cached RT and Nanite",
+  "source_files": [
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/blend/1k/tree_small_02/tree_small_02_1k.blend",
+      "md5": "d602d9e4df77457454ac427fd37d0b53",
+      "size": 63805841,
+      "include": {
+        "textures/tree_small_02_branch_diff_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_diff_1k.png",
+          "md5": "2da9ea379228636c4fda2fde9a11d760",
+          "size": 1277270
+        },
+        "textures/tree_small_02_branch_nor_gl_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_nor_gl_1k.png",
+          "md5": "4b6ae81428061986d42f205d03ec1989",
+          "size": 5754879
+        },
+        "textures/tree_small_02_branch_rough_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_rough_1k.png",
+          "md5": "6189ac57979c248f9eb362ca04c5619e",
+          "size": 421614
+        },
+        "textures/tree_small_02_diff_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/tree_small_02/tree_small_02_diff_1k.jpg",
+          "md5": "a7287a3f4e7f0d4577cb949b245f5b14",
+          "size": 863246
+        },
+        "textures/tree_small_02_leaves_alpha_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_alpha_1k.png",
+          "md5": "63199ba87a9e8928424bd8c3b8017bd0",
+          "size": 264711
+        },
+        "textures/tree_small_02_leaves_diff_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_diff_1k.png",
+          "md5": "2c667193084725e8553062ddbdc73c7d",
+          "size": 2338424
+        },
+        "textures/tree_small_02_leaves_nor_gl_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_nor_gl_1k.png",
+          "md5": "e81c5d7e7fc09af321e8c5ac5b4948f2",
+          "size": 4903387
+        },
+        "textures/tree_small_02_leaves_rough_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_rough_1k.png",
+          "md5": "49c08fb74ed781e9632b543b8e19c8cb",
+          "size": 1043665
+        },
+        "textures/tree_small_02_nor_gl_1k.exr": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/tree_small_02/tree_small_02_nor_gl_1k.exr",
+          "md5": "eccf7df1617a8d6d841dff98bf58dc3a",
+          "size": 2462999
+        },
+        "textures/tree_small_02_rough_1k.exr": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/tree_small_02/tree_small_02_rough_1k.exr",
+          "md5": "af3b33e4b262b8ac40a94ee5d93ce13e",
+          "size": 978557
+        }
+      },
+      "sha256": "af3fef6da3eb97057d9d4d3c4281c5944696b8d518715deddd8500482d30b1bd",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/tree_small_02_1k.blend"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_diff_1k.png",
+      "md5": "2da9ea379228636c4fda2fde9a11d760",
+      "size": 1277270,
+      "sha256": "a93ce54213c4a98cd01cb5c5f7ab46b77defcd66e1dd082e6912f6e60632e630",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_branch_diff_1k.png"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_nor_gl_1k.png",
+      "md5": "4b6ae81428061986d42f205d03ec1989",
+      "size": 5754879,
+      "sha256": "0338a1400391893fdf6c6cbd1c22a573d6ab2300ad771d4916184bf206e1a671",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_branch_nor_gl_1k.png"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_rough_1k.png",
+      "md5": "6189ac57979c248f9eb362ca04c5619e",
+      "size": 421614,
+      "sha256": "f285a54d141f30e39c7741e84a813c5cbccd9e9ee397af687176213f77d3e9a5",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_branch_rough_1k.png"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/tree_small_02/tree_small_02_diff_1k.jpg",
+      "md5": "a7287a3f4e7f0d4577cb949b245f5b14",
+      "size": 863246,
+      "sha256": "4e0093f407b3a1120a36de49a48ebe5a465a9a9b77e361c7a3e66866e115e404",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_diff_1k.jpg"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_alpha_1k.png",
+      "md5": "63199ba87a9e8928424bd8c3b8017bd0",
+      "size": 264711,
+      "sha256": "4f143e2dda8a6a572f427ac378b92255d21761e4611de0d26e21816c01aa533b",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_leaves_alpha_1k.png"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_diff_1k.png",
+      "md5": "2c667193084725e8553062ddbdc73c7d",
+      "size": 2338424,
+      "sha256": "d3fc48522c76aa1f91076c6b86f302669822ebe4e2acabd67d42c4d57eaa5ba0",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_leaves_diff_1k.png"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_nor_gl_1k.png",
+      "md5": "e81c5d7e7fc09af321e8c5ac5b4948f2",
+      "size": 4903387,
+      "sha256": "fa4ad390f2e68b745db8f568cad64c3272696c5e01312ae564795e37724d79b8",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_leaves_nor_gl_1k.png"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_rough_1k.png",
+      "md5": "49c08fb74ed781e9632b543b8e19c8cb",
+      "size": 1043665,
+      "sha256": "f005213467e38bcb355b00c9a6eb9896b8d810ee885d5c7fa308d9f3326ef602",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_leaves_rough_1k.png"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/tree_small_02/tree_small_02_nor_gl_1k.exr",
+      "md5": "eccf7df1617a8d6d841dff98bf58dc3a",
+      "size": 2462999,
+      "sha256": "cf999e30663267b55b6fab43ca97c1e96176bdc67268e6c25854d53f15267d64",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_nor_gl_1k.exr"
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/tree_small_02/tree_small_02_rough_1k.exr",
+      "md5": "af3b33e4b262b8ac40a94ee5d93ce13e",
+      "size": 978557,
+      "sha256": "1ed5ad24397c065beb2b2d3521470730f24e957cbd5fb323ad3f9b6d267b4585",
+      "path": ".scratch/design-demo-parity/vegetation-source/tree_small_02/textures/tree_small_02_rough_1k.exr"
+    }
+  ],
+  "materials": [
+    {
+      "name": "tree_small_02_branches",
+      "role": "branches",
+      "blend_mode": "opaque",
+      "two_sided": false,
+      "base_color": "tree_small_02_branch_diff_1k.png",
+      "normal_gl": "tree_small_02_branch_nor_gl_1k.png",
+      "roughness": "tree_small_02_branch_rough_1k.png"
+    },
+    {
+      "name": "tree_small_02_leaves",
+      "role": "leaves",
+      "blend_mode": "masked",
+      "two_sided": true,
+      "shading_model": "two_sided_foliage",
+      "opacity_mask_clip": 0.333,
+      "base_color": "tree_small_02_leaves_diff_1k.png",
+      "normal_gl": "tree_small_02_leaves_nor_gl_1k.png",
+      "roughness": "tree_small_02_leaves_rough_1k.png",
+      "opacity_mask": "tree_small_02_leaves_alpha_1k.png"
+    },
+    {
+      "name": "tree_small_02_trunk",
+      "role": "trunk",
+      "blend_mode": "opaque",
+      "two_sided": false,
+      "base_color": "tree_small_02_diff_1k.jpg",
+      "normal_gl": "tree_small_02_nor_gl_1k.png",
+      "roughness": "tree_small_02_rough_1k.png"
+    }
+  ],
+  "portable_materials": [
+    {
+      "name": "tree_small_02_branches",
+      "role": "branches",
+      "blend_mode": "opaque",
+      "two_sided": false,
+      "base_color": "tree_small_02_branch_diff_1k.png",
+      "normal_gl": "tree_small_02_branch_nor_gl_1k.png",
+      "roughness": "tree_small_02_branch_rough_1k.png"
+    },
+    {
+      "name": "tree_small_02_leaves",
+      "role": "leaves",
+      "blend_mode": "masked",
+      "two_sided": true,
+      "shading_model": "two_sided_foliage",
+      "opacity_mask_clip": 0.333,
+      "base_color": "tree_small_02_leaves_diff_masked_1k.png",
+      "normal_gl": "tree_small_02_leaves_nor_gl_1k.png",
+      "roughness": "tree_small_02_leaves_rough_1k.png"
+    },
+    {
+      "name": "tree_small_02_trunk",
+      "role": "trunk",
+      "blend_mode": "opaque",
+      "two_sided": false,
+      "base_color": "tree_small_02_diff_1k.jpg",
+      "normal_gl": "tree_small_02_nor_gl_1k.png",
+      "roughness": "tree_small_02_rough_1k.png"
+    }
+  ],
+  "meshes": {
+    "tree": {
+      "file": "tree_small_02_native.obj",
+      "object_count": 1,
+      "triangles": 495064,
+      "source_triangles": 495533,
+      "vertices": 612462,
+      "bounds_cm": {
+        "min": [
+          -131.0724139213562,
+          -290.96455574035645,
+          0.0
+        ],
+        "max": [
+          161.0710859298706,
+          138.30231428146362,
+          456.4037322998047
+        ]
+      },
+      "dimensions_cm": [
+        292.1434998512268,
+        429.26687002182007,
+        456.4037322998047
+      ],
+      "materials": [
+        "tree_small_02_branches",
+        "tree_small_02_leaves",
+        "tree_small_02_trunk"
+      ],
+      "units": "centimetres",
+      "up_axis": "Z",
+      "bounds_model_units": {
+        "min": [
+          -131.072418,
+          -290.964569,
+          0.0
+        ],
+        "max": [
+          161.071091,
+          138.302307,
+          456.403748
+        ]
+      },
+      "home_piece_size_cm": null,
+      "sha256": "428dfd2e39c0fc0d0fbe4a7593399807ab4c18c3253a22a9c98947a79c40b3aa"
+    },
+    "canopy": {
+      "file": "tree_small_02_canopy_native.obj",
+      "object_count": 1,
+      "triangles": 480919,
+      "source_triangles": 481388,
+      "vertices": 605326,
+      "bounds_cm": {
+        "min": [
+          -146.07174396514893,
+          -214.6334409713745,
+          -154.0595293045044
+        ],
+        "max": [
+          146.07174396514893,
+          214.6334409713745,
+          154.05950546264648
+        ]
+      },
+      "dimensions_cm": [
+        292.14348793029785,
+        429.266881942749,
+        308.1190347671509
+      ],
+      "materials": [
+        "tree_small_02_branches",
+        "tree_small_02_leaves"
+      ],
+      "units": "centimetres",
+      "up_axis": "Z",
+      "bounds_model_units": {
+        "min": [
+          -146.071747,
+          -214.633438,
+          -154.059525
+        ],
+        "max": [
+          146.071747,
+          214.633438,
+          154.059509
+        ]
+      },
+      "home_piece_size_cm": null,
+      "sha256": "fc79094fcb36afa141d485e92979a8985f716cc7356059e301df1c48b802755b",
+      "offset_from_root_cm": [
+        14.999336004257202,
+        -76.33112072944641,
+        302.34421491622925
+      ]
+    },
+    "portable": {
+      "file": "tree_small_02_portable.obj",
+      "object_count": 1,
+      "triangles": 881169,
+      "source_triangles": 882107,
+      "vertices": 612274,
+      "bounds_cm": {
+        "min": [
+          -146.07174396514893,
+          -214.6334409713745,
+          0.0
+        ],
+        "max": [
+          146.07174396514893,
+          214.6334409713745,
+          456.4037322998047
+        ]
+      },
+      "dimensions_cm": [
+        292.14348793029785,
+        429.266881942749,
+        456.4037322998047
+      ],
+      "materials": [
+        "tree_small_02_branches",
+        "tree_small_02_leaves",
+        "tree_small_02_trunk"
+      ],
+      "units": "metres",
+      "up_axis": "Y",
+      "bounds_model_units": {
+        "min": [
+          -1.460717,
+          0.0,
+          -2.146334
+        ],
+        "max": [
+          1.460717,
+          4.564037,
+          2.146334
+        ]
+      },
+      "home_piece_size_cm": {
+        "width": 292.1434,
+        "height": 456.4037,
+        "depth": 429.2668
+      },
+      "sha256": "45b3db841ae9f364fccc4ce280ef990a939ee6e74036a6f09c23e384e87b7f32",
+      "leaf_reverse_faces": true,
+      "leaf_simplification": null
+    }
+  }
+}

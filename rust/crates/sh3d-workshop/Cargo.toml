@@ -19,6 +19,7 @@ thiserror.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+sh3d-catalog = { path = "../sh3d-catalog" }
 # The bundle the workshop writes has to be readable by the application's own
 # model importer, so the pipeline test round-trips through it.
 sh3d-import = { path = "../sh3d-import" }

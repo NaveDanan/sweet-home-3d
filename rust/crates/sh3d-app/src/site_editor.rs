@@ -59,115 +59,124 @@ impl SweetHome3dApp {
         let mut apply = false;
         let mut cancel = false;
         let mut delete = false;
-        egui::Window::new("Define Site")
+        // Beside the plan rather than centered on it, so the boundary handles
+        // stay reachable while the dialog is open.
+        let position = ctx
+            .input(|input| input.viewport().inner_rect)
+            .map(|rect| rect.min + Vec2::new(30.0, 140.0));
+        let mut window = dialog_theme::window("Define Site")
+            .id(egui::Id::new("site_editor_dialog"))
             .open(&mut open)
-            .resizable(false)
-            .default_pos(Pos2::new(30.0, 140.0))
-            .show(ctx, |ui| {
-                ui.label("Set the real land dimensions. Drag the boundary handles in the plan.");
-                ui.label("House geometry stays in place while you move the Site.");
-                if self.home.environment.surroundings_preset() == "subron" {
-                    ui.label("The Road edge meets the subron sidewalk. Rotation changes the road-facing side.");
-                }
-                let mut width = editor.site.width / factor;
-                let mut depth = editor.site.depth / factor;
-                let mut x = (editor.site.x - editor.origin.x) / factor;
-                let mut y = (editor.site.y - editor.origin.y) / factor;
-                let mut angle = editor.site.angle.to_degrees();
-                egui::Grid::new("site-dimensions")
-                    .num_columns(2)
-                    .spacing([14.0, 10.0])
-                    .show(ui, |ui| {
-                        for (label, value) in [
-                            ("Width", &mut width),
-                            ("Depth", &mut depth),
-                            ("Center offset X", &mut x),
-                            ("Center offset Y", &mut y),
-                        ] {
-                            ui.label(label);
-                            ui.add(
-                                egui::DragValue::new(value)
-                                    .speed(1.0 / factor)
-                                    .suffix(format!(" {unit}")),
-                            );
-                            ui.end_row();
-                        }
-                        ui.label("Rotation");
-                        ui.add(egui::DragValue::new(&mut angle).speed(0.5).suffix("°"));
+            .resizable(false);
+        if let Some(position) = position {
+            window = window.current_pos(position);
+        }
+        window.show(ctx, |ui| {
+            dialog_theme::apply(ui);
+            ui.label("Set the real land dimensions. Drag the boundary handles in the plan.");
+            ui.label("House geometry stays in place while you move the Site.");
+            if self.home.environment.surroundings_preset() == "subron" {
+                ui.label("The Road edge meets the subron sidewalk. Rotation changes the road-facing side.");
+            }
+            let mut width = editor.site.width / factor;
+            let mut depth = editor.site.depth / factor;
+            let mut x = (editor.site.x - editor.origin.x) / factor;
+            let mut y = (editor.site.y - editor.origin.y) / factor;
+            let mut angle = editor.site.angle.to_degrees();
+            egui::Grid::new("site-dimensions")
+                .num_columns(2)
+                .spacing([14.0, 10.0])
+                .show(ui, |ui| {
+                    for (label, value) in [
+                        ("Width", &mut width),
+                        ("Depth", &mut depth),
+                        ("Center offset X", &mut x),
+                        ("Center offset Y", &mut y),
+                    ] {
+                        ui.label(label);
+                        ui.add(
+                            egui::DragValue::new(value)
+                                .speed(1.0 / factor)
+                                .suffix(format!(" {unit}")),
+                        );
                         ui.end_row();
-                    });
-                editor.site.width = width * factor;
-                editor.site.depth = depth * factor;
-                editor.site.x = editor.origin.x + x * factor;
-                editor.site.y = editor.origin.y + y * factor;
-                editor.site.angle = angle.to_radians();
-                ui.label("Offsets are measured from the center of the house plan bounds.");
-                let area = PlanMeasurementFormat::for_unit_system(self.plan_unit_system())
-                    .format_area_cm2(editor.site.area_cm2());
-                ui.label(format!("Site area: {area}"));
-                ui.checkbox(
-                    &mut editor.site.visible,
-                    "Show Site Boundary on plans and exports",
+                    }
+                    ui.label("Rotation");
+                    ui.add(egui::DragValue::new(&mut angle).speed(0.5).suffix("°"));
+                    ui.end_row();
+                });
+            editor.site.width = width * factor;
+            editor.site.depth = depth * factor;
+            editor.site.x = editor.origin.x + x * factor;
+            editor.site.y = editor.origin.y + y * factor;
+            editor.site.angle = angle.to_radians();
+            ui.label("Offsets are measured from the center of the house plan bounds.");
+            let area = PlanMeasurementFormat::for_unit_system(self.plan_unit_system())
+                .format_area_cm2(editor.site.area_cm2());
+            ui.label(format!("Site area: {area}"));
+            ui.checkbox(
+                &mut editor.site.visible,
+                "Show Site Boundary on plans and exports",
+            );
+            if ui.button("Fit around house").clicked() {
+                let id = editor.site.id.clone();
+                editor.site = Site::fitted(&self.home);
+                editor.site.id = id;
+                editor.warning.clear();
+            }
+            if let Some(error) = &editor.error {
+                ui.colored_label(Color32::RED, error);
+            }
+            if editor.site != before {
+                editor.warning.clear();
+            }
+            ui.separator();
+            if !editor.warning.is_empty() {
+                ui.label(
+                    "These objects will remain editable in the plan and disappear from 3D:",
                 );
-                if ui.button("Fit around house").clicked() {
-                    let id = editor.site.id.clone();
-                    editor.site = Site::fitted(&self.home);
-                    editor.site.id = id;
-                    editor.warning.clear();
-                }
-                if let Some(error) = &editor.error {
-                    ui.colored_label(Color32::RED, error);
-                }
-                if editor.site != before {
-                    editor.warning.clear();
-                }
-                ui.separator();
-                if !editor.warning.is_empty() {
-                    ui.label(
-                        "These objects will remain editable in the plan and disappear from 3D:",
-                    );
-                    egui::ScrollArea::vertical()
-                        .max_height(140.0)
-                        .show(ui, |ui| {
-                            for id in &editor.warning {
-                                let name = self
-                                    .home
-                                    .furniture
-                                    .iter()
-                                    .find(|p| &p.id == id)
-                                    .map(|p| p.name.as_str())
-                                    .or_else(|| {
-                                        self.home
-                                            .rooms
-                                            .iter()
-                                            .find(|r| &r.id == id)
-                                            .and_then(|r| r.name.as_deref())
-                                    })
-                                    .unwrap_or(id.as_str());
-                                ui.label(name);
-                            }
-                        });
-                    ui.horizontal(|ui| {
-                        apply = ui.button("Accept boundary").clicked();
-                        cancel = ui.button("Revert").clicked();
-                    });
-                } else {
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(editor.site.is_valid(), egui::Button::new("Apply"))
-                            .clicked()
-                        {
-                            editor.warning =
-                                SiteController::newly_off_site(&self.home, &editor.site);
-                            apply = editor.warning.is_empty();
-                        }
-                        cancel = ui.button("Cancel").clicked();
-                        if self.home.site.is_some() {
-                            delete = ui.button("Delete Site").clicked();
+                egui::ScrollArea::vertical()
+                    .max_height(140.0)
+                    .show(ui, |ui| {
+                        for id in &editor.warning {
+                            let name = self
+                                .home
+                                .furniture
+                                .iter()
+                                .find(|p| &p.id == id)
+                                .map(|p| p.name.as_str())
+                                .or_else(|| {
+                                    self.home
+                                        .rooms
+                                        .iter()
+                                        .find(|r| &r.id == id)
+                                        .and_then(|r| r.name.as_deref())
+                                })
+                                .unwrap_or(id.as_str());
+                            ui.label(name);
                         }
                     });
-                }
-            });
+                ui.horizontal(|ui| {
+                    apply = ui.button("Accept boundary").clicked();
+                    cancel = ui.button("Revert").clicked();
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(editor.site.is_valid(), egui::Button::new("Apply"))
+                        .clicked()
+                    {
+                        editor.warning =
+                            SiteController::newly_off_site(&self.home, &editor.site);
+                        apply = editor.warning.is_empty();
+                    }
+                    cancel = ui.button("Cancel").clicked();
+                    if self.home.site.is_some() {
+                        delete = ui.button("Delete Site").clicked();
+                    }
+                });
+            }
+        });
         if apply || delete {
             let site = if delete {
                 None

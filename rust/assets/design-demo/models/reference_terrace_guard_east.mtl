@@ -1,0 +1,27 @@
+newmtl terrace_clear_guard
+Ke 0 0 0
+Kd .89 .94 .95
+Ks .5 .5 .5
+Ni 1.5
+d .14
+illum 9
+Pr .025
+Pm 0
+
+newmtl terrace_dark_metal
+Ke 0 0 0
+Kd .16 .16 .15
+Ks .5 .5 .5
+d 1
+illum 3
+Pr .28
+Pm .98
+
+newmtl terrace_white_curb
+Ke 0 0 0
+Kd .82 .81 .79
+Ks .5 .5 .5
+d 1
+illum 2
+Pr .76
+Pm 0

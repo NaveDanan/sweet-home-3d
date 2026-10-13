@@ -64,6 +64,7 @@ pub struct TriangleGlb {
     external_files: bool,
     node_cycle: bool,
     texture: Option<Vec<u8>>,
+    texture_coordinates: bool,
 }
 
 impl Default for TriangleGlb {
@@ -80,11 +81,17 @@ impl Default for TriangleGlb {
             external_files: false,
             node_cycle: false,
             texture: None,
+            texture_coordinates: false,
         }
     }
 }
 
 impl TriangleGlb {
+    #[must_use]
+    pub fn with_texture_coordinates(mut self) -> Self {
+        self.texture_coordinates = true;
+        self
+    }
     #[must_use]
     pub fn with_translation(mut self, translation: [f32; 3]) -> Self {
         self.translation = Some(translation);
@@ -158,6 +165,13 @@ impl TriangleGlb {
         while binary.len() % 4 != 0 {
             binary.push(0);
         }
+        if self.texture_coordinates {
+            for uv in [[0.0_f32, 0.0], [1.0, 0.0], [0.0, 1.0]] {
+                for value in uv {
+                    binary.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
         if let Some(texture) = &self.texture {
             binary.extend_from_slice(texture);
             while binary.len() % 4 != 0 {
@@ -181,6 +195,9 @@ impl TriangleGlb {
             json!({ "buffer": 0, "byteOffset": 36, "byteLength": 36 }),
             json!({ "buffer": 0, "byteOffset": 72, "byteLength": 6 }),
         ];
+        if self.texture_coordinates {
+            buffer_views.push(json!({"buffer":0, "byteOffset":80, "byteLength":24}));
+        }
         let mut nodes = vec![{
             let mut node = json!({ "mesh": 0 });
             if let Some(translation) = self.translation {
@@ -215,12 +232,14 @@ impl TriangleGlb {
                     "mimeType": "image/png",
                 }));
             } else {
+                let view = buffer_views.len();
                 buffer_views.push(json!({
                     "buffer": 0,
-                    "byteOffset": 80,
+                    "byteOffset": if self.texture_coordinates { 104 } else { 80 },
                     "byteLength": texture.len(),
                 }));
-                images.push(json!({ "bufferView": 3, "mimeType": "image/png", "name": "albedo" }));
+                images
+                    .push(json!({ "bufferView": view, "mimeType": "image/png", "name": "albedo" }));
             }
             textures.push(json!({ "source": 0 }));
             physical["baseColorTexture"] = json!({ "index": 0 });
@@ -235,6 +254,9 @@ impl TriangleGlb {
         if let Some(mode) = self.mode {
             primitive["mode"] = json!(mode);
         }
+        if self.texture_coordinates {
+            primitive["attributes"]["TEXCOORD_0"] = json!(3);
+        }
 
         let mut buffer = json!({ "byteLength": self.binary().len() });
         if self.external_buffer {
@@ -246,7 +268,7 @@ impl TriangleGlb {
             buffer["uri"] = json!(uri);
         }
 
-        json!({
+        let mut document = json!({
             "asset": { "version": "2.0", "generator": "sh3d-workshop-test" },
             "scene": 0,
             "scenes": [{ "nodes": [0] }],
@@ -262,7 +284,13 @@ impl TriangleGlb {
             ],
             "bufferViews": buffer_views,
             "buffers": [buffer],
-        })
+        });
+        if self.texture_coordinates {
+            document["accessors"].as_array_mut().unwrap().push(json!({
+                "bufferView":3, "componentType":5126, "count":3, "type":"VEC2"
+            }));
+        }
+        document
     }
 
     /// Serializes the fixture as a GLB container.

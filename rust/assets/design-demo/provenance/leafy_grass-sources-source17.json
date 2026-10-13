@@ -1,0 +1,136 @@
+{
+  "asset": "leafy_grass",
+  "source_url": "https://polyhaven.com/a/leafy_grass",
+  "license": "CC0-1.0",
+  "primary_license_url": "https://polyhaven.com/license",
+  "authors": {
+    "Charlotte Baglioni": "All"
+  },
+  "dimensions_cm": [
+    200.0,
+    200.0
+  ],
+  "physical_repeat": "Full original tile; no cropped plank strips or recolored pixels",
+  "maps": [
+    {
+      "role": "Diffuse",
+      "file": "Diffuse.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leafy_grass/leafy_grass_diff_1k.jpg",
+      "bytes": 1195394,
+      "md5": "0dbc071e91d6905edfcfbe8eb785a1ab",
+      "sha256": "cfa40bc9d9417d1852db8753a8d5917f110c40101179f63543c382e39bc05e4a",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "sRGB",
+      "channel_percentiles_05_50_95": [
+        [
+          116.0,
+          101.0,
+          62.0
+        ],
+        [
+          149.0,
+          130.0,
+          87.0
+        ],
+        [
+          192.0,
+          167.0,
+          125.0
+        ]
+      ]
+    },
+    {
+      "role": "nor_gl",
+      "file": "nor_gl.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/leafy_grass/leafy_grass_nor_gl_1k.png",
+      "bytes": 6111876,
+      "md5": "a98f306f4dafb1e956d562b78503e174",
+      "sha256": "7cba8d8a3cbd14663fd974b73ecebcbb42e0cc258d912867e9dd67a5582ca4d9",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          66.0,
+          66.0,
+          197.0
+        ],
+        [
+          127.0,
+          128.0,
+          227.0
+        ],
+        [
+          189.0,
+          190.0,
+          251.0
+        ]
+      ]
+    },
+    {
+      "role": "Rough",
+      "file": "Rough.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/leafy_grass/leafy_grass_rough_1k.png",
+      "bytes": 2444449,
+      "md5": "5dff12e1e81532a92d074e63473ab127",
+      "sha256": "3b2e89d11950b1ea33731514eff86ed211f4e2e7af3b4be4a2deb6bb8a1cba84",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          168.0,
+          168.0,
+          168.0
+        ],
+        [
+          175.0,
+          175.0,
+          175.0
+        ],
+        [
+          180.0,
+          180.0,
+          180.0
+        ]
+      ]
+    },
+    {
+      "role": "AO",
+      "file": "AO.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/leafy_grass/leafy_grass_ao_1k.png",
+      "bytes": 2018347,
+      "md5": "30333f7caa6a2984bf3fcea54b0f95b1",
+      "sha256": "529ecd598fd16824cfc67bfb5891709a5b323e0f627ca6ddfb44fe8e166489d1",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "I;16",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        34036.0,
+        49342.0,
+        59938.0
+      ]
+    }
+  ],
+  "primary_responses": {
+    "info": "688286fad6d28b0c3649515077f1087a8112c02ab9080cd2964bdb96d43b607e",
+    "files": "705daf71157e399391d094d14cd9e932d5c337bb2c3044bb91823145162afc83"
+  }
+}

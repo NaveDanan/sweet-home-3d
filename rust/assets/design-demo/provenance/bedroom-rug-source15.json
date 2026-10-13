@@ -1,0 +1,13 @@
+{
+  "workspace_albedo": "rust/assets/design-demo/models/textures/bedroom-ivory-pile-base-v15.png",
+  "albedo_sha256": "fc80188a1332a84b9a45df4af7eeb0885db82bc110316aca799a936d47dc5448",
+  "generation_mode": "built-in image_gen edit",
+  "input_role": "CC0 Polar Fleece diffuse scan, ivory dye variant",
+  "input": "fabric-candidates/polar-fleece/polar_fleece_diff_2k.png",
+  "input_vendor_md5": "52e72e601ede9bd1646e76462f9adfb0",
+  "source_url": "https://polyhaven.com/a/polar_fleece",
+  "technical_maps": "Exact CC0 vendor OpenGL normal and roughness maps; no pixel edits",
+  "physical_tile_cm": [27.32870444699951, 27.149999141693115],
+  "prompt": "Edit this supplied Polar Fleece diffuse/albedo textile scan into a neutral warm ivory pile material for a luxury bedroom rug. This is an unlit PBR base-color texture, an orthographic full-bleed seamless square surface, representing a 27.3 by 27.15 cm physical tile. Preserve the exact fine irregular nap/fiber pattern, direction, texture density and small local tonal variations. Change only the dye color from beige/yellow to clean pale warm ivory, approximately sRGB RGB(231,227,217), with low contrast between fibers. Remove the strong orange/yellow coloration. Maintain even diffuse illumination without cast shadows, highlights, vignettes or borders. Do not add a weave grid, stripes, seams, motifs, objects, words or any perspective. Keep all pixels opaque. The output is a material map, not a photo of a room.",
+  "limitations": "Generated dye variant has a square1254px canvas; physical mapping retains the measured near-square tile aspect. Opposite-edge mean differences are1.48 and0.50 bytes. Exact source-pixel grain registration is not asserted. Native material comparison remains pending."
+}

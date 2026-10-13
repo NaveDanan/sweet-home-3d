@@ -1,5 +1,8 @@
 //! Project-owned Home Model fixtures for Live 3D Viewport acceptance tests.
 
+pub mod design_demo;
+pub mod terrain_example;
+
 use glam::Vec2;
 use sh3d_core::{
     CameraKind, DoorOrWindowData, FurnitureKind, Home, HomePieceOfFurniture, LightData,

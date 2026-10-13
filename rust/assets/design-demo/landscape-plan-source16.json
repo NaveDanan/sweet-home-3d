@@ -1,0 +1,1583 @@
+{
+  "version": 1,
+  "status": "scratch geometry candidate; native/material/render validation pending",
+  "coordinates": "plan-world cm XEast YSouth ZUp; tree position is physical root elevation",
+  "site_bounds_cm": [
+    0,
+    0,
+    1627.8,
+    2727.5
+  ],
+  "third_floor_z_cm": 660,
+  "water_z_cm": -100.0,
+  "shorelines": {
+    "near": [
+      [
+        -35000,
+        6000
+      ],
+      [
+        -18000,
+        5400
+      ],
+      [
+        -9000,
+        5100
+      ],
+      [
+        -3500,
+        4300
+      ],
+      [
+        0,
+        4300
+      ],
+      [
+        4500,
+        4600
+      ],
+      [
+        9500,
+        5300
+      ],
+      [
+        18000,
+        5300
+      ],
+      [
+        28000,
+        5500
+      ],
+      [
+        45000,
+        6500
+      ]
+    ],
+    "opposite": [
+      [
+        -35000,
+        21000
+      ],
+      [
+        -26000,
+        19500
+      ],
+      [
+        -18000,
+        17000
+      ],
+      [
+        -15000,
+        14500
+      ],
+      [
+        -12000,
+        11000
+      ],
+      [
+        -10000,
+        9000
+      ],
+      [
+        -7000,
+        8500
+      ],
+      [
+        -4500,
+        10500
+      ],
+      [
+        -3000,
+        13500
+      ],
+      [
+        0,
+        19500
+      ],
+      [
+        10000,
+        22000
+      ],
+      [
+        22000,
+        24000
+      ],
+      [
+        34000,
+        26000
+      ],
+      [
+        45000,
+        30000
+      ]
+    ]
+  },
+  "surroundings_vegetation_instances": [
+    {
+      "id": "design-demo-west-tree-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -420.0,
+        1040.0,
+        0.0
+      ],
+      "yaw_radians": 0.28,
+      "scale": 1.7114882
+    },
+    {
+      "id": "design-demo-west-tree-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -470.0,
+        1510.0,
+        0.0
+      ],
+      "yaw_radians": -0.46,
+      "scale": 1.882637
+    },
+    {
+      "id": "design-demo-west-tree-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -930.0,
+        1280.0,
+        0.0
+      ],
+      "yaw_radians": 1.2,
+      "scale": 2.2249348
+    },
+    {
+      "id": "design-demo-west-understory-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -260.0,
+        950.0,
+        0.0
+      ],
+      "yaw_radians": 0.35,
+      "scale": 0.46011892
+    },
+    {
+      "id": "design-demo-west-understory-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -220.0,
+        1240.0,
+        0.0
+      ],
+      "yaw_radians": -0.8,
+      "scale": 0.41629806
+    },
+    {
+      "id": "design-demo-west-understory-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -260.0,
+        1540.0,
+        0.0
+      ],
+      "yaw_radians": 0.9,
+      "scale": 0.50393975
+    },
+    {
+      "id": "design-demo-west-understory-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -420.0,
+        860.0,
+        0.0
+      ],
+      "yaw_radians": -0.2,
+      "scale": 0.65731275
+    },
+    {
+      "id": "design-demo-west-understory-4",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -390.0,
+        1130.0,
+        0.0
+      ],
+      "yaw_radians": 1.6,
+      "scale": 0.72304404
+    },
+    {
+      "id": "design-demo-west-understory-5",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -390.0,
+        1400.0,
+        0.0
+      ],
+      "yaw_radians": -1.1,
+      "scale": 0.6354023
+    },
+    {
+      "id": "design-demo-west-understory-6",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -470.0,
+        1740.0,
+        0.0
+      ],
+      "yaw_radians": 2.0,
+      "scale": 0.78877527
+    },
+    {
+      "id": "design-demo-west-understory-7",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -650.0,
+        1280.0,
+        0.0
+      ],
+      "yaw_radians": 0.65,
+      "scale": 0.876417
+    },
+    {
+      "id": "design-demo-landscape16-north-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1981.25,
+        -1714.8871061197428,
+        79.21745178372154
+      ],
+      "yaw_radians": -1.917056340685165,
+      "scale": 3.266049014178406
+    },
+    {
+      "id": "design-demo-landscape16-north-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -1343.75,
+        -805.1109748507581,
+        76.27706045839736
+      ],
+      "yaw_radians": -2.4916664567012394,
+      "scale": 3.0923697494236118
+    },
+    {
+      "id": "design-demo-landscape16-north-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -706.25,
+        -1963.8383333278794,
+        97.06130271649023
+      ],
+      "yaw_radians": 3.075956374030226,
+      "scale": 2.8117020528114853
+    },
+    {
+      "id": "design-demo-landscape16-north-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -68.75,
+        -2649.3875683632114,
+        105.12476005964172
+      ],
+      "yaw_radians": -2.9485826655975758,
+      "scale": 2.1833240611932228
+    },
+    {
+      "id": "design-demo-landscape16-north-4",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        568.75,
+        -1924.2708193306682,
+        111.78757296863395
+      ],
+      "yaw_radians": -2.869276355513229,
+      "scale": 2.9042308745080803
+    },
+    {
+      "id": "design-demo-landscape16-north-5",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        1206.25,
+        -2620.339149559977,
+        108.57098062797486
+      ],
+      "yaw_radians": 2.423569466967515,
+      "scale": 2.5336740484486104
+    },
+    {
+      "id": "design-demo-landscape16-north-6",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        1843.75,
+        -1240.01998382863,
+        137.60081680989086
+      ],
+      "yaw_radians": -2.4901795876459096,
+      "scale": 2.192466590058393
+    },
+    {
+      "id": "design-demo-landscape16-north-7",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        2481.25,
+        -2523.4042873463277,
+        114.05626343347828
+      ],
+      "yaw_radians": -0.7102243843362475,
+      "scale": 2.8104111902235984
+    },
+    {
+      "id": "design-demo-landscape16-east-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        2765.5208438671416,
+        -268.75,
+        41.73419977172499
+      ],
+      "yaw_radians": 3.1330476170368966,
+      "scale": 2.7376175629385484
+    },
+    {
+      "id": "design-demo-landscape16-east-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        2857.4643072445706,
+        193.75,
+        38.58430629176712
+      ],
+      "yaw_radians": -0.5114176423803567,
+      "scale": 2.4807869872128725
+    },
+    {
+      "id": "design-demo-landscape16-east-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        2861.7128707364577,
+        656.25,
+        39.25157135111752
+      ],
+      "yaw_radians": -1.4343271315050852,
+      "scale": 2.276329373397869
+    },
+    {
+      "id": "design-demo-landscape16-east-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        3408.7218685355874,
+        1118.75,
+        30.473251837387842
+      ],
+      "yaw_radians": -1.3110339766521115,
+      "scale": 2.34432446447955
+    },
+    {
+      "id": "design-demo-landscape16-promontory-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -14083.333333333334,
+        14367.817191580756,
+        -49.43173588774808
+      ],
+      "yaw_radians": 1.3659226847617365,
+      "scale": 2.025211465851222
+    },
+    {
+      "id": "design-demo-landscape16-promontory-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -13250.0,
+        13259.210503963728,
+        -52.07512923763238
+      ],
+      "yaw_radians": -3.0079497946413962,
+      "scale": 2.003742192643748
+    },
+    {
+      "id": "design-demo-landscape16-promontory-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -12416.666666666666,
+        11656.604447881937,
+        -73.7634690548077
+      ],
+      "yaw_radians": -1.5196742026140697,
+      "scale": 2.1268953052750836
+    },
+    {
+      "id": "design-demo-landscape16-promontory-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -11583.333333333332,
+        11853.668919723888,
+        -32.80225497084623
+      ],
+      "yaw_radians": -1.7842168949666128,
+      "scale": 1.9525038094925649
+    },
+    {
+      "id": "design-demo-landscape16-promontory-4",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -10750.0,
+        10252.503106391157,
+        -61.10161800574055
+      ],
+      "yaw_radians": -2.2785183478615556,
+      "scale": 1.9433881522240128
+    },
+    {
+      "id": "design-demo-landscape16-promontory-5",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -9916.666666666668,
+        9560.030914838273,
+        -58.37664931502636
+      ],
+      "yaw_radians": 2.3490674405022816,
+      "scale": 2.3646104681479136
+    },
+    {
+      "id": "design-demo-landscape16-promontory-6",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -9083.333333333334,
+        9946.29141641651,
+        -38.41076132658775
+      ],
+      "yaw_radians": 2.9641261430091825,
+      "scale": 2.0300709064810065
+    },
+    {
+      "id": "design-demo-landscape16-promontory-7",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -8250.0,
+        8939.891062314264,
+        -71.2267766206045
+      ],
+      "yaw_radians": -1.0137173337516727,
+      "scale": 2.48976592923948
+    },
+    {
+      "id": "design-demo-landscape16-promontory-8",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -7416.666666666666,
+        9548.799664411537,
+        -42.99992677350939
+      ],
+      "yaw_radians": -2.639071569979093,
+      "scale": 1.9100846588201625
+    },
+    {
+      "id": "design-demo-landscape16-promontory-9",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -6583.333333333334,
+        9524.580598539696,
+        -52.98546152057062
+      ],
+      "yaw_radians": 1.777838116971834,
+      "scale": 2.332181510946954
+    },
+    {
+      "id": "design-demo-landscape16-promontory-10",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -5750.0,
+        10323.957549518527,
+        -47.28281768854412
+      ],
+      "yaw_radians": -1.819043549345361,
+      "scale": 1.9186667762081904
+    },
+    {
+      "id": "design-demo-landscape16-promontory-11",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -4916.666666666666,
+        10742.571291661554,
+        -58.65968422100216
+      ],
+      "yaw_radians": 0.8852644807933592,
+      "scale": 2.2388872692304402
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -27729.166666666668,
+        20272.919175397703,
+        -58.564730720750276
+      ],
+      "yaw_radians": 3.107000028006418,
+      "scale": 3.010559017697243
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -27187.5,
+        20755.156608542235,
+        -33.51899521320385
+      ],
+      "yaw_radians": 2.80480286957107,
+      "scale": 2.368023518479568
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -26645.833333333332,
+        20164.905256122136,
+        -56.53809397880747
+      ],
+      "yaw_radians": 1.1088584186810122,
+      "scale": 2.9105521371695424
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -26104.166666666668,
+        20703.789392933395,
+        -30.190134104257815
+      ],
+      "yaw_radians": 2.019709771982808,
+      "scale": 2.812058108807536
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-4",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -25562.5,
+        20596.6384175363,
+        -29.7643181441901
+      ],
+      "yaw_radians": 1.8822343142920221,
+      "scale": 2.1857972041285416
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-5",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -25020.833333333332,
+        20701.5016352725,
+        -20.211264572727536
+      ],
+      "yaw_radians": -2.5192565233783397,
+      "scale": 3.010873748088531
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-6",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -24479.166666666668,
+        19172.643119724096,
+        -74.52852994947955
+      ],
+      "yaw_radians": -1.286984467752381,
+      "scale": 2.2128119280878256
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-7",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -23937.5,
+        20058.201414615458,
+        -35.761501742551864
+      ],
+      "yaw_radians": -1.6913679746396806,
+      "scale": 2.6066942114124365
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-8",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -23395.833333333332,
+        19725.72961013798,
+        -44.007120455557846
+      ],
+      "yaw_radians": -3.0275978576555294,
+      "scale": 2.373407080130837
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-9",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -22854.166666666668,
+        18782.63307204223,
+        -71.451845968633
+      ],
+      "yaw_radians": -2.7759896440017755,
+      "scale": 3.0021039703338155
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-10",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -22312.5,
+        19980.378992678485,
+        -26.885300730393237
+      ],
+      "yaw_radians": 1.7463431951719164,
+      "scale": 2.799546138668816
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-11",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -21770.833333333332,
+        18892.88766267715,
+        -58.08388180098883
+      ],
+      "yaw_radians": 1.3103736162423516,
+      "scale": 2.9308796226742304
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-12",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -21229.166666666664,
+        18969.203001097096,
+        -51.619737523345535
+      ],
+      "yaw_radians": 2.6063589615192697,
+      "scale": 2.6188749317482567
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-13",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -20687.5,
+        18844.79213354153,
+        -51.12146519944417
+      ],
+      "yaw_radians": -0.08017460308979496,
+      "scale": 2.23480105895674
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-14",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -20145.833333333336,
+        17871.30939595125,
+        -74.40766919744483
+      ],
+      "yaw_radians": -2.2142798824176864,
+      "scale": 2.3738682729643967
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-15",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -19604.166666666664,
+        18665.358960556732,
+        -48.23475340009731
+      ],
+      "yaw_radians": 3.041038893942452,
+      "scale": 3.1460673703281974
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-16",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -19062.5,
+        18716.598860302678,
+        -42.9069403175343
+      ],
+      "yaw_radians": 2.3766429830366373,
+      "scale": 2.8147852954903403
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-17",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -18520.833333333336,
+        17686.833946151295,
+        -66.14847654378879
+      ],
+      "yaw_radians": -2.0744519642174852,
+      "scale": 2.6889595809132834
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-18",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -17979.166666666664,
+        18344.69987770064,
+        -43.98134319835856
+      ],
+      "yaw_radians": 2.2661411505504345,
+      "scale": 2.17995242774243
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-19",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -17437.5,
+        18031.471988753277,
+        -39.843246878251755
+      ],
+      "yaw_radians": -0.5922811263041061,
+      "scale": 2.1264381840953908
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-20",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -16895.833333333336,
+        16306.581577845875,
+        -73.65253992987304
+      ],
+      "yaw_radians": 1.644478127276182,
+      "scale": 2.765009491002746
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-21",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -16354.166666666666,
+        16105.694169830189,
+        -66.48634533910034
+      ],
+      "yaw_radians": -1.2626862314921394,
+      "scale": 2.123570630581894
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-22",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -15812.5,
+        15322.891394779099,
+        -75.59265529035119
+      ],
+      "yaw_radians": -3.0647946482784465,
+      "scale": 2.8445195608724934
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-23",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -15270.833333333334,
+        16302.867335001982,
+        -32.98884570701555
+      ],
+      "yaw_radians": 2.150558857093566,
+      "scale": 2.149141891998743
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-24",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        18822.916666666668,
+        24548.880548313038,
+        -33.49325256636937
+      ],
+      "yaw_radians": -0.7105625057672365,
+      "scale": 2.7081633944176517
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-25",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        19468.75,
+        25042.46300206355,
+        -18.01565088664302
+      ],
+      "yaw_radians": 2.2112749788184356,
+      "scale": 2.4220022713635565
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-26",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        20114.583333333332,
+        25349.86643076406,
+        -11.11479718986464
+      ],
+      "yaw_radians": 1.7965493569553885,
+      "scale": 2.6787928384339965
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-27",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        20760.416666666668,
+        24100.073319280033,
+        -67.42447037406254
+      ],
+      "yaw_radians": -2.292027648905689,
+      "scale": 2.282132080057762
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-28",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        21406.25,
+        25056.03253237528,
+        -33.39729455089565
+      ],
+      "yaw_radians": 0.9452597635409754,
+      "scale": 3.034683861122253
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-29",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        22052.083333333332,
+        24179.71593285498,
+        -73.33775619612824
+      ],
+      "yaw_radians": 2.5469167397308476,
+      "scale": 2.7102318233139413
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-30",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        22697.916666666664,
+        25773.068171092396,
+        -16.741225579839817
+      ],
+      "yaw_radians": -0.8186819281551756,
+      "scale": 3.105814092300331
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-31",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        23343.75,
+        24827.69492009158,
+        -57.72653018478436
+      ],
+      "yaw_radians": -0.240673073948646,
+      "scale": 2.7864127133955505
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-32",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        23989.583333333336,
+        25172.409959925826,
+        -49.33149150715125
+      ],
+      "yaw_radians": -2.6421532312012728,
+      "scale": 2.4504107790521767
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-33",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        24635.416666666664,
+        26035.482511145536,
+        -23.00735876061865
+      ],
+      "yaw_radians": 0.6259186479119476,
+      "scale": 2.6275102284846956
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-34",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        25281.25,
+        25492.777908746786,
+        -47.24745110710043
+      ],
+      "yaw_radians": 2.4198777075275046,
+      "scale": 2.552940252300797
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-35",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        25927.083333333336,
+        24968.27913223717,
+        -69.36713436923466
+      ],
+      "yaw_radians": -2.309919054417173,
+      "scale": 2.1680699450636163
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-36",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        26572.916666666668,
+        24913.679470415915,
+        -74.99960622109947
+      ],
+      "yaw_radians": -1.0866228206843278,
+      "scale": 2.2803229713384097
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-37",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        27218.75,
+        25568.344082592757,
+        -57.09836220950045
+      ],
+      "yaw_radians": -2.7989629324490166,
+      "scale": 3.1122746432301494
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-38",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        27864.583333333332,
+        26472.144749020743,
+        -30.569921679478828
+      ],
+      "yaw_radians": -0.2611779122936939,
+      "scale": 2.5080791994365144
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-39",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        28510.416666666668,
+        25548.74243584536,
+        -65.04737374769492
+      ],
+      "yaw_radians": 2.433443452650679,
+      "scale": 2.8770877073815697
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-40",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        29156.25,
+        26816.23100150634,
+        -26.126778634016805
+      ],
+      "yaw_radians": 1.0614085196273209,
+      "scale": 2.7311020593969277
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-41",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        29802.083333333332,
+        26146.27793876772,
+        -52.607598599435725
+      ],
+      "yaw_radians": 0.5777933506302206,
+      "scale": 2.4718660587491126
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-42",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        30447.916666666668,
+        26812.752829182293,
+        -33.56400285119899
+      ],
+      "yaw_radians": 1.3239913843724063,
+      "scale": 2.1919503478644913
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-43",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        31093.75,
+        26108.392747060625,
+        -60.47817481952998
+      ],
+      "yaw_radians": 0.836791001993439,
+      "scale": 2.4192865972871886
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-44",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        31739.583333333332,
+        27133.633384850167,
+        -28.724545015424912
+      ],
+      "yaw_radians": -2.178719905586288,
+      "scale": 2.9008395500210047
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-45",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        32385.416666666668,
+        26206.445295513782,
+        -63.7090875453574
+      ],
+      "yaw_radians": -0.838725177557802,
+      "scale": 3.103323564310827
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-46",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        33031.25,
+        26810.378660330563,
+        -46.662297154859736
+      ],
+      "yaw_radians": 0.9250217154638802,
+      "scale": 2.357496455688869
+    },
+    {
+      "id": "design-demo-landscape16-far-bank-47",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        33677.08333333333,
+        27189.03429700844,
+        -36.602961091519155
+      ],
+      "yaw_radians": 0.6522918318440549,
+      "scale": 3.0462582070096142
+    }
+  ],
+  "hedge_instances": [
+    {
+      "id": "design-demo-landscape16-north-hedge-0",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        690,
+        -10,
+        0.0
+      ],
+      "height_cm": 266.1983330686564,
+      "dimensions_cm": [
+        180.89665298604055,
+        181.64221485285464,
+        266.1983330686564
+      ],
+      "yaw_radians": -0.18044250441146387,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-north-hedge-1",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        815,
+        -10,
+        0.0
+      ],
+      "height_cm": 299.20668157133525,
+      "dimensions_cm": [
+        203.32767160249207,
+        204.1656824551672,
+        299.20668157133525
+      ],
+      "yaw_radians": -0.07735237308437862,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-north-hedge-2",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        940,
+        -10,
+        0.0
+      ],
+      "height_cm": 274.11198926943996,
+      "dimensions_cm": [
+        186.2744249018202,
+        187.04215114593282,
+        274.11198926943996
+      ],
+      "yaw_radians": 0.10846793140405797,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-north-hedge-3",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1065,
+        -10,
+        0.0
+      ],
+      "height_cm": 333.23143122854424,
+      "dimensions_cm": [
+        226.4493916400461,
+        227.38269819040607,
+        333.23143122854424
+      ],
+      "yaw_radians": -0.2424565233003377,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-north-hedge-4",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1190,
+        -10,
+        0.0
+      ],
+      "height_cm": 280.13978122917246,
+      "dimensions_cm": [
+        190.37064660930378,
+        191.15525534766218,
+        280.13978122917246
+      ],
+      "yaw_radians": 0.25291829615089473,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-east-hedge-0",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1720,
+        20,
+        0.0
+      ],
+      "height_cm": 273.23130443172664,
+      "dimensions_cm": [
+        185.67595030717726,
+        186.44120995045088,
+        273.23130443172664
+      ],
+      "yaw_radians": -0.2858671026530802,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-east-hedge-1",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1720,
+        125,
+        0.0
+      ],
+      "height_cm": 342.81858427656755,
+      "dimensions_cm": [
+        232.9643982445579,
+        233.92455626179793,
+        342.81858427656755
+      ],
+      "yaw_radians": -0.11496966137793455,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-east-hedge-2",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1720,
+        230,
+        0.0
+      ],
+      "height_cm": 295.42955185840054,
+      "dimensions_cm": [
+        200.76090074751536,
+        201.58833270644797,
+        295.42955185840054
+      ],
+      "yaw_radians": 0.23718582836119112,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-east-hedge-3",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1720,
+        335,
+        0.0
+      ],
+      "height_cm": 313.75471072806295,
+      "dimensions_cm": [
+        213.2138709323602,
+        214.09262755399465,
+        313.75471072806295
+      ],
+      "yaw_radians": 0.1600508714970013,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-east-hedge-4",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1720,
+        440,
+        0.0
+      ],
+      "height_cm": 340.978274456427,
+      "dimensions_cm": [
+        231.71380481264902,
+        232.66880853455888,
+        340.978274456427
+      ],
+      "yaw_radians": -0.2892861922350092,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-east-hedge-5",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1720,
+        545,
+        0.0
+      ],
+      "height_cm": 316.61008643528316,
+      "dimensions_cm": [
+        215.15425839647168,
+        216.04101228547506,
+        316.61008643528316
+      ],
+      "yaw_radians": -0.12590290503742166,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-east-hedge-6",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1720,
+        650,
+        0.0
+      ],
+      "height_cm": 327.581164688573,
+      "dimensions_cm": [
+        222.60971956630627,
+        223.5272009865049,
+        327.581164688573
+      ],
+      "yaw_radians": 0.03004389327021112,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-east-hedge-7",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1720,
+        755,
+        0.0
+      ],
+      "height_cm": 288.6674641122397,
+      "dimensions_cm": [
+        196.16568399173303,
+        196.97417685850277,
+        288.6674641122397
+      ],
+      "yaw_radians": -0.2470385660625164,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    },
+    {
+      "id": "design-demo-landscape16-east-hedge-8",
+      "source_model": "rust/assets/design-demo/models/foliage_shrub.obj",
+      "resource_key": "reference-lance-leaf-hedge-pending-native-import",
+      "position_cm": [
+        1720,
+        860,
+        0.0
+      ],
+      "height_cm": 328.9766529733438,
+      "dimensions_cm": [
+        223.55803189075334,
+        224.47942176086116,
+        328.9766529733438
+      ],
+      "yaw_radians": 0.12045302211162867,
+      "provenance": "Existing original geometric lance-leaf/bamboo mesh,111360triangles; species/density inferred."
+    }
+  ],
+  "budgets": {
+    "new_forest_instances": 72,
+    "existing_west_instances": 11,
+    "total_broadleaf_instances": 83,
+    "hedge_instances": 14,
+    "tree_shared_fallback_triangles": 495064,
+    "hedge_source_triangles": 111360,
+    "caveat": "Counts are bounded prototype budgets, not measured real-time or final density acceptance."
+  },
+  "material_limits": "CC0 grass/soil maps at measured repeat and explicit thin-water PBR intent are staged at export. Native optical capture, depth absorption and shoreline wetness remain unverified.",
+  "integration": "Models carry explicit world center/base/size. Off-site geometry needs reference-surroundings projection; no source Home or generic terrain mutation.",
+  "model_instances": [
+    {
+      "id": "reference_south_near_land",
+      "model": "D:\\pythonprojects\\sweet-home-3d\\.scratch\\design-demo-parity\\landscape-16-prototype\\models\\reference_south_near_land.obj",
+      "triangles": 2912,
+      "relative_model": "reference_south_near_land.obj",
+      "position_plan_cm": [
+        5000.0,
+        4613.75,
+        -180.0
+      ],
+      "dimensions_cm": [
+        80000.0,
+        3772.5,
+        180.0
+      ],
+      "home_position_xy_cm": [
+        5000.0,
+        4613.75
+      ],
+      "home_elevation_cm": -180.0,
+      "home_dimensions_cm": {
+        "width": 80000.0,
+        "depth": 3772.5,
+        "height": 180.0
+      },
+      "angle_radians": 0,
+      "source_up": "Y",
+      "source_units": "metres",
+      "sha256": "b508860d9eeb3f6dafdd4180a2bf2021e17f143899004113d26ed29bd4de3dcb",
+      "material": "reference_bank_ground"
+    },
+    {
+      "id": "reference_south_water",
+      "model": "D:\\pythonprojects\\sweet-home-3d\\.scratch\\design-demo-parity\\landscape-16-prototype\\models\\reference_south_water.obj",
+      "triangles": 8096,
+      "relative_model": "reference_south_water.obj",
+      "position_plan_cm": [
+        5000.0,
+        17150.0,
+        -105.0
+      ],
+      "dimensions_cm": [
+        80000.0,
+        25700.0,
+        5.0
+      ],
+      "home_position_xy_cm": [
+        5000.0,
+        17150.0
+      ],
+      "home_elevation_cm": -105.0,
+      "home_dimensions_cm": {
+        "width": 80000.0,
+        "depth": 25700.0,
+        "height": 5.0
+      },
+      "angle_radians": 0,
+      "source_up": "Y",
+      "source_units": "metres",
+      "sha256": "215709462946004ca2addabce5205f30c5fcef2668ef670f269d4f6616cf3f4f",
+      "material": "reference_water"
+    },
+    {
+      "id": "reference_opposite_bank",
+      "model": "D:\\pythonprojects\\sweet-home-3d\\.scratch\\design-demo-parity\\landscape-16-prototype\\models\\reference_opposite_bank.obj",
+      "triangles": 8096,
+      "relative_model": "reference_opposite_bank.obj",
+      "position_plan_cm": [
+        5000.0,
+        31750.0,
+        -180.0
+      ],
+      "dimensions_cm": [
+        80000.0,
+        46500.0,
+        1049.8166275897395
+      ],
+      "home_position_xy_cm": [
+        5000.0,
+        31750.0
+      ],
+      "home_elevation_cm": -180.0,
+      "home_dimensions_cm": {
+        "width": 80000.0,
+        "depth": 46500.0,
+        "height": 1049.8166275897395
+      },
+      "angle_radians": 0,
+      "source_up": "Y",
+      "source_units": "metres",
+      "sha256": "b80f930adf26a25c0c45b3f25bb74b896e4be04420ab2fde9aca8365714faaaf",
+      "material": "reference_bank_ground"
+    },
+    {
+      "id": "reference_north_forest_ground",
+      "model": "D:\\pythonprojects\\sweet-home-3d\\.scratch\\design-demo-parity\\landscape-16-prototype\\models\\reference_north_forest_ground.obj",
+      "triangles": 880,
+      "relative_model": "reference_north_forest_ground.obj",
+      "position_plan_cm": [
+        200.0,
+        -2375.0,
+        -53.859040827870615
+      ],
+      "dimensions_cm": [
+        6400.0,
+        4250.0,
+        221.01783575836083
+      ],
+      "home_position_xy_cm": [
+        200.0,
+        -2375.0
+      ],
+      "home_elevation_cm": -53.859040827870615,
+      "home_dimensions_cm": {
+        "width": 6400.0,
+        "depth": 4250.0,
+        "height": 221.01783575836083
+      },
+      "angle_radians": 0,
+      "source_up": "Y",
+      "source_units": "metres",
+      "sha256": "a0a0d26ad939912b4d359aa8109b81b342d11bb25f7d72e06c6c9b86b1a0e18b",
+      "material": "reference_bank_ground"
+    },
+    {
+      "id": "reference_east_forest_ground",
+      "model": "D:\\pythonprojects\\sweet-home-3d\\.scratch\\design-demo-parity\\landscape-16-prototype\\models\\reference_east_forest_ground.obj",
+      "triangles": 392,
+      "relative_model": "reference_east_forest_ground.obj",
+      "position_plan_cm": [
+        2825.0,
+        500.0,
+        -84.12380380733632
+      ],
+      "dimensions_cm": [
+        1950.0,
+        2600.0,
+        153.7844375920434
+      ],
+      "home_position_xy_cm": [
+        2825.0,
+        500.0
+      ],
+      "home_elevation_cm": -84.12380380733632,
+      "home_dimensions_cm": {
+        "width": 1950.0,
+        "depth": 2600.0,
+        "height": 153.7844375920434
+      },
+      "angle_radians": 0,
+      "source_up": "Y",
+      "source_units": "metres",
+      "sha256": "81710ead1f82370e7c5b61040e3d5d33a58bc50a3c24db780ea861f6513331de",
+      "material": "reference_bank_ground"
+    }
+  ],
+  "material_contract": {
+    "ground_tile_cm": [
+      250.99999904632568,
+      250.99999904632568
+    ],
+    "ground_uv": "World-plan cm / measured tile cm on each triangle dominant plane",
+    "ground_source_info": "provenance/grass-ground-info.json",
+    "ground_source_files": "provenance/grass-ground-files.json",
+    "dimension_units_source": "https://github.com/Poly-Haven/Public-API/blob/master/swagger.yml",
+    "grass_license_source": "https://polyhaven.com/license",
+    "textures": [
+      {
+        "role": "Diffuse",
+        "path": "textures/grass-ground-diffuse-1k.jpg",
+        "bytes": 876584,
+        "sha256": "a79cc5ed65af0f80261b39a383b64a8c5272c5144d724deb43dbc29f0e4cd19b",
+        "md5": "299047258586c762735b7284d3c662c3",
+        "pixels": [
+          1024,
+          1024
+        ],
+        "source": "https://polyhaven.com/a/grass_ground",
+        "download": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grass_ground/grass_ground_diff_1k.jpg",
+        "license": "CC0-1.0",
+        "authors": {
+          "Charlotte Baglioni": "All"
+        },
+        "color_space": "sRGB",
+        "unchanged_vendor_bytes": true
+      },
+      {
+        "role": "nor_gl",
+        "path": "textures/grass-ground-normal-gl-1k.jpg",
+        "bytes": 1310516,
+        "sha256": "7000e2ccd479bb7b66dcdf4faef7b47554324566886314ca620cbf03e274e826",
+        "md5": "d518c5b2af6f2c0297bc807b351f511f",
+        "pixels": [
+          1024,
+          1024
+        ],
+        "source": "https://polyhaven.com/a/grass_ground",
+        "download": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grass_ground/grass_ground_nor_gl_1k.jpg",
+        "license": "CC0-1.0",
+        "authors": {
+          "Charlotte Baglioni": "All"
+        },
+        "color_space": "Linear OpenGL normal",
+        "unchanged_vendor_bytes": true
+      },
+      {
+        "role": "Rough",
+        "path": "textures/grass-ground-rough-1k.png",
+        "bytes": 1648048,
+        "sha256": "3f9d83af217765364d96fbffcbf384e57c0e9f7b88c9150d4c8657b2c5ef2f13",
+        "md5": "7dc49108560aaf4cc506756875d61ac3",
+        "pixels": [
+          1024,
+          1024
+        ],
+        "source": "https://polyhaven.com/a/grass_ground",
+        "download": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/grass_ground/grass_ground_rough_1k.png",
+        "license": "CC0-1.0",
+        "authors": {
+          "Charlotte Baglioni": "All"
+        },
+        "color_space": "Linear scalar",
+        "unchanged_vendor_bytes": true
+      },
+      {
+        "role": "water normal",
+        "path": "textures/calm-lake-normal-gl-1k.png",
+        "sha256": "655ab4eafac947192fe5e7b1e3a1b5b5d16005806a4071c88ac0c0a96125dc11",
+        "bytes": 277581,
+        "pixels": [
+          1024,
+          1024
+        ],
+        "color_space": "Linear OpenGL normal",
+        "physical_repeat_cm": [
+          3200,
+          3200
+        ],
+        "generator": "Analytic original periodic physical wave slopes; no backdrop pixels",
+        "waves": [
+          {
+            "cycles_xy": [
+              50,
+              19
+            ],
+            "height_amplitude_m": 0.0015,
+            "wavelength_m": 0.5982614915765433
+          },
+          {
+            "cycles_xy": [
+              22,
+              -34
+            ],
+            "height_amplitude_m": 0.001,
+            "wavelength_m": 0.7901836773196717
+          },
+          {
+            "cycles_xy": [
+              9,
+              6
+            ],
+            "height_amplitude_m": 0.0018,
+            "wavelength_m": 2.958401046534555
+          }
+        ],
+        "max_normal_tilt_degrees": 1.2746625297641552,
+        "convention": "Runtime native decoder flips green exactly once; preserve GL source bytes",
+        "limitations": "Static calm first candidate. No flow animation, depth absorption, caustics or displacement."
+      }
+    ],
+    "water": {
+      "illumination_model": 9,
+      "opacity": 0.45,
+      "roughness": 0.055,
+      "metallic": 0,
+      "diffuse_linear": [
+        0.4,
+        0.54,
+        0.5
+      ],
+      "specular": 0.5,
+      "source_ior": 1.333,
+      "optical_intent": "Explicit illum9/d.45 selects ThinTranslucent; no material-name heuristic",
+      "geometric_closure": "Only top has optical material. Bottom/sides are zero-opacity closure for positive Home dimensions.",
+      "native_limits": "ThinTranslucent tint/reflection family; Ni is imported but not propagated to UnrealMaterial. No claim of SingleLayerWater/depth absorption or IOR refraction."
+    }
+  }
+}

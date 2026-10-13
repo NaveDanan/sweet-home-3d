@@ -6,6 +6,7 @@
 
 use eframe::egui::{self, Align, Color32, Layout, Rect, Vec2};
 use sh3d_command::{EditValue, FurnitureHorizontalRotation, FurnitureModification, FurniturePaint};
+use sh3d_core::finishes::{self, Finish, FinishMaps, Surface};
 use sh3d_core::{
     FurnitureKind, Home, HomeMaterial, HomePieceOfFurniture, HomeTexture, ObjectId, Sash,
 };
@@ -44,7 +45,7 @@ const SIZE_SPINNER_WIDTH: f32 = 101.0;
 /// out as a two-column grid so the swatch buttons line up.
 const PAINT_LABEL_WIDTH: f32 = 90.0;
 /// Swatch shown for a texture whose image is not loaded in this dialog.
-const TEXTURE_SWATCH_FALLBACK: Color32 = Color32::WHITE;
+pub(crate) const TEXTURE_SWATCH_FALLBACK: Color32 = Color32::WHITE;
 /// Java's texture chooser is a two-column dialog: a tall list on the left and
 /// the chosen texture with its transform on the right.
 const TEXTURE_LIST_WIDTH: f32 = 248.0;
@@ -98,7 +99,7 @@ impl MaterialsPreviewModel {
 
 /// A stable colour derived from a texture name, so the swatch of the paint
 /// panel differs per texture until the real thumbnail is available.
-fn texture_swatch_color(texture: &HomeTexture) -> Color32 {
+pub(crate) fn texture_swatch_color(texture: &HomeTexture) -> Color32 {
     if texture.name.is_empty() {
         return TEXTURE_SWATCH_FALLBACK;
     }
@@ -988,8 +989,8 @@ fn show_materials_list(
         }
     }
     let frame = egui::Frame::new()
-        .fill(theme::FIELD_BACKGROUND)
-        .stroke(egui::Stroke::new(1.0, theme::FIELD_BORDER))
+        .fill(theme::palette().field_background)
+        .stroke(egui::Stroke::new(1.0, theme::palette().field_border))
         .inner_margin(egui::Margin::same(1));
     let mut clicked_row = false;
     let frame_response = frame.show(ui, |ui| {
@@ -1058,7 +1059,7 @@ fn show_materials_list(
         ui.painter().rect_stroke(
             frame_response.response.rect,
             0.0,
-            egui::Stroke::new(2.0, Color32::from_rgb(0, 100, 210)),
+            egui::Stroke::new(2.0, theme::palette().field_focus_border),
             egui::StrokeKind::Inside,
         );
     }
@@ -1078,11 +1079,11 @@ fn material_list_row(
         painter.rect_stroke(
             rect,
             3.0,
-            egui::Stroke::new(2.0, Color32::from_rgb(0, 100, 210)),
+            egui::Stroke::new(2.0, theme::palette().field_focus_border),
             egui::StrokeKind::Inside,
         );
     }
-    let foreground = theme::TEXT;
+    let foreground = theme::palette().text;
     let swatch = egui::Rect::from_min_size(
         egui::Pos2::new(
             rect.left() + 4.0,
@@ -1211,7 +1212,7 @@ fn furniture_fieldset_insets<R>(
 ) -> R {
     ui.add_space(2.0);
     let inner = egui::Frame::NONE
-        .stroke(egui::Stroke::new(1.0, theme::FIELDSET_BORDER))
+        .stroke(egui::Stroke::new(1.0, theme::palette().fieldset_border))
         .inner_margin(egui::Margin {
             left: 6,
             right: 6,
@@ -1226,7 +1227,7 @@ fn furniture_fieldset_insets<R>(
     let text = ui.painter().layout_no_wrap(
         legend.into(),
         egui::FontId::proportional(theme::FONT_SIZE),
-        theme::TITLE_TEXT,
+        theme::palette().title_text,
     );
     let origin = rect.min + Vec2::new(6.0, -5.0);
     ui.painter().rect_filled(
@@ -1237,7 +1238,8 @@ fn furniture_fieldset_insets<R>(
         0.0,
         ui.visuals().panel_fill,
     );
-    ui.painter().galley(origin, text, theme::TITLE_TEXT);
+    ui.painter()
+        .galley(origin, text, theme::palette().title_text);
     inner.inner
 }
 
@@ -1311,6 +1313,8 @@ pub enum FurniturePaintChoice {
     Color,
     Texture,
     ModelMaterials,
+    /// A PBR finish picked from the Materials & Finishes window.
+    Finish,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1337,32 +1341,33 @@ enum PaintSnapshot {
     Color(u32),
     Texture(HomeTexture),
     ModelMaterials(Vec<HomeMaterial>),
+    Finish(Finish, FinishMaps),
 }
 
 #[derive(Debug, Clone)]
-struct FurnitureColorDialogState {
+pub(crate) struct FurnitureColorDialogState {
     chooser: ColorChooserState,
 }
 
 impl FurnitureColorDialogState {
-    fn new(color: u32) -> Self {
+    pub(crate) fn new(color: u32) -> Self {
         Self {
             chooser: ColorChooserState::new(color),
         }
     }
 
-    fn color(&self) -> u32 {
+    pub(crate) fn color(&self) -> u32 {
         self.chooser.color
     }
 }
 
 #[derive(Debug, Clone)]
-struct FurnitureTextureDialogState {
-    selected: Option<HomeTexture>,
+pub(crate) struct FurnitureTextureDialogState {
+    pub(crate) selected: Option<HomeTexture>,
     empty_transform: [f32; 4],
-    scroll_to_selection: bool,
-    search: String,
-    catalog_request: Option<TextureCatalogRequest>,
+    pub(crate) scroll_to_selection: bool,
+    pub(crate) search: String,
+    pub(crate) catalog_request: Option<TextureCatalogRequest>,
     confirm_delete: bool,
 }
 
@@ -1373,8 +1378,28 @@ pub enum TextureCatalogRequest {
     Delete(HomeTexture),
 }
 
+/// Label of the radio button that opens the Materials & Finishes picker.
+pub const FINISH_RADIO_LABEL: &str = "3D Texture:";
+
+/// Asks the host to open the Materials & Finishes window as a picker for one
+/// surface of a property dialog. The result comes back through the dialog's
+/// `set_finish` / `cancel_finish_pick`.
+#[derive(Debug, Clone)]
+pub struct FinishPickRequest {
+    /// Human readable surface, shown in the picker footer.
+    pub label: String,
+    /// The finish currently assigned to the surface, if any.
+    pub current: Option<(Finish, FinishMaps)>,
+}
+
+/// Swatch shown next to the "3D Texture" radio: the finish base map when
+/// present, otherwise the empty texture fallback.
+pub(crate) fn finish_swatch_texture(finish: Option<&(Finish, FinishMaps)>) -> Option<HomeTexture> {
+    finish.and_then(|(finish, maps)| maps.get("base").map(|base| finish.texture(base.clone())))
+}
+
 impl FurnitureTextureDialogState {
-    fn new(texture: Option<HomeTexture>) -> Self {
+    pub(crate) fn new(texture: Option<HomeTexture>) -> Self {
         Self {
             selected: texture,
             empty_transform: [0.0, 0.0, 0.0, 1.0],
@@ -1621,6 +1646,11 @@ pub struct HomeFurnitureDialogState {
     pub color: u32,
     pub texture: Option<HomeTexture>,
     pub model_materials: Vec<HomeMaterial>,
+    /// Finish shown by the "3D Texture" row, applied when that radio is chosen.
+    pub finish: Option<(Finish, FinishMaps)>,
+    finish_pick_request: Option<FinishPickRequest>,
+    /// The Materials & Finishes picker is open for this dialog.
+    finish_pick_pending: bool,
     pub shininess: MixedValue<FurnitureShininessChoice>,
     pub light_power_percent: Option<MixedValue<f32>>,
     pub level_id: MixedValue<Option<ObjectId>>,
@@ -1755,7 +1785,13 @@ impl HomeFurnitureDialogState {
             .map(|piece| paint_snapshot(piece))
             .collect::<Vec<_>>();
         let paint_snapshot = MixedValue::from_values(paint_snapshots.iter()).expect("nonempty");
-        let (paint, color, texture, model_materials) = paint_state(paint_snapshot);
+        let PaintState {
+            paint,
+            color,
+            texture,
+            model_materials,
+            finish,
+        } = paint_state(paint_snapshot);
         let shininess_values = paint_pieces
             .iter()
             .map(|piece| match piece.shininess {
@@ -1849,6 +1885,9 @@ impl HomeFurnitureDialogState {
             color,
             texture,
             model_materials,
+            finish,
+            finish_pick_request: None,
+            finish_pick_pending: false,
             shininess,
             light_power_percent,
             level_id,
@@ -1893,6 +1932,40 @@ impl HomeFurnitureDialogState {
             .and_then(|materials| materials.texture_dialog.as_mut())
             .or(self.texture_dialog.as_mut());
         dialog.and_then(|dialog| dialog.catalog_request.take())
+    }
+
+    /// Request to open the Materials & Finishes picker for the selected pieces.
+    pub fn take_finish_pick_request(&mut self) -> Option<FinishPickRequest> {
+        self.finish_pick_request.take()
+    }
+
+    /// Whether the dialog waits for a finish from the Materials & Finishes
+    /// picker, which keeps its own controls disabled meanwhile.
+    pub fn finish_pick_pending(&self) -> bool {
+        self.finish_pick_pending
+    }
+
+    fn open_finish_picker(&mut self) {
+        self.finish_pick_request = Some(FinishPickRequest {
+            label: if self.selection_count == 1 {
+                "Furniture".to_owned()
+            } else {
+                format!("{} pieces of furniture", self.selection_count)
+            },
+            current: self.finish.clone(),
+        });
+        self.finish_pick_pending = true;
+    }
+
+    /// Result of the Materials & Finishes picker.
+    pub fn set_finish(&mut self, finish: Finish, maps: FinishMaps) {
+        self.finish = Some((finish, maps));
+        self.paint.set(FurniturePaintChoice::Finish);
+        self.finish_pick_pending = false;
+    }
+
+    pub fn cancel_finish_pick(&mut self) {
+        self.finish_pick_pending = false;
     }
 
     pub fn add_imported_texture(&mut self, texture: HomeTexture) {
@@ -2156,6 +2229,13 @@ impl HomeFurnitureDialogState {
                     }
                     FurniturePaint::ModelMaterials(self.model_materials.clone())
                 }
+                FurniturePaintChoice::Finish => {
+                    let (finish, maps) = self
+                        .finish
+                        .clone()
+                        .ok_or_else(|| "choose a 3D texture before applying".to_owned())?;
+                    FurniturePaint::Finished(finish, maps)
+                }
             })
         } else {
             EditValue::Keep
@@ -2413,6 +2493,7 @@ impl HomeFurnitureDialogState {
                             && self.color_dialog.is_none()
                             && self.texture_dialog.is_none()
                             && self.materials_dialog.is_none()
+                            && !self.finish_pick_pending
                             && ui.input(|input| input.key_pressed(egui::Key::Enter))
                         {
                             action = HomeFurnitureDialogAction::Ok;
@@ -2463,6 +2544,7 @@ impl HomeFurnitureDialogState {
         if self.show_color_dialog(ctx, strings)
             || self.show_texture_dialog(ctx, strings)
             || self.show_materials_dialog(ctx, strings)
+            || self.finish_pick_pending
         {
             return HomeFurnitureDialogAction::None;
         }
@@ -2493,7 +2575,12 @@ impl HomeFurnitureDialogState {
                 let width = (ui.available_width() - 145.0).max(120.0);
                 let hint = "";
                 let response = theme::text_field_hinted(ui, width, &mut self.name.value, hint);
-                crate::text_completion::complete(ui, &response, &mut self.name.value, crate::text_completion::NAME);
+                crate::text_completion::complete(
+                    ui,
+                    &response,
+                    &mut self.name.value,
+                    crate::text_completion::NAME,
+                );
                 if self.focus_name {
                     response.request_focus();
                     if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), response.id) {
@@ -2535,7 +2622,12 @@ impl HomeFurnitureDialogState {
                     (ui.available_width() - 144.0).max(110.0)
                 };
                 let response = theme::text_field(ui, width, &mut self.description.value);
-                crate::text_completion::complete(ui, &response, &mut self.description.value, crate::text_completion::DESCRIPTION);
+                crate::text_completion::complete(
+                    ui,
+                    &response,
+                    &mut self.description.value,
+                    crate::text_completion::DESCRIPTION,
+                );
                 if response.changed() {
                     self.description.mixed = false;
                     self.description.edited = true;
@@ -2623,7 +2715,7 @@ impl HomeFurnitureDialogState {
                     strings,
                     strings.text(HOME_FURNITURE_PANEL, "elevationLabel.text"),
                     &mut self.elevation,
-                    0.0..=maximum_elevation,
+                    -maximum_elevation..=maximum_elevation,
                     LOCATION_SPINNER_WIDTH,
                 );
                 if !self.horizontal_rotation_editable {
@@ -2996,6 +3088,40 @@ impl HomeFurnitureDialogState {
                         self.open_texture_dialog();
                     }
                     ui.add_space(5.0);
+                    let finish_texture = finish_swatch_texture(self.finish.as_ref());
+                    let finish_swatch = finish_texture
+                        .as_ref()
+                        .map_or(TEXTURE_SWATCH_FALLBACK, texture_swatch_color);
+                    let finish_image = finish_texture.as_ref().and_then(|texture| {
+                        self.texture_images
+                            .texture(ui.ctx(), &texture.image)
+                            .map(egui::TextureHandle::id)
+                    });
+                    let finish_pending = self.finish_pick_pending;
+                    let open_finish = ui
+                        .add_enabled_ui(!finish_pending, |ui| {
+                            self.paint_row(
+                                ui,
+                                FINISH_RADIO_LABEL,
+                                choice == Some(FurniturePaintChoice::Finish),
+                                FurniturePaintChoice::Finish,
+                                |ui| {
+                                    theme::texture_preview_sized(
+                                        ui,
+                                        button_width,
+                                        finish_swatch,
+                                        finish_image,
+                                        Vec2::new(12.0, 12.0),
+                                    )
+                                    .clicked()
+                                },
+                            )
+                        })
+                        .inner;
+                    if open_finish {
+                        self.open_finish_picker();
+                    }
+                    ui.add_space(5.0);
                     let materials_available = !self.model_materials.is_empty();
                     let open_materials = ui
                         .add_enabled_ui(materials_available, |ui| {
@@ -3201,7 +3327,7 @@ impl HomeFurnitureDialogState {
                                     let text = ui.painter().layout_no_wrap(
                                         material.name.clone(),
                                         egui::FontId::proportional(theme::FONT_SIZE),
-                                        theme::TEXT,
+                                        theme::palette().text,
                                     );
                                     width.max(text.size().x + MATERIAL_SWATCH_SIZE + 18.0)
                                 },
@@ -3492,38 +3618,38 @@ fn material_shininess_slider(ui: &mut egui::Ui, value: &mut f32) -> egui::Respon
     let y = rect.top() + 8.0;
     ui.painter().line_segment(
         [egui::pos2(left, y), egui::pos2(right, y)],
-        egui::Stroke::new(6.0, Color32::from_gray(222)),
+        egui::Stroke::new(6.0, theme::palette().control_background),
     );
     for tick in 0..=8 {
         let x = egui::lerp(left..=right, tick as f32 / 8.0);
         ui.painter().line_segment(
             [egui::pos2(x, y + 12.0), egui::pos2(x, y + 19.0)],
-            egui::Stroke::new(0.6, Color32::from_gray(160)),
+            egui::Stroke::new(0.6, theme::palette().control_border),
         );
     }
     let center = egui::pos2(egui::lerp(left..=right, *value / 128.0), y);
     ui.painter().line_segment(
         [egui::pos2(left, y), center],
-        egui::Stroke::new(6.0, Color32::from_rgb(0, 128, 255)),
+        egui::Stroke::new(6.0, theme::palette().accent),
     );
     ui.painter()
-        .circle_filled(center, 6.5, Color32::from_gray(240));
+        .circle_filled(center, 6.5, theme::palette().button_background);
     ui.painter().circle_stroke(
         center,
         6.5,
-        egui::Stroke::new(1.2, Color32::from_rgb(0, 160, 255)),
+        egui::Stroke::new(1.2, theme::palette().accent_hovered),
     );
     response
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PickerAction {
+pub(crate) enum PickerAction {
     None,
     Ok,
     Cancel,
 }
 
-fn show_color_picker(
+pub(crate) fn show_color_picker(
     ctx: &egui::Context,
     id: &'static str,
     title: &str,
@@ -3550,7 +3676,7 @@ fn show_color_picker(
     action
 }
 
-fn show_texture_picker(
+pub(crate) fn show_texture_picker(
     ctx: &egui::Context,
     id: &'static str,
     title: &str,
@@ -3605,7 +3731,7 @@ fn show_texture_picker(
                         ui.painter().hline(
                             ui.max_rect().x_range(),
                             separator_y,
-                            egui::Stroke::new(1.0, theme::FIELDSET_BORDER),
+                            egui::Stroke::new(1.0, theme::palette().fieldset_border),
                         );
                         ui.add_space(8.0);
                         // Java enables Modify/Delete only for user-imported textures.
@@ -3759,11 +3885,12 @@ fn texture_list(
         Vec2::new(TEXTURE_LIST_WIDTH, TEXTURE_LIST_HEIGHT),
         egui::Sense::hover(),
     );
-    ui.painter().rect_filled(outer, 0.0, Color32::WHITE);
+    ui.painter()
+        .rect_filled(outer, 0.0, theme::palette().field_background);
     ui.painter().rect_stroke(
         outer,
         0.0,
-        egui::Stroke::new(1.0, theme::FIELD_FOCUS_BORDER),
+        egui::Stroke::new(1.0, theme::palette().field_focus_border),
         egui::StrokeKind::Inside,
     );
 
@@ -3829,7 +3956,7 @@ fn texture_row(
     let text = ui.painter().layout_no_wrap(
         label.to_owned(),
         egui::FontId::proportional(theme::FONT_SIZE),
-        theme::TEXT,
+        theme::palette().text,
     );
     if selected {
         let highlight = Rect::from_min_max(
@@ -3840,11 +3967,11 @@ fn texture_row(
             ),
         );
         ui.painter()
-            .rect_filled(highlight, 2.0, Color32::from_gray(220));
+            .rect_filled(highlight, 2.0, theme::palette().control_background);
         ui.painter().rect_stroke(
             highlight,
             2.0,
-            egui::Stroke::new(2.0, theme::FIELD_FOCUS_BORDER),
+            egui::Stroke::new(2.0, theme::palette().field_focus_border),
             egui::StrokeKind::Inside,
         );
     }
@@ -3852,7 +3979,7 @@ fn texture_row(
     ui.painter().galley(
         egui::pos2(swatch.right() + 4.0, rect.center().y - text.size().y / 2.0),
         text,
-        theme::TEXT,
+        theme::palette().text,
     );
     response
 }
@@ -3896,7 +4023,8 @@ fn chosen_texture_preview(
     images: &mut TextureImageCache,
 ) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(TEXTURE_PREVIEW_SIZE), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, Color32::from_gray(240));
+    ui.painter()
+        .rect_filled(rect, 0.0, theme::palette().faint_background);
 
     if let Some(texture) = texture {
         let handle = images.texture(ui.ctx(), &texture.image).cloned();
@@ -4192,6 +4320,12 @@ fn horizontal_rotation_state(
 fn paint_snapshot(piece: &HomePieceOfFurniture) -> PaintSnapshot {
     if let Some(color) = piece.color {
         PaintSnapshot::Color(color)
+    } else if let Some((finish, maps)) = piece
+        .texture
+        .as_ref()
+        .and_then(|_| finishes::read(piece, Surface::Furniture))
+    {
+        PaintSnapshot::Finish(finish, maps)
     } else if let Some(texture) = piece.texture.as_ref() {
         PaintSnapshot::Texture(texture.clone())
     } else if !piece.materials.is_empty() {
@@ -4201,68 +4335,50 @@ fn paint_snapshot(piece: &HomePieceOfFurniture) -> PaintSnapshot {
     }
 }
 
-fn paint_state(
-    snapshot: MixedValue<PaintSnapshot>,
-) -> (
-    MixedValue<FurniturePaintChoice>,
-    u32,
-    Option<HomeTexture>,
-    Vec<HomeMaterial>,
-) {
+struct PaintState {
+    paint: MixedValue<FurniturePaintChoice>,
+    color: u32,
+    texture: Option<HomeTexture>,
+    model_materials: Vec<HomeMaterial>,
+    finish: Option<(Finish, FinishMaps)>,
+}
+
+fn paint_state(snapshot: MixedValue<PaintSnapshot>) -> PaintState {
+    let choice = |value, mixed| MixedValue {
+        value,
+        mixed,
+        edited: false,
+    };
+    let mut state = PaintState {
+        paint: choice(FurniturePaintChoice::Default, snapshot.mixed),
+        color: 0xff_ffffff,
+        texture: None,
+        model_materials: Vec::new(),
+        finish: None,
+    };
     if snapshot.mixed {
-        return (
-            MixedValue {
-                value: FurniturePaintChoice::Default,
-                mixed: true,
-                edited: false,
-            },
-            0xff_ffffff,
-            None,
-            Vec::new(),
-        );
+        return state;
     }
     match snapshot.value {
-        PaintSnapshot::Default => (
-            MixedValue {
-                value: FurniturePaintChoice::Default,
-                mixed: false,
-                edited: false,
-            },
-            0xff_ffffff,
-            None,
-            Vec::new(),
-        ),
-        PaintSnapshot::Color(color) => (
-            MixedValue {
-                value: FurniturePaintChoice::Color,
-                mixed: false,
-                edited: false,
-            },
-            color,
-            None,
-            Vec::new(),
-        ),
-        PaintSnapshot::Texture(texture) => (
-            MixedValue {
-                value: FurniturePaintChoice::Texture,
-                mixed: false,
-                edited: false,
-            },
-            0xff_ffffff,
-            Some(texture),
-            Vec::new(),
-        ),
-        PaintSnapshot::ModelMaterials(materials) => (
-            MixedValue {
-                value: FurniturePaintChoice::ModelMaterials,
-                mixed: false,
-                edited: false,
-            },
-            0xff_ffffff,
-            None,
-            materials,
-        ),
+        PaintSnapshot::Default => {}
+        PaintSnapshot::Color(color) => {
+            state.paint = choice(FurniturePaintChoice::Color, false);
+            state.color = color;
+        }
+        PaintSnapshot::Texture(texture) => {
+            state.paint = choice(FurniturePaintChoice::Texture, false);
+            state.texture = Some(texture);
+        }
+        PaintSnapshot::ModelMaterials(materials) => {
+            state.paint = choice(FurniturePaintChoice::ModelMaterials, false);
+            state.model_materials = materials;
+        }
+        PaintSnapshot::Finish(finish, maps) => {
+            state.paint = choice(FurniturePaintChoice::Finish, false);
+            state.finish = Some((finish, maps));
+        }
     }
+    state
 }
 
 fn collect_home_textures(home: &Home, output: &mut Vec<HomeTexture>) {
@@ -4320,7 +4436,7 @@ fn collect_home_textures(home: &Home, output: &mut Vec<HomeTexture>) {
     }
 }
 
-fn push_texture(output: &mut Vec<HomeTexture>, texture: &HomeTexture) {
+pub(crate) fn push_texture(output: &mut Vec<HomeTexture>, texture: &HomeTexture) {
     if !output.iter().any(|candidate| candidate == texture) {
         output.push(texture.clone());
     }
@@ -4463,7 +4579,7 @@ fn scale_decimal(value: &str, places: i32) -> String {
     }
 }
 
-fn color32_from_java(color: u32) -> Color32 {
+pub(crate) fn color32_from_java(color: u32) -> Color32 {
     let alpha = (color >> 24) as u8;
     Color32::from_rgba_unmultiplied(
         (color >> 16) as u8,

@@ -82,6 +82,7 @@ pub enum PhotoLens {
 pub struct PhotoCamera {
     pub camera_to_world: Mat4,
     pub horizontal_field_of_view_radians: f32,
+    pub projection_offset: [f32; 2],
     pub lens: PhotoLens,
     pub focus_distance_cm: f32,
     pub lens_radius_cm: f32,
@@ -93,6 +94,7 @@ impl PhotoCamera {
         Self {
             camera_to_world: graph.camera.transform.matrix(),
             horizontal_field_of_view_radians: graph.camera.field_of_view_radians,
+            projection_offset: graph.camera.projection_offset,
             lens: match graph.camera.lens {
                 sh3d_scene::SceneCameraLens::Pinhole => PhotoLens::Pinhole,
                 sh3d_scene::SceneCameraLens::Normal => PhotoLens::ThinLens,

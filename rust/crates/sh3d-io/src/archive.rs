@@ -368,8 +368,10 @@ fn logical_multipart_entry_name(
     entry_suffix: &str,
 ) -> String {
     let entry = entry_suffix.trim_start_matches('/');
-    if let Some((prefix, _)) = selected_locator.rsplit_once("!/") {
-        return format!("{prefix}!/{entry}");
+    if let Some((prefix, selected_entry)) = selected_locator.rsplit_once("!/") {
+        let selected = selected_suffix.trim_start_matches('/');
+        let directory = selected_entry.strip_suffix(selected).unwrap_or("");
+        return format!("{prefix}!/{directory}{entry}");
     }
     let selected = selected_suffix.trim_start_matches('/');
     selected_locator.strip_suffix(selected).map_or_else(
@@ -479,13 +481,20 @@ pub fn restore_saved_content_locators(home: &mut Home, saved: &Home) -> bool {
     }
     let mut names = BTreeMap::new();
     for (old, new) in current.iter().zip(&target) {
-        if names.insert(old.clone(), new.clone()).is_some_and(|previous| previous != *new) {
+        if names
+            .insert(old.clone(), new.clone())
+            .is_some_and(|previous| previous != *new)
+        {
             return false;
         }
     }
     // Two phases also handle swaps of numeric archive entry names.
     let mut pending = Vec::new();
-    for (index, (old, new)) in names.into_iter().filter(|(old, new)| old != new).enumerate() {
+    for (index, (old, new)) in names
+        .into_iter()
+        .filter(|(old, new)| old != new)
+        .enumerate()
+    {
         let mut temporary = format!("sh3d:undo-content:{index}");
         while current.contains(&temporary) || target.contains(&temporary) {
             temporary.push('_');
@@ -1461,19 +1470,29 @@ mod tests {
         let source = directory.join("source.sh3d");
         let mut archive = ZipWriter::new(File::create(&source).unwrap());
         for entry in ["models/door.obj", "models/window.obj", "models/box/box.obj"] {
-            archive.start_file(entry, SimpleFileOptions::default()).unwrap();
-            archive.write_all(format!("# {entry}\nv 0 0 0\n").as_bytes()).unwrap();
+            archive
+                .start_file(entry, SimpleFileOptions::default())
+                .unwrap();
+            archive
+                .write_all(format!("# {entry}\nv 0 0 0\n").as_bytes())
+                .unwrap();
         }
         archive.finish().unwrap();
         let mut home = Home::new(250.0);
-        for (index, entry) in ["models/door.obj", "models/window.obj", "models/box/box.obj"].into_iter().enumerate() {
-            let mut piece = HomePieceOfFurniture::new(format!("piece-{index}"), "Piece", 90.0, 12.0, 210.0);
+        for (index, entry) in ["models/door.obj", "models/window.obj", "models/box/box.obj"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut piece =
+                HomePieceOfFurniture::new(format!("piece-{index}"), "Piece", 90.0, 12.0, 210.0);
             piece.model = Some(ContentProperty(entry.to_owned()));
             home.furniture.push(piece);
         }
         let options = Sh3dWriteOptions {
             compression: Sh3dCompression::Stored,
-            content: Sh3dContentMode::IncludeAllContent(content_sources_from_archive(&home, &source).unwrap()),
+            content: Sh3dContentMode::IncludeAllContent(
+                content_sources_from_archive(&home, &source).unwrap(),
+            ),
         };
         let output = directory.join("saved.sh3d");
         save_sh3d(&output, &home, &options).unwrap();
@@ -1646,22 +1665,34 @@ mod tests {
         let manifest = ContentDigestManifest::from_archive(&output)
             .unwrap()
             .unwrap();
-        assert_eq!(manifest.entries.len(), 93);
+        let source_manifest = ContentDigestManifest::from_archive(source)
+            .unwrap()
+            .unwrap();
+        assert_eq!(manifest.entries.len(), source_manifest.entries.len());
         assert!(manifest.validate_archive(&output).is_valid());
         let second = read_home(File::open(&output).unwrap()).unwrap();
         assert_eq!(second.home.furniture.len(), first.home.furniture.len());
         assert_eq!(second.home.walls.len(), first.home.walls.len());
         assert_eq!(second.home.rooms.len(), first.home.rooms.len());
-        assert_eq!(second.home.environment.camera_path.len(), 46);
+        assert_eq!(
+            second.home.environment.camera_path.len(),
+            first.home.environment.camera_path.len()
+        );
 
         let mut archive = ZipArchive::new(File::open(&output).unwrap()).unwrap();
         assert_eq!(archive.by_index(0).unwrap().name(), "Home");
         assert_eq!(archive.by_index(1).unwrap().name(), "Home.xml");
         assert_eq!(archive.by_index(2).unwrap().name(), "ContentDigests");
         drop(archive);
-        assert_java_opens(&output, "7400:21:51");
-        assert_java_opens_dual_entry(&output, "7400:21:51", false);
-        assert_java_binary_recorder_opens(&output, "7400:21:51");
+        let expected = format!(
+            "{}:{}:{}",
+            first.home.version,
+            first.home.walls.len(),
+            first.home.furniture.len()
+        );
+        assert_java_opens(&output, &expected);
+        assert_java_opens_dual_entry(&output, &expected, false);
+        assert_java_binary_recorder_opens(&output, &expected);
         fs::remove_dir_all(directory).unwrap();
     }
 }

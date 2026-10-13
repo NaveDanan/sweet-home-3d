@@ -1,0 +1,528 @@
+{
+  "status": "Scratch original geometry candidate; actual native reference comparison pending",
+  "model": "study_back_wall.obj",
+  "source_units": "metres",
+  "source_up": "Y",
+  "source_front": "+Z; Home+pi/2 places frontWest",
+  "home_dimensions_cm": [
+    356.5,
+    46.6,
+    285.0
+  ],
+  "home_local_xy_cm": [
+    866.6,
+    1302.15
+  ],
+  "home_global_xy_cm": [
+    1220.5,
+    1621.45
+  ],
+  "plan_registered_local_xy_cm": [
+    869.8349,
+    1307.151
+  ],
+  "placement_inset_note": "3.2349cm West / 5.001cm North within plan trace uncertainty; clears actual10cm East/South walls",
+  "home_angle_radians": 1.5707963267948966,
+  "level_id": "design-demo-level-third",
+  "home_elevation_cm": 0,
+  "global_base_z_cm": 660,
+  "opening_width_cm": 300,
+  "north_round_cheek_cm": 8,
+  "south_oak_leaf_cm": 48.5,
+  "shelf_heights_cm": [
+    28,
+    111,
+    147,
+    190,
+    228
+  ],
+  "middle_marble_band_z_cm": [
+    90,
+    169
+  ],
+  "lower_marble_band_z_cm": [
+    5,
+    28
+  ],
+  "source_bounds": [
+    -1.7825,
+    0.0,
+    -0.233,
+    1.7825,
+    2.85,
+    0.233
+  ],
+  "triangles": 396,
+  "parts": 22,
+  "material_sections": 5,
+  "part_checks": [
+    {
+      "name": "rounded_north_oak_cheek",
+      "bounds_cm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          46.6,
+          8.0,
+          285.0
+        ]
+      ],
+      "triangles": 144,
+      "closed": true,
+      "signed_volume_cm3": 102439.59651826583
+    },
+    {
+      "name": "continuous_oak_back",
+      "bounds_cm": [
+        [
+          44.8,
+          0.0,
+          0.0
+        ],
+        [
+          46.6,
+          356.5,
+          285.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 182884.5
+    },
+    {
+      "name": "south_oak_leaf",
+      "bounds_cm": [
+        [
+          0.0,
+          308.0,
+          0.0
+        ],
+        [
+          3.0,
+          356.5,
+          285.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 41467.5
+    },
+    {
+      "name": "top_oak_header",
+      "bounds_cm": [
+        [
+          2.0,
+          8.0,
+          280.0
+        ],
+        [
+          46.6,
+          308.0,
+          285.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 66899.99999999984
+    },
+    {
+      "name": "bottom_oak_plinth",
+      "bounds_cm": [
+        [
+          2.0,
+          8.0,
+          0.0
+        ],
+        [
+          46.6,
+          308.0,
+          5.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 66900.0
+    },
+    {
+      "name": "south_leaf_reveal_0",
+      "bounds_cm": [
+        [
+          0.0,
+          326.0,
+          0.0
+        ],
+        [
+          0.16,
+          326.2,
+          285.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 9.11999999999989
+    },
+    {
+      "name": "south_leaf_reveal_1",
+      "bounds_cm": [
+        [
+          0.0,
+          349.0,
+          0.0
+        ],
+        [
+          0.16,
+          349.2,
+          285.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 9.1200000000008
+    },
+    {
+      "name": "marble_middle_back",
+      "bounds_cm": [
+        [
+          43.0,
+          8.0,
+          90.0
+        ],
+        [
+          44.8,
+          308.0,
+          169.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 42659.99999999992
+    },
+    {
+      "name": "marble_lower_back",
+      "bounds_cm": [
+        [
+          43.0,
+          8.0,
+          5.0
+        ],
+        [
+          44.8,
+          308.0,
+          28.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 12419.99999999998
+    },
+    {
+      "name": "bronze_shelf_0",
+      "bounds_cm": [
+        [
+          2.0,
+          8.0,
+          27.4
+        ],
+        [
+          44.8,
+          308.0,
+          28.6
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 15408.000000000042
+    },
+    {
+      "name": "warm_led_0",
+      "bounds_cm": [
+        [
+          43.7,
+          9.0,
+          26.6
+        ],
+        [
+          44.3,
+          307.0,
+          27.4
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 143.04000000000875
+    },
+    {
+      "name": "bronze_shelf_1",
+      "bounds_cm": [
+        [
+          2.0,
+          8.0,
+          110.4
+        ],
+        [
+          44.8,
+          308.0,
+          111.6
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 15407.99999999978
+    },
+    {
+      "name": "warm_led_1",
+      "bounds_cm": [
+        [
+          43.7,
+          9.0,
+          109.6
+        ],
+        [
+          44.3,
+          307.0,
+          110.4
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 143.04000000013397
+    },
+    {
+      "name": "bronze_shelf_2",
+      "bounds_cm": [
+        [
+          2.0,
+          8.0,
+          146.4
+        ],
+        [
+          44.8,
+          308.0,
+          147.6
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 15407.99999999978
+    },
+    {
+      "name": "warm_led_2",
+      "bounds_cm": [
+        [
+          43.7,
+          9.0,
+          145.6
+        ],
+        [
+          44.3,
+          307.0,
+          146.4
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 143.0400000000897
+    },
+    {
+      "name": "bronze_shelf_3",
+      "bounds_cm": [
+        [
+          2.0,
+          8.0,
+          189.4
+        ],
+        [
+          44.8,
+          308.0,
+          190.6
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 15407.999999999776
+    },
+    {
+      "name": "warm_led_3",
+      "bounds_cm": [
+        [
+          43.7,
+          9.0,
+          188.6
+        ],
+        [
+          44.3,
+          307.0,
+          189.4
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 143.04000000006394
+    },
+    {
+      "name": "bronze_shelf_4",
+      "bounds_cm": [
+        [
+          2.0,
+          8.0,
+          227.4
+        ],
+        [
+          44.8,
+          308.0,
+          228.6
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 15407.999999999998
+    },
+    {
+      "name": "warm_led_4",
+      "bounds_cm": [
+        [
+          43.7,
+          9.0,
+          226.6
+        ],
+        [
+          44.3,
+          307.0,
+          227.4
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 143.04000000020338
+    },
+    {
+      "name": "bronze_front_rib_0",
+      "bounds_cm": [
+        [
+          1.0,
+          49.400000000000006,
+          28.0
+        ],
+        [
+          2.2,
+          50.60000000000001,
+          280.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 362.88000000000034
+    },
+    {
+      "name": "bronze_front_rib_1",
+      "bounds_cm": [
+        [
+          1.0,
+          149.6,
+          28.0
+        ],
+        [
+          2.2,
+          150.79999999999998,
+          280.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 362.87999999999994
+    },
+    {
+      "name": "bronze_front_rib_2",
+      "bounds_cm": [
+        [
+          1.0,
+          235.1,
+          28.0
+        ],
+        [
+          2.2,
+          236.29999999999998,
+          280.0
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 362.8800000000048
+    }
+  ],
+  "source_signed_volume_m3": 0.5945336765182668,
+  "reference": "PDF43 originalphoto plus paired-plan356.5x46.6cm cabinet footprint; height/shelves/ribs/finish/light reconstructed",
+  "no_media_components": true,
+  "textures": [
+    {
+      "file": "models/textures/neutral-oak-base.png",
+      "source": "Built-in image generation",
+      "license": "Project asset",
+      "sha256": "2a667ea5a280873c5281471d29fb58f778a02ab7f39f52db7ac2906e24ed0aae",
+      "reference_status": "Neutral washed oak reconstructed from PDF dining cabinetry; exact source grain unknown",
+      "grain_axis": "vertical",
+      "copied_bytes_unchanged": true,
+      "candidate_path": "textures/neutral-oak-base.png",
+      "physical_tile_cm": 150,
+      "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+    },
+    {
+      "file": "models/textures/neutral-oak-normal.png",
+      "source": "Original analytic smooth veneer technical map",
+      "license": "Project asset",
+      "sha256": "3d41646de11179347cba387d740809ba54bfe4bd35bc65fd6c1bbc606eb05aff",
+      "copied_bytes_unchanged": true,
+      "candidate_path": "textures/neutral-oak-normal.png",
+      "physical_tile_cm": 150,
+      "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+    },
+    {
+      "file": "models/textures/neutral-oak-roughness.png",
+      "source": "Original analytic smooth veneer technical map",
+      "license": "Project asset",
+      "sha256": "5a989afeb9a1af5ad044b5ccb3603f9ca1f59cfa31f9108a564518cce2586641",
+      "copied_bytes_unchanged": true,
+      "candidate_path": "textures/neutral-oak-roughness.png",
+      "physical_tile_cm": 150,
+      "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+    },
+    {
+      "file": "models\\textures\\viola-base.png",
+      "source": "Built-in image generation, Calacatta Viola albedo",
+      "license": "Project asset",
+      "sha256": "8592a5575b0842c4b07fa3b61854ef92dee3717e431b95a7ab012b8dbe87b75b",
+      "copied_bytes_unchanged": true,
+      "candidate_path": "textures/viola-base.png",
+      "physical_tile_cm": 200,
+      "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+    },
+    {
+      "file": "models\\textures\\viola-normal.png",
+      "source": "Original constant smooth polished technical map",
+      "license": "Project asset",
+      "sha256": "3d41646de11179347cba387d740809ba54bfe4bd35bc65fd6c1bbc606eb05aff",
+      "copied_bytes_unchanged": true,
+      "candidate_path": "textures/viola-normal.png",
+      "physical_tile_cm": 200,
+      "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+    },
+    {
+      "file": "models\\textures\\viola-roughness.png",
+      "source": "Original constant smooth polished technical map",
+      "license": "Project asset",
+      "sha256": "c5a1a0a489b2d890186ca9365e51175e41b8960762ed0a3b2565ccd60888cbcb",
+      "copied_bytes_unchanged": true,
+      "candidate_path": "textures/viola-roughness.png",
+      "physical_tile_cm": 200,
+      "tile_status": "Authored UV repeat candidate; generated maps have no measured source physical tile"
+    }
+  ],
+  "limits": [
+    "Oak/Viola use unchanged existing project reconstructions, not an exact source finish.",
+    "Northern blind/sculptural oak feature and high-back lounge chair are separate missing resources.",
+    "LED emission values are authored HDR colors, not measured photometric lux. Native GI contribution not yet proven."
+  ]
+}

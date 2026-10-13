@@ -8,9 +8,11 @@ use std::{
     cmp::Ordering,
     collections::BTreeMap,
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
+use flate2::{Compression, write::ZlibEncoder};
 use glam::Vec2;
 use pdf_writer::{
     Content, Finish, Name, Pdf, Rect, Ref, Str, TextStr,
@@ -42,7 +44,7 @@ const MAX_RASTER_BYTES: usize = 256 * 1024 * 1024;
 
 pub const PDF_COMPATIBILITY_GAPS: &[&str] = &[
     "base Helvetica remains the safe default; Java Windows font metrics require EmbeddedTrueType mode with tahoma.ttf",
-    "exact iText object ordering and compression aren't reproduced",
+    "exact iText object ordering isn't reproduced",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -555,12 +557,12 @@ struct PageRefs {
     raster_fills: Vec<(usize, ImageRefs)>,
 }
 
-enum PdfFont {
+pub(crate) enum PdfFont {
     BaseHelvetica,
     Embedded(EmbeddedFont),
 }
 
-struct EmbeddedFont {
+pub(crate) struct EmbeddedFont {
     bytes: Vec<u8>,
     glyphs: BTreeMap<char, u16>,
     unicode: BTreeMap<u16, char>,
@@ -575,7 +577,7 @@ struct EmbeddedFont {
 }
 
 impl PdfFont {
-    fn load(mode: &PdfFontMode) -> Result<Self, PdfError> {
+    pub(crate) fn load(mode: &PdfFontMode) -> Result<Self, PdfError> {
         let PdfFontMode::EmbeddedTrueType(path) = mode else {
             return Ok(Self::BaseHelvetica);
         };
@@ -637,7 +639,7 @@ impl PdfFont {
         }))
     }
 
-    fn object_count(&self) -> i32 {
+    pub(crate) fn object_count(&self) -> i32 {
         if matches!(self, Self::Embedded(_)) {
             5
         } else {
@@ -645,9 +647,30 @@ impl PdfFont {
         }
     }
 
-    fn encode(&self, text: &str) -> Vec<u8> {
+    pub(crate) fn encode(&self, text: &str) -> Vec<u8> {
         match self {
-            Self::BaseHelvetica => text.chars().map(cp1252_byte).collect(),
+            Self::BaseHelvetica => {
+                let mut bytes = Vec::with_capacity(text.len());
+                for character in text.chars() {
+                    // WinAnsi has ¼ ½ ¾ but no eighths; spell those out
+                    // instead of printing `?` in imperial dimensions.
+                    let eighth: &[u8] = match character {
+                        '⅛' => b"1/8",
+                        '⅜' => b"3/8",
+                        '⅝' => b"5/8",
+                        '⅞' => b"7/8",
+                        character => {
+                            bytes.push(cp1252_byte(character));
+                            continue;
+                        }
+                    };
+                    if bytes.last().is_some_and(u8::is_ascii_digit) {
+                        bytes.push(b' ');
+                    }
+                    bytes.extend_from_slice(eighth);
+                }
+                bytes
+            }
             Self::Embedded(font) => {
                 let fallback = font.glyphs.get(&'?').copied().unwrap_or_default();
                 text.chars()
@@ -663,7 +686,7 @@ impl PdfFont {
         }
     }
 
-    fn text_width(&self, text: &str, size: f32) -> f32 {
+    pub(crate) fn text_width(&self, text: &str, size: f32) -> f32 {
         match self {
             Self::BaseHelvetica => self.encode(text).len() as f32 * size * 0.5,
             Self::Embedded(font) => {
@@ -680,7 +703,7 @@ impl PdfFont {
         }
     }
 
-    fn write(&self, pdf: &mut Pdf, font_id: Ref) {
+    pub(crate) fn write(&self, pdf: &mut Pdf, font_id: Ref) {
         match self {
             Self::BaseHelvetica => {
                 let mut font = pdf.type1_font(font_id);
@@ -903,19 +926,23 @@ fn write_pdf(
             .contents(refs.content);
         let mut resources = page.resources();
         resources.fonts().pair(Name(b"F1"), font_id);
-        if let Some(image) = refs.primary_image {
-            let name = if matches!(kind, PageKind::Plan { .. }) {
-                Name(b"Bg1")
-            } else {
-                Name(b"Im1")
-            };
-            resources.x_objects().pair(name, image.image);
-        }
-        for (index, (_, image)) in refs.raster_fills.iter().enumerate() {
-            let name = format!("Rf{}", index + 1);
-            resources
-                .x_objects()
-                .pair(Name(name.as_bytes()), image.image);
+        if refs.primary_image.is_some() || !refs.raster_fills.is_empty() {
+            // One /XObject dictionary per page: repeating the key would leave
+            // readers with only the last image, dropping floors and icons.
+            let mut x_objects = resources.x_objects();
+            if let Some(image) = refs.primary_image {
+                let name = if matches!(kind, PageKind::Plan { .. }) {
+                    Name(b"Bg1")
+                } else {
+                    Name(b"Im1")
+                };
+                x_objects.pair(name, image.image);
+            }
+            for (index, (_, image)) in refs.raster_fills.iter().enumerate() {
+                let name = format!("Rf{}", index + 1);
+                x_objects.pair(Name(name.as_bytes()), image.image);
+            }
+            x_objects.finish();
         }
         resources.finish();
         page.finish();
@@ -960,7 +987,7 @@ fn write_pdf(
                     image_refs,
                     fill.image.width_px,
                     fill.image.height_px,
-                    &fill.image.rgba8,
+                    &fill.tinted_rgba8(),
                     fill.opacity,
                     fill.interpolation,
                 );
@@ -990,7 +1017,10 @@ fn draw_furniture(
                         .chars()
                         .count()
                 })
-                .chain([column.english_header().chars().count()])
+                .chain([column
+                    .english_header_with_unit(length_format)
+                    .chars()
+                    .count()])
                 .max()
                 .unwrap_or(1)
                 .clamp(4, 28) as f32
@@ -1009,7 +1039,7 @@ fn draw_furniture(
     content.set_stroke_rgb(0.72, 0.72, 0.72).set_line_width(0.5);
     let headers = table_columns
         .iter()
-        .map(|column| column.english_header().to_owned())
+        .map(|column| column.english_header_with_unit(length_format))
         .collect::<Vec<_>>();
     draw_table_row(content, y, &columns, &headers, TABLE_HEADER_FONT_SIZE, font);
     y -= TABLE_ROW_HEIGHT;
@@ -1122,12 +1152,24 @@ fn draw_plan(
 }
 
 fn write_rgb_xobject(pdf: &mut Pdf, id: Ref, width: u32, height: u32, rgb8: &[u8]) {
-    let mut xobject = pdf.image_xobject(id, rgb8);
+    let compressed = flate_pdf_stream(rgb8);
+    let mut xobject = pdf.image_xobject(id, &compressed);
     xobject
         .width(i32::try_from(width).unwrap_or(i32::MAX))
         .height(i32::try_from(height).unwrap_or(i32::MAX))
         .bits_per_component(8);
+    xobject.pair(Name(b"Filter"), Name(b"FlateDecode"));
     xobject.color_space().device_rgb();
+}
+
+pub(crate) fn flate_pdf_stream(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(bytes)
+        .expect("writing into an in-memory zlib stream cannot fail");
+    encoder
+        .finish()
+        .expect("finishing an in-memory zlib stream cannot fail")
 }
 
 fn allocate_image_refs(next_ref: &mut i32, mask: bool) -> ImageRefs {
@@ -1162,24 +1204,28 @@ fn write_rgba_xobject(
         alpha.push((pixel[3] as f32 * opacity).round() as u8);
     }
     {
-        let mut xobject = pdf.image_xobject(refs.image, &rgb);
+        let compressed = flate_pdf_stream(&rgb);
+        let mut xobject = pdf.image_xobject(refs.image, &compressed);
         xobject
             .width(i32::try_from(width).unwrap_or(i32::MAX))
             .height(i32::try_from(height).unwrap_or(i32::MAX))
             .bits_per_component(8)
             .interpolate(interpolation == ImageInterpolation::Bilinear);
+        xobject.pair(Name(b"Filter"), Name(b"FlateDecode"));
         xobject.color_space().device_rgb();
         if let Some(mask) = refs.mask {
             xobject.pair(Name(b"SMask"), mask);
         }
     }
     if let Some(mask) = refs.mask {
-        let mut mask_xobject = pdf.image_xobject(mask, &alpha);
+        let compressed = flate_pdf_stream(&alpha);
+        let mut mask_xobject = pdf.image_xobject(mask, &compressed);
         mask_xobject
             .width(i32::try_from(width).unwrap_or(i32::MAX))
             .height(i32::try_from(height).unwrap_or(i32::MAX))
             .bits_per_component(8)
             .interpolate(interpolation == ImageInterpolation::Bilinear);
+        mask_xobject.pair(Name(b"Filter"), Name(b"FlateDecode"));
         mask_xobject.color_space().device_gray();
     }
 }
@@ -1231,7 +1277,7 @@ fn printable_style_role(role: StyleRole) -> bool {
     )
 }
 
-fn draw_primitive(
+pub(crate) fn draw_primitive(
     content: &mut Content,
     primitive: &DrawPrimitive,
     bounds: ModelRect,
@@ -1753,6 +1799,7 @@ fn printable_furniture<'a>(
             &mut output,
         );
     }
+
     if let Some(sort_name) = &home.furniture_sorted_property_name {
         let column = CsvColumn::from_java_name(sort_name)
             .unwrap_or_else(|| CsvColumn::Custom(sort_name.clone()));
@@ -1769,6 +1816,27 @@ fn printable_furniture<'a>(
         });
     }
     output
+}
+
+pub(crate) fn draw_drawing_set_furniture(
+    content: &mut Content,
+    home: &Home,
+    rect: Rect,
+    options: &PdfOptions,
+    font: &PdfFont,
+) {
+    let print = home.print.clone().unwrap_or_else(default_print);
+    let rows = printable_furniture(home, &print, options);
+    let columns = furniture_columns(home);
+    draw_furniture(
+        content,
+        home,
+        &rows,
+        &columns,
+        options.furniture_length_format,
+        rect,
+        font,
+    );
 }
 
 fn append_printable_furniture<'a>(
@@ -1928,9 +1996,10 @@ mod tests {
         assert!(pdf.contains("Test home - Ground floor - 1/3"));
         assert!(pdf.contains("2026-08-15 12:34 $ 1/100"));
         assert!(pdf.contains("/Subtype /Image"));
+        assert!(pdf.contains("/Filter /FlateDecode"));
         assert!(pdf.contains("/Title (Sweet Home 3D)"));
         assert!(pdf.contains("/Creator (Sweet Home 3D Rust)"));
-        assert_eq!(report.semantic_hash64(), 4_795_790_514_252_603_694);
+        assert_eq!(report.semantic_hash64(), 4_811_463_978_748_340_503);
     }
 
     #[test]
@@ -1990,6 +2059,7 @@ mod tests {
     #[test]
     fn unicode_base_font_retains_windows_1252_and_masks_keep_alpha() {
         assert_eq!(PdfFont::BaseHelvetica.encode("Café €"), b"Caf\xe9 \x80");
+        assert_eq!(PdfFont::BaseHelvetica.encode("4'0⅝\" ½"), b"4'0 5/8\" \xbd");
         let mut pdf = Pdf::new();
         write_rgba_xobject(
             &mut pdf,
@@ -2011,6 +2081,61 @@ mod tests {
     }
 
     #[test]
+    fn every_plan_raster_fill_shares_one_page_xobject_dictionary() {
+        let (mut home, _, bounds) = fixture();
+        home.print.as_mut().unwrap().furniture_printed = false;
+        home.print.as_mut().unwrap().view_3d_printed = false;
+        for (index, y) in [-50.0, 50.0].into_iter().enumerate() {
+            home.walls.push(sh3d_core::Wall {
+                id: format!("wall-{index}").as_str().into(),
+                properties: Default::default(),
+                x_start: -80.0,
+                y_start: y,
+                x_end: 80.0,
+                y_end: y,
+                thickness: 20.0,
+                height: Some(250.0),
+                height_at_end: None,
+                arc_extent: None,
+                level_id: home.selected_level_id.clone(),
+                wall_at_start_id: None,
+                wall_at_end_id: None,
+                left_side_color: None,
+                left_side_texture: None,
+                left_side_shininess: 0.0,
+                left_side_baseboard: None,
+                right_side_color: None,
+                right_side_texture: None,
+                right_side_shininess: 0.0,
+                right_side_baseboard: None,
+                symmetric: true,
+                pattern: None,
+                top_color: None,
+            });
+        }
+        let display = PlanDisplayList::from_home(
+            &home,
+            PlanViewport::new(bounds, 1.0),
+            &PlanDisplayOptions::default(),
+        );
+        let fills = display
+            .primitives()
+            .iter()
+            .filter(|primitive| primitive.style.raster_fill.is_some())
+            .count();
+        assert!(fills >= 2, "walls must paint their pattern as raster fills");
+        let report =
+            export_home_pdf(&home, &display, bounds, None, &PdfOptions::default()).unwrap();
+        let pdf = String::from_utf8_lossy(&report.bytes);
+        assert_eq!(pdf.matches("/XObject <<").count(), 1);
+        let dictionary = &pdf[pdf.find("/XObject <<").unwrap()..];
+        let dictionary = &dictionary[..dictionary.find(">>").unwrap()];
+        for index in 1..=fills {
+            assert!(dictionary.contains(&format!("/Rf{index} ")), "{dictionary}");
+        }
+    }
+
+    #[test]
     fn affine_repeat_fill_emits_clipped_tiles_with_exact_basis() {
         let image = Arc::new(PlanRasterImage {
             content_key: "oracle".into(),
@@ -2027,6 +2152,7 @@ mod tests {
             repeat: RasterRepeat::Repeat,
             opacity: 1.0,
             interpolation: ImageInterpolation::Bilinear,
+            tint: None,
         };
         let mut content = Content::new();
         draw_raster_fill(

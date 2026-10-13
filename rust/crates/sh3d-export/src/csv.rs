@@ -90,6 +90,28 @@ impl CsvColumn {
         }
     }
 
+    /// Whether the column holds a length rendered through `CsvLengthFormat`.
+    pub fn is_length(&self) -> bool {
+        matches!(
+            self,
+            Self::Width | Self::Height | Self::Depth | Self::X | Self::Y | Self::Elevation
+        )
+    }
+
+    /// English header with the length unit appended to length columns, as the
+    /// desktop furniture table shows it (for example `Width (cm)`).
+    pub fn english_header_with_unit(&self, length_format: CsvLengthFormat) -> String {
+        if self.is_length() {
+            format!(
+                "{} ({})",
+                self.english_header(),
+                length_format.unit_suffix()
+            )
+        } else {
+            self.english_header().to_owned()
+        }
+    }
+
     pub fn english_header(&self) -> &str {
         match self {
             Self::CatalogId => "Reference",
@@ -128,6 +150,43 @@ pub enum CsvLengthFormat {
     DecimalInches,
     /// Java `FOOT_DECIMALS` preference.
     DecimalFeet,
+    /// Java `MILLIMETER` preference: whole millimeters.
+    Millimeters,
+    /// Java `METER` preference: two to three fraction digits.
+    Meters,
+    /// Java `INCH` preference: feet and inches rounded to eighths.
+    FeetAndInches,
+    /// Java `INCH_FRACTION` preference: inches rounded to eighths.
+    InchFractions,
+}
+
+impl CsvLengthFormat {
+    /// Formats a centimeter length without unit, as table cells show it.
+    pub fn format(self, value_cm: f32) -> String {
+        format_length(value_cm, self)
+    }
+
+    /// Formats a centimeter length followed by its unit (`123.4 cm`); the
+    /// foot/inch formats already carry their `'`/`"` marks.
+    pub fn format_with_unit(self, value_cm: f32) -> String {
+        let value = self.format(value_cm);
+        match self {
+            Self::FeetAndInches | Self::InchFractions => value,
+            _ => format!("{value} {}", self.unit_suffix()),
+        }
+    }
+
+    /// Short unit name shown next to length headers.
+    pub const fn unit_suffix(self) -> &'static str {
+        match self {
+            Self::Centimeters => "cm",
+            Self::DecimalInches => "in",
+            Self::DecimalFeet => "ft",
+            Self::Millimeters => "mm",
+            Self::Meters => "m",
+            Self::FeetAndInches | Self::InchFractions => "\"",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,8 +388,48 @@ fn format_length(value_cm: f32, format: CsvLengthFormat) -> String {
         CsvLengthFormat::Centimeters => (value_cm, 1),
         CsvLengthFormat::DecimalInches => (value_cm / 2.54_f32, 3),
         CsvLengthFormat::DecimalFeet => (value_cm / 30.48_f32, 3),
+        CsvLengthFormat::Millimeters => return trim_decimal(f64::from(value_cm) * 10.0, 0),
+        CsvLengthFormat::Meters => return format_meters(f64::from(value_cm) / 100.0),
+        CsvLengthFormat::FeetAndInches => return format_inch_eighths(value_cm, true),
+        CsvLengthFormat::InchFractions => return format_inch_eighths(value_cm, false),
     };
     trim_decimal(f64::from(value), decimals)
+}
+
+/// Java's `#,##0.00#` meter pattern without grouping: 2 to 3 fraction digits.
+fn format_meters(value: f64) -> String {
+    let mut text = trim_decimal(value, 3);
+    if !value.is_finite() {
+        return text;
+    }
+    let fraction_digits = text
+        .split_once('.')
+        .map_or(0, |(_, fraction)| fraction.len());
+    if fraction_digits == 0 {
+        text.push('.');
+    }
+    for _ in fraction_digits..2 {
+        text.push('0');
+    }
+    text
+}
+
+fn format_inch_eighths(value_cm: f32, foot_inch: bool) -> String {
+    let eighths = (f64::from(value_cm) / 2.54 * 8.0).round() as i64;
+    let sign = if eighths < 0 { "-" } else { "" };
+    let eighths = eighths.abs();
+    let fraction = ["", "⅛", "¼", "⅜", "½", "⅝", "¾", "⅞"][(eighths % 8) as usize];
+    if foot_inch {
+        let feet = eighths / 96;
+        let inches = (eighths % 96) / 8;
+        if feet > 0 {
+            format!("{sign}{feet}'{inches}{fraction}\"")
+        } else {
+            format!("{sign}{inches}{fraction}\"")
+        }
+    } else {
+        format!("{sign}{}{fraction}\"", eighths / 8)
+    }
 }
 
 fn trim_decimal(value: f64, decimals: usize) -> String {
@@ -389,5 +488,38 @@ mod tests {
         };
         let text = String::from_utf8(export_furniture_csv(&home, &options).bytes).unwrap();
         assert!(text.contains("id\tA\tB\t1\t#12ab34\t42"));
+    }
+
+    #[test]
+    fn preference_length_formats_match_the_desktop_table() {
+        let home = Home::default();
+        let piece = HomePieceOfFurniture::new("piece", "Desk", 123.4, 30.48, 100.0);
+        let width = |format| furniture_field(&home, &piece, &CsvColumn::Width, format);
+        let depth = |format| furniture_field(&home, &piece, &CsvColumn::Depth, format);
+        let height = |format| furniture_field(&home, &piece, &CsvColumn::Height, format);
+        assert_eq!(width(CsvLengthFormat::Millimeters), "1234");
+        assert_eq!(width(CsvLengthFormat::Centimeters), "123.4");
+        assert_eq!(width(CsvLengthFormat::Meters), "1.234");
+        assert_eq!(height(CsvLengthFormat::Meters), "1.00");
+        assert_eq!(depth(CsvLengthFormat::FeetAndInches), "1'0\"");
+        assert_eq!(width(CsvLengthFormat::FeetAndInches), "4'0⅝\"");
+        assert_eq!(width(CsvLengthFormat::InchFractions), "48⅝\"");
+        assert_eq!(depth(CsvLengthFormat::DecimalFeet), "1");
+        assert_eq!(
+            CsvColumn::Width.english_header_with_unit(CsvLengthFormat::Meters),
+            "Width (m)"
+        );
+        assert_eq!(
+            CsvColumn::Name.english_header_with_unit(CsvLengthFormat::Meters),
+            "Name"
+        );
+        assert_eq!(
+            CsvLengthFormat::Centimeters.format_with_unit(123.4),
+            "123.4 cm"
+        );
+        assert_eq!(
+            CsvLengthFormat::FeetAndInches.format_with_unit(30.48),
+            "1'0\""
+        );
     }
 }

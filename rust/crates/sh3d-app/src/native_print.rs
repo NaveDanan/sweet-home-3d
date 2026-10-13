@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use glam::Vec2;
 use sh3d_core::{Home, HomePrint};
+use sh3d_render::{Color, PlanRasterFill, RasterRepeat};
 use thiserror::Error;
 
 use crate::print_preview::PrintPreviewDocument;
@@ -252,6 +254,117 @@ fn points_to_device(points: f32, dpi: f32, physical_offset: i32) -> i32 {
     (points * dpi / 72.0).round() as i32 - physical_offset
 }
 
+/// Resolution of floor textures, wall patterns and furniture icons on paper.
+#[cfg_attr(not(windows), allow(dead_code))]
+const RASTER_FILL_DPI: f32 = 200.0;
+const MAX_RASTER_FILL_PIXELS: f32 = 8_000_000.0;
+
+/// A plan raster fill flattened over an opaque background, covering the page
+/// rectangle between `min_points` and `max_points`.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq)]
+struct RasterizedFill {
+    min_points: Vec2,
+    max_points: Vec2,
+    width: u32,
+    height: u32,
+    rgb8: Vec<u8>,
+}
+
+/// Samples `fill` over the page bounding box of `page_points` (clipped to
+/// `clip`), where page points map from model centimetres by `scale` and
+/// `offset`. Transparent texels show `background`, or the white paper.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn rasterize_fill(
+    page_points: &[Vec2],
+    clip: (Vec2, Vec2),
+    background: Option<Color>,
+    fill: &PlanRasterFill,
+    (scale, offset): (f32, Vec2),
+    dpi: f32,
+) -> Option<RasterizedFill> {
+    let determinant = fill.x_axis_cm.x * fill.y_axis_cm.y - fill.x_axis_cm.y * fill.y_axis_cm.x;
+    let (image_width, image_height) = (fill.image.width_px, fill.image.height_px);
+    if page_points.len() < 3
+        || determinant.abs() <= f32::EPSILON
+        || scale.abs() <= f32::EPSILON
+        || image_width == 0
+        || image_height == 0
+        || fill.image.rgba8.len() != image_width as usize * image_height as usize * 4
+        || !(dpi.is_finite() && dpi > 0.0)
+    {
+        return None;
+    }
+    let min = page_points
+        .iter()
+        .fold(Vec2::splat(f32::INFINITY), |min, point| min.min(*point))
+        .max(clip.0);
+    let max = page_points
+        .iter()
+        .fold(Vec2::splat(f32::NEG_INFINITY), |max, point| max.max(*point))
+        .min(clip.1);
+    let size = max - min;
+    if !size.is_finite() || size.x <= 0.0 || size.y <= 0.0 {
+        return None;
+    }
+    let mut pixels_per_point = dpi / 72.0;
+    let area = size.x * size.y * pixels_per_point * pixels_per_point;
+    if area > MAX_RASTER_FILL_PIXELS {
+        pixels_per_point *= (MAX_RASTER_FILL_PIXELS / area).sqrt();
+    }
+    let width = (size.x * pixels_per_point).ceil().max(1.0) as u32;
+    let height = (size.y * pixels_per_point).ceil().max(1.0) as u32;
+    let flatten = |color: Color| {
+        let alpha = ((color.0 >> 24) & 0xFF) as f32 / 255.0;
+        [16, 8, 0].map(|shift| {
+            (((color.0 >> shift) & 0xFF) as f32 * alpha + 255.0 * (1.0 - alpha)).round()
+        })
+    };
+    let background = background.map_or([255.0; 3], flatten);
+    let texels = fill.tinted_rgba8();
+    let opacity = fill.opacity.clamp(0.0, 1.0);
+    let mut rgb8 = Vec::with_capacity(width as usize * height as usize * 3);
+    for row in 0..height {
+        for column in 0..width {
+            let page = min
+                + Vec2::new(
+                    (column as f32 + 0.5) / pixels_per_point,
+                    (row as f32 + 0.5) / pixels_per_point,
+                );
+            let relative = (page - offset) / scale - fill.origin_cm;
+            let u = (relative.x * fill.y_axis_cm.y - relative.y * fill.y_axis_cm.x) / determinant;
+            let v = (fill.x_axis_cm.x * relative.y - fill.x_axis_cm.y * relative.x) / determinant;
+            let (u, v) = match fill.repeat {
+                RasterRepeat::Repeat => (u - u.floor(), v - v.floor()),
+                RasterRepeat::Clamp if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) => {
+                    (u, v)
+                }
+                RasterRepeat::Clamp => {
+                    rgb8.extend(background.map(|channel| channel as u8));
+                    continue;
+                }
+            };
+            let x = ((u * image_width as f32) as u32).min(image_width - 1);
+            let y = ((v * image_height as f32) as u32).min(image_height - 1);
+            let texel = &texels[(y as usize * image_width as usize + x as usize) * 4..][..4];
+            let alpha = f32::from(texel[3]) / 255.0 * opacity;
+            for channel in 0..3 {
+                rgb8.push(
+                    (f32::from(texel[channel]) * alpha + background[channel] * (1.0 - alpha))
+                        .round() as u8,
+                );
+            }
+        }
+    }
+    Some(RasterizedFill {
+        min_points: min,
+        max_points: min + Vec2::new(width as f32, height as f32) / pixels_per_point,
+        width,
+        height,
+        rgb8,
+    })
+}
+
 #[cfg(windows)]
 mod windows {
     use std::cell::Cell;
@@ -263,20 +376,22 @@ mod windows {
 
     use glam::Vec2;
     use sh3d_core::PaperOrientation;
-    use sh3d_render::{Color, DrawPrimitive, PrimitiveGeometry, StyleRole, TextStyle};
+    use sh3d_render::{
+        Color, DrawPrimitive, PlanRasterFill, PrimitiveGeometry, StyleRole, TextStyle,
+    };
     use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
-        ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS,
+        ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPath, CLIP_DEFAULT_PRECIS,
         CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DEVMODEW,
         DIB_RGB_COLORS, DM_COLLATE, DM_COPIES, DM_ORIENTATION, DM_PAPERLENGTH, DM_PAPERSIZE,
         DM_PAPERWIDTH, DMCOLLATE_FALSE, DMORIENT_LANDSCAPE, DMORIENT_PORTRAIT, DT_CENTER,
         DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
-        DrawTextW, Ellipse, FF_DONTCARE, FW_BOLD, FW_NORMAL, GDI_ERROR, GM_ADVANCED, GetDeviceCaps,
-        GetStockObject, HDC, HORZRES, IntersectClipRect, LOGPIXELSX, LOGPIXELSY, LineTo, MoveToEx,
-        NULL_BRUSH, NULL_PEN, OUT_TT_PRECIS, PHYSICALOFFSETX, PHYSICALOFFSETY, PS_DASH, PS_SOLID,
-        Polygon, Polyline, Rectangle, SRCCOPY, SaveDC, SelectObject, SetBkMode, SetGraphicsMode,
-        SetTextAlign, SetTextColor, SetWorldTransform, StretchDIBits, TA_BASELINE, TA_LEFT,
-        TRANSPARENT, VERTRES, XFORM,
+        DrawTextW, Ellipse, EndPath, FF_DONTCARE, FW_BOLD, FW_NORMAL, GDI_ERROR, GM_ADVANCED,
+        GetDeviceCaps, GetStockObject, HDC, HORZRES, IntersectClipRect, LOGPIXELSX, LOGPIXELSY,
+        LineTo, MoveToEx, NULL_BRUSH, NULL_PEN, OUT_TT_PRECIS, PHYSICALOFFSETX, PHYSICALOFFSETY,
+        PS_DASH, PS_SOLID, Polygon, Polyline, RGN_AND, Rectangle, SRCCOPY, SaveDC, SelectClipPath,
+        SelectObject, SetBkMode, SetGraphicsMode, SetTextAlign, SetTextColor, SetWorldTransform,
+        StretchDIBits, TA_BASELINE, TA_LEFT, TRANSPARENT, VERTRES, XFORM,
     };
     use windows_sys::Win32::Graphics::Printing::{
         EnumPrintersW, GetDefaultPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL,
@@ -301,7 +416,7 @@ mod windows {
 
     use super::{
         NativePrintDocument, NativePrintError, NativePrintReceipt, NativePrintSelection,
-        PrintPageRange, points_to_device,
+        PrintPageRange, RASTER_FILL_DPI, points_to_device, rasterize_fill,
     };
 
     const POINTS_PER_CENTIMETER: f32 = 72.0 / 2.54;
@@ -778,9 +893,9 @@ mod windows {
         for (row_index, row) in rows.iter().enumerate() {
             let values = [
                 row.name.clone(),
-                format!("{:.1} cm", row.width_cm),
-                format!("{:.1} cm", row.depth_cm),
-                format!("{:.1} cm", row.height_cm),
+                row.width_text.clone(),
+                row.depth_text.clone(),
+                row.height_text.clone(),
             ];
             let top = rect.top + TABLE_ROW_HEIGHT * (row_index + 1) as f32;
             for (column, value) in values.iter().enumerate() {
@@ -825,7 +940,10 @@ mod windows {
         preview: &PrintPreviewDocument,
         page_index: usize,
     ) -> Result<(), NativePrintError> {
-        let bounds = preview.plan_bounds_cm();
+        let Some(level) = preview.plan_level(page_index) else {
+            return Ok(());
+        };
+        let bounds = level.bounds_cm;
         let model_width = (bounds.max.x - bounds.min.x).max(0.01);
         let model_height = (bounds.max.y - bounds.min.y).max(0.01);
         let (scale, offset) = if let Some(plan_scale) = preview.print().plan_scale {
@@ -861,7 +979,7 @@ mod windows {
         unsafe {
             IntersectClipRect(hdc, clip.left, clip.top, clip.right, clip.bottom);
         }
-        if let Some(background) = preview.plan().background_image() {
+        if let Some(background) = level.plan.background_image() {
             let top_left = offset + background.image.top_left_cm * scale;
             let width = background.image.width_px as f32 * background.image.pixel_scale_cm * scale;
             let height =
@@ -881,8 +999,28 @@ mod windows {
                 &rgb8,
             )?;
         }
-        for primitive in preview.plan().primitives() {
-            if printable_style_role(primitive.style.role) {
+        for primitive in level.plan.primitives() {
+            if !printable_style_role(primitive.style.role) {
+                continue;
+            }
+            if let (Some(fill), PrimitiveGeometry::Polygon { points_cm }) =
+                (&primitive.style.raster_fill, &primitive.geometry)
+            {
+                draw_raster_fill(
+                    hdc,
+                    metrics,
+                    rect,
+                    points_cm,
+                    primitive.style.fill,
+                    fill,
+                    scale,
+                    offset,
+                )?;
+                let mut outline = primitive.clone();
+                outline.style.fill = None;
+                outline.style.raster_fill = None;
+                draw_primitive(hdc, metrics, &outline, scale, offset)?;
+            } else {
                 draw_primitive(hdc, metrics, primitive, scale, offset)?;
             }
         }
@@ -892,6 +1030,74 @@ mod windows {
             }
         }
         Ok(())
+    }
+
+    /// Floor textures, wall patterns and furniture icons. Printer drivers
+    /// can't be trusted with alpha blending, so each fill is composited on the
+    /// CPU over its own background colour (or the paper, like Java's opaque
+    /// print) and drawn clipped to its outline.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_raster_fill(
+        hdc: HDC,
+        metrics: DeviceMetrics,
+        clip: PageRect,
+        points_cm: &[Vec2],
+        background: Option<Color>,
+        fill: &PlanRasterFill,
+        scale: f32,
+        offset: Vec2,
+    ) -> Result<(), NativePrintError> {
+        let page_points = points_cm
+            .iter()
+            .map(|point| offset + *point * scale)
+            .collect::<Vec<_>>();
+        let Some(raster) = rasterize_fill(
+            &page_points,
+            (
+                Vec2::new(clip.left, clip.top),
+                Vec2::new(clip.right, clip.bottom),
+            ),
+            background,
+            fill,
+            (scale, offset),
+            metrics.dpi_x.min(metrics.dpi_y).min(RASTER_FILL_DPI),
+        ) else {
+            return Ok(());
+        };
+        let device_points = page_points
+            .iter()
+            .map(|point| metrics.point(*point))
+            .collect::<Vec<_>>();
+        let saved = unsafe { SaveDC(hdc) };
+        let clipped = unsafe {
+            BeginPath(hdc) != 0
+                && Polygon(hdc, device_points.as_ptr(), device_points.len() as i32) != 0
+                && EndPath(hdc) != 0
+                && SelectClipPath(hdc, RGN_AND) != 0
+        };
+        let result = if clipped {
+            draw_rgb_image(
+                hdc,
+                metrics,
+                PageRect {
+                    left: raster.min_points.x,
+                    top: raster.min_points.y,
+                    right: raster.max_points.x,
+                    bottom: raster.max_points.y,
+                },
+                raster.width,
+                raster.height,
+                &raster.rgb8,
+            )
+        } else {
+            Err(last_spool_error("SelectClipPath"))
+        };
+        if saved != 0 {
+            unsafe {
+                windows_sys::Win32::Graphics::Gdi::RestoreDC(hdc, saved);
+            }
+        }
+        result
     }
 
     fn draw_primitive(
@@ -1627,6 +1833,91 @@ mod tests {
 
     fn selection() -> NativePrintSelection {
         NativePrintSelection::for_printer("Printer")
+    }
+
+    #[test]
+    fn raster_fills_composite_over_their_background_within_the_page() {
+        use std::sync::Arc;
+
+        let fill = |repeat, tint| PlanRasterFill {
+            image: Arc::new(sh3d_render::PlanRasterImage::from_rgba8(
+                "tile".to_owned(),
+                2,
+                1,
+                vec![255, 0, 0, 255, 0, 0, 255, 0],
+            )),
+            origin_cm: Vec2::ZERO,
+            x_axis_cm: Vec2::new(10.0, 0.0),
+            y_axis_cm: Vec2::new(0.0, 10.0),
+            repeat,
+            opacity: 1.0,
+            interpolation: sh3d_render::ImageInterpolation::Bilinear,
+            tint,
+        };
+        let square = [
+            Vec2::ZERO,
+            Vec2::new(20.0, 0.0),
+            Vec2::new(20.0, 10.0),
+            Vec2::new(0.0, 10.0),
+        ];
+        let page = (Vec2::splat(-100.0), Vec2::splat(100.0));
+        // 1 cm = 1 pt and 72 dpi: one pixel per model centimetre.
+        let raster = rasterize_fill(
+            &square,
+            page,
+            Some(Color::FURNITURE),
+            &fill(RasterRepeat::Repeat, None),
+            (1.0, Vec2::ZERO),
+            72.0,
+        )
+        .unwrap();
+        assert_eq!((raster.width, raster.height), (20, 10));
+        let pixel = |x: usize| &raster.rgb8[x * 3..x * 3 + 3];
+        assert_eq!(pixel(0), [255, 0, 0]);
+        assert_eq!(
+            pixel(5),
+            [0xF5, 0xF5, 0xF5],
+            "transparent texels show the fill"
+        );
+        assert_eq!(pixel(10), [255, 0, 0], "repeat restarts the tile");
+
+        let clamped = rasterize_fill(
+            &square,
+            page,
+            None,
+            &fill(RasterRepeat::Clamp, Some(Color(0xFF80_0000))),
+            (1.0, Vec2::ZERO),
+            72.0,
+        )
+        .unwrap();
+        assert_eq!(&clamped.rgb8[..3], [128, 0, 0], "tint multiplies the texel");
+        assert_eq!(
+            &clamped.rgb8[15 * 3..16 * 3],
+            [255, 255, 255],
+            "paper outside a clamped image"
+        );
+
+        let clipped = rasterize_fill(
+            &square,
+            (Vec2::ZERO, Vec2::new(5.0, 5.0)),
+            None,
+            &fill(RasterRepeat::Repeat, None),
+            (1.0, Vec2::ZERO),
+            72.0,
+        )
+        .unwrap();
+        assert_eq!((clipped.width, clipped.height), (5, 5));
+        assert!(
+            rasterize_fill(
+                &square,
+                (Vec2::splat(50.0), Vec2::splat(60.0)),
+                None,
+                &fill(RasterRepeat::Repeat, None),
+                (1.0, Vec2::ZERO),
+                72.0,
+            )
+            .is_none()
+        );
     }
 
     fn document() -> NativePrintDocument {

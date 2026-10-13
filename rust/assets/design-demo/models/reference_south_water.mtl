@@ -1,0 +1,20 @@
+newmtl reference_water
+Kd 0.40 0.54 0.50
+Ks 0.5 0.5 0.5
+Ke 0 0 0
+Ns 659.157025
+Ni 1.333
+d 0.45
+illum 9
+Pr 0.055
+Pm 0
+map_Bump textures/calm-lake-normal-gl-1k.png
+
+newmtl reference_water_invisible_closure
+Kd 0 0 0
+Ks 0 0 0
+Ke 0 0 0
+d 0
+illum 2
+Pr 1
+Pm 0

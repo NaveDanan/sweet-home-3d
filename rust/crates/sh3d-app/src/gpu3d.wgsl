@@ -3,6 +3,7 @@ struct Camera {
     camera_world: vec4<f32>,
     ambient: vec4<f32>,
     projection: vec4<f32>,
+    projection_offset: vec4<f32>,
     atlas_size: vec4<f32>,
     counts: vec4<u32>,
 };
@@ -20,11 +21,18 @@ struct PointLight {
     scope_max: vec4<f32>,
 };
 
+struct ObjectTransform {
+    placement: mat4x4<f32>,
+    normals: mat4x4<f32>,
+    flags: vec4<f32>,
+};
+
 @group(0) @binding(0) var<uniform> camera: Camera;
-@group(0) @binding(1) var atlas_texture: texture_2d<f32>;
+@group(0) @binding(1) var atlas_texture: texture_2d_array<f32>;
 @group(0) @binding(2) var atlas_sampler: sampler;
 @group(0) @binding(3) var<storage, read> directional_lights: array<DirectionalLight>;
 @group(0) @binding(4) var<storage, read> point_lights: array<PointLight>;
+@group(0) @binding(5) var<storage, read> object_transforms: array<ObjectTransform>;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -37,6 +45,8 @@ struct VertexInput {
     @location(7) texture_rect: vec4<f32>,
     @location(8) barycentric: vec3<f32>,
     @location(9) flags: vec4<f32>,
+    @location(10) object_index: u32,
+    @location(11) texture_layer: u32,
 };
 
 struct VertexOutput {
@@ -51,38 +61,54 @@ struct VertexOutput {
     @location(7) texture_rect: vec4<f32>,
     @location(8) barycentric: vec3<f32>,
     @location(9) flags: vec4<f32>,
+    @location(10) @interpolate(flat) texture_layer: u32,
 };
 
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
+    var world_position = input.position;
+    var normal_world = input.normal;
+    var specular_cull = input.specular_cull;
+    if input.object_index != 0u {
+        let transform = object_transforms[input.object_index];
+        world_position = (transform.placement * vec4<f32>(world_position, 1.0)).xyz;
+        normal_world = normalize((transform.normals * vec4<f32>(normal_world, 0.0)).xyz);
+        if transform.flags.x > 0.5 && specular_cull.w != 0.0 {
+            specular_cull.w = 3.0 - specular_cull.w;
+        }
+    }
     var view_position: vec3<f32>;
     if input.flags.y > 0.5 {
         view_position = normalize((camera.world_to_view * vec4<f32>(input.position, 0.0)).xyz)
             * camera.projection.w * 0.999;
     } else {
-        view_position = (camera.world_to_view * vec4<f32>(input.position, 1.0)).xyz;
+        view_position = (camera.world_to_view * vec4<f32>(world_position, 1.0)).xyz;
     }
     let near_clip = camera.projection.z;
     let far_clip = camera.projection.w;
     let depth_a = far_clip / (near_clip - far_clip);
     let depth_b = far_clip * near_clip / (near_clip - far_clip);
     output.clip_position = vec4<f32>(
-        view_position.x / camera.projection.x,
-        view_position.y * camera.projection.y / camera.projection.x,
+        view_position.x / camera.projection.x + camera.projection_offset.x * view_position.z,
+        view_position.y * camera.projection.y / camera.projection.x + camera.projection_offset.y * view_position.z,
         depth_a * view_position.z + depth_b,
         -view_position.z,
     );
-    output.world_position = input.position;
-    output.normal_world = input.normal;
+    output.world_position = world_position;
+    output.normal_world = normal_world;
     output.texture_coordinate = input.texture_coordinate;
     output.vertex_color = input.vertex_color;
     output.base_color = input.base_color;
     output.ambient_shininess = input.ambient_shininess;
-    output.specular_cull = input.specular_cull;
+    output.specular_cull = specular_cull;
     output.texture_rect = input.texture_rect;
+    output.texture_layer = input.texture_layer;
     output.barycentric = input.barycentric;
     output.flags = input.flags;
+    if input.object_index != 0u && object_transforms[input.object_index].flags.y > 0.5 {
+        output.clip_position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    }
     return output;
 }
 
@@ -103,7 +129,10 @@ fn texture_color(input: VertexOutput) -> vec4<f32> {
         input.texture_rect.x + wrapped.x * input.texture_rect.z,
         input.texture_rect.y + (1.0 - wrapped.y) * input.texture_rect.w,
     ) / camera.atlas_size.xy;
-    return textureSample(atlas_texture, atlas_sampler, atlas_coordinate);
+    var sampled = textureSample(atlas_texture, atlas_sampler, atlas_coordinate, i32(input.texture_layer));
+    // Match the CPU classification of one-step alpha quantization noise.
+    if sampled.a >= 254.0 / 255.0 { sampled.a = 1.0; }
+    return sampled;
 }
 
 @fragment

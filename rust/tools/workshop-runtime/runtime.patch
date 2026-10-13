@@ -1,0 +1,58 @@
+diff --git a/include/trellis_args.h b/include/trellis_args.h
+index b7c7220..332020f 100644
+--- a/include/trellis_args.h
++++ b/include/trellis_args.h
+@@ -28,6 +28,7 @@ const char* model_family_name(ModelFamily f);
+ // trellis-cli and trellis-server share the parser: the server runs it once for its
+ // launch defaults, then per request to apply overrides (resolution, bg removal, ...).
+ struct TrellisParams {
++    int texture_steps = 0;
+     std::string image;                                          // input image (image->3D)
+     std::string output = "model.glb";                           // output .glb
+     std::string copyright;                                      // glTF asset.copyright metadata
+diff --git a/src/mesh_glb.cpp b/src/mesh_glb.cpp
+index f77e308..669cbb8 100644
+--- a/src/mesh_glb.cpp
++++ b/src/mesh_glb.cpp
+@@ -369,7 +369,7 @@ bool write_glb_textured(const char* path, const float* verts, int64_t V, const f
+         "%s"
+         "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
+         "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0,\"mode\":4}]}],"
+-        "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},\"metallicRoughnessTexture\":{\"index\":1},\"metallicFactor\":1.0,\"roughnessFactor\":1.0},\"alphaMode\":\"OPAQUE\",\"doubleSided\":%s}],"
++        "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},\"metallicRoughnessTexture\":{\"index\":1},\"metallicFactor\":1.0,\"roughnessFactor\":1.0},\"alphaMode\":\"BLEND\",\"doubleSided\":%s}],"
+         "%s"
+         "\"images\":[{\"bufferView\":4,\"mimeType\":\"%s\"},{\"bufferView\":5,\"mimeType\":\"%s\"}],"
+         "\"samplers\":[{}],"
+diff --git a/src/trellis_args.cpp b/src/trellis_args.cpp
+index f164fc7..269cf9f 100644
+--- a/src/trellis_args.cpp
++++ b/src/trellis_args.cpp
+@@ -53,6 +53,7 @@ void print_usage(const char* argv0, bool server) {
+     fprintf(stderr,
+         "\n"
+         "  -i, --image PATH        input image                  (image->3D)\n"
++        "      --texture-steps N   texture flow steps (default same as --steps)\n"
+         "  -o, --output PATH       output .glb                  (default model.glb)\n"
+         "      --copyright TEXT    glTF asset.copyright metadata\n"
+         "  -m, --models DIR        GGUF model directory\n"
+@@ -187,6 +188,7 @@ bool parse_args(int argc, char** argv, TrellisParams& p) {
+         else if (a == "-t" || a == "--threads") { const char* v = need(a.c_str()); if (!v) return false; p.threads = atoi(v); }
+         else if (a == "-v" || a == "--verbose") { p.verbose = true; }
+         else if (a == "--steps")                { const char* v = need(a.c_str()); if (!v) return false; p.steps = atoi(v); }
++        else if (a == "--texture-steps") { const char* v = need(a.c_str()); if (!v || !integer(v, p.texture_steps) || p.texture_steps < 1 || p.texture_steps > 50) return false; }
+         else if (a == "--sched")                { const char* v = need(a.c_str()); if (!v) return false;
+                                                   if (strcmp(v, "on") == 0 || strcmp(v, "1") == 0) p.sched = 1;
+                                                   else if (strcmp(v, "off") == 0 || strcmp(v, "0") == 0) p.sched = 0;
+diff --git a/src/trellis_cli.cpp b/src/trellis_cli.cpp
+index 7fa71f7..67c0faa 100644
+--- a/src/trellis_cli.cpp
++++ b/src/trellis_cli.cpp
+@@ -605,7 +605,7 @@ int trellis_run(const trellis::TrellisParams& cfg) {
+                 }
+                 return run->forward(x64, ts, c);
+             };
+-            trellis::SamplerParams sp; sp.steps=(cfg.steps>0?cfg.steps:12); sp.guidance_strength=1.0f; sp.guidance_rescale=0.0f; sp.gi0=0.6f; sp.gi1=0.9f; sp.rescale_t=3.0f;
++            trellis::SamplerParams sp; sp.steps=(cfg.texture_steps>0?cfg.texture_steps:(cfg.steps>0?cfg.steps:12)); sp.guidance_strength=1.0f; sp.guidance_rescale=0.0f; sp.gi0=0.6f; sp.gi1=0.9f; sp.rescale_t=3.0f;
+             texlat = trellis::sample_flow(fwd, noise((size_t)32*tN),
+                          trellis::FlowCond(tcond, pix ? pc.proj.data()     : nullptr),
+                          trellis::FlowCond(tneg,  nullptr), sp);  // [32,tN]

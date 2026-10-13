@@ -1,16 +1,20 @@
 #include "Sh3dViewerHUD.h"
 
 #include "CanvasItem.h"
+#include "CanvasTypes.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "GlobalRenderResources.h"
+#include "Math/ScaleMatrix.h"
+#include "Misc/CommandLine.h"
 #include "Sh3dSceneActor.h"
 
 void ASh3dViewerHUD::DrawHUD()
 {
     Super::DrawHUD();
-    if (!Canvas || !GEngine)
+    if (!bShowHUD || !Canvas || !GEngine
+        || FParse::Param(FCommandLine::Get(), TEXT("Sh3dHideViewportGuides")))
     {
         return;
     }
@@ -23,12 +27,24 @@ void ASh3dViewerHUD::DrawHUD()
         }
     }
 
+    const FVector2D PhysicalSize = LayoutViewportSize();
+    FCanvas* DrawCanvas = Canvas->Canvas;
+    if (!DrawCanvas)
+    {
+        return;
+    }
+    // Guide layout and host pointer hit tests use physical panel pixels. Paint
+    // into internal image pixels so Slate's image fitting cancels this scale.
+    DrawCanvas->PushRelativeTransform(FScaleMatrix(FVector(
+        Canvas->SizeX / FMath::Max(1.0, PhysicalSize.X),
+        Canvas->SizeY / FMath::Max(1.0, PhysicalSize.Y), 1.0)));
     DrawNavigationGuide();
     DrawInfoButton();
     if (bInfoPanelVisible)
     {
         DrawInfoPanel();
     }
+    DrawCanvas->PopTransform();
 }
 
 void ASh3dViewerHUD::DrawInfoButton()
@@ -227,68 +243,93 @@ namespace
         }
     }
 
-    /// Painted curve (two chained cubic segments stored as
-    /// `{p0, c1, c2, p1, c3, c4, p2}`) and arrowhead of the rotation loops.
+    /// Painted curve of the left rotation loop (two chained cubic segments
+    /// stored as `{p0, c1, c2, p1, c3, c4, p2}`), the canonical loop the other
+    /// three are derived from by `NavigationLoopPoint`. It heads out towards
+    /// the pad's edge below the centre line, turns around and comes back above
+    /// it, ending on a horizontal tangent that points at the pad's centre.
+    const FVector2D GNavigationLoopPath[7] = {
+        FVector2D(150.0f, 330.0f),
+        FVector2D(50.0f, 340.0f),
+        FVector2D(28.0f, 290.0f),
+        FVector2D(100.0f, 272.0f),
+        FVector2D(118.0f, 267.5f),
+        FVector2D(138.0f, 266.0f),
+        FVector2D(158.0f, 266.0f),
+    };
+
+    /// Length of a loop's arrowhead along the path's end tangent.
+    constexpr float GNavigationLoopArrowheadLength = 32.0f;
+
+    /// Half the width of a loop arrowhead's base.
+    constexpr float GNavigationLoopArrowheadHalfWidth = 12.0f;
+
+    /// Arrowhead of the canonical loop, as `{tip, base, base}`. Its base is
+    /// centred on the path's end and its tip carries on along the end tangent,
+    /// so the head sits square and symmetric on the stroke.
+    const FVector2D GNavigationLoopArrowhead[3] = {
+        GNavigationLoopPath[6] + FVector2D(GNavigationLoopArrowheadLength, 0.0f),
+        GNavigationLoopPath[6] - FVector2D(0.0f, GNavigationLoopArrowheadHalfWidth),
+        GNavigationLoopPath[6] + FVector2D(0.0f, GNavigationLoopArrowheadHalfWidth),
+    };
+
+    /// Hit path of the canonical loop: the painted curve carried on to the
+    /// arrowhead's tip, so the stroke and its head react alike.
+    const FVector2D GNavigationLoopHitPath[7] = {
+        GNavigationLoopPath[0],
+        GNavigationLoopPath[1],
+        GNavigationLoopPath[2],
+        GNavigationLoopPath[3],
+        GNavigationLoopPath[4],
+        FVector2D(160.0f, 266.0f),
+        GNavigationLoopArrowhead[0],
+    };
+
+    bool IsNavigationLoop(ESh3dNavigationGlyph Glyph)
+    {
+        return Glyph == ESh3dNavigationGlyph::LoopTop
+            || Glyph == ESh3dNavigationGlyph::LoopBottom
+            || Glyph == ESh3dNavigationGlyph::LoopLeft
+            || Glyph == ESh3dNavigationGlyph::LoopRight;
+    }
+
+    /// Maps a point of the canonical left loop onto `Glyph`'s loop. The top
+    /// loop is the left one turned a quarter turn clockwise about the pad's
+    /// centre, and the right and bottom loops mirror the left and top ones
+    /// across the pad's centre lines, so all four share one shape and every
+    /// arrowhead points back at the centre.
+    FVector2D NavigationLoopPoint(ESh3dNavigationGlyph Glyph, const FVector2D& Point)
+    {
+        const float Side = GNavigationSvgArtboard;
+        switch (Glyph)
+        {
+            case ESh3dNavigationGlyph::LoopTop: return FVector2D(Side - Point.Y, Point.X);
+            case ESh3dNavigationGlyph::LoopBottom: return FVector2D(Side - Point.Y, Side - Point.X);
+            case ESh3dNavigationGlyph::LoopRight: return FVector2D(Side - Point.X, Point.Y);
+            default: return Point;
+        }
+    }
+
+    /// Painted curve and arrowhead of the rotation loops.
     bool NavigationGlyphLoopArt(
         ESh3dNavigationGlyph Glyph,
         FVector2D OutPath[7],
         FVector2D OutArrowhead[3])
     {
-        switch (Glyph)
+        if (!IsNavigationLoop(Glyph))
         {
-            case ESh3dNavigationGlyph::LoopTop:
-                OutPath[0] = FVector2D(292.0f, 148.0f);
-                OutPath[1] = FVector2D(285.0f, 52.0f);
-                OutPath[2] = FVector2D(335.0f, 30.0f);
-                OutPath[3] = FVector2D(350.0f, 115.0f);
-                OutPath[4] = FVector2D(354.0f, 135.0f);
-                OutPath[5] = FVector2D(355.0f, 145.0f);
-                OutPath[6] = FVector2D(357.0f, 158.0f);
-                OutArrowhead[0] = FVector2D(357.0f, 192.0f);
-                OutArrowhead[1] = FVector2D(346.0f, 155.0f);
-                OutArrowhead[2] = FVector2D(368.0f, 162.0f);
-                return true;
-            case ESh3dNavigationGlyph::LoopBottom:
-                OutPath[0] = FVector2D(261.0f, 405.0f);
-                OutPath[1] = FVector2D(255.0f, 530.0f);
-                OutPath[2] = FVector2D(275.0f, 560.0f);
-                OutPath[3] = FVector2D(305.0f, 540.0f);
-                OutPath[4] = FVector2D(322.0f, 525.0f);
-                OutPath[5] = FVector2D(326.0f, 490.0f);
-                OutPath[6] = FVector2D(323.0f, 468.0f);
-                OutArrowhead[0] = FVector2D(320.0f, 440.0f);
-                OutArrowhead[1] = FVector2D(307.0f, 472.0f);
-                OutArrowhead[2] = FVector2D(328.0f, 487.0f);
-                return true;
-            case ESh3dNavigationGlyph::LoopLeft:
-                OutPath[0] = FVector2D(148.0f, 320.0f);
-                OutPath[1] = FVector2D(52.0f, 335.0f);
-                OutPath[2] = FVector2D(30.0f, 285.0f);
-                OutPath[3] = FVector2D(115.0f, 270.0f);
-                OutPath[4] = FVector2D(135.0f, 266.0f);
-                OutPath[5] = FVector2D(145.0f, 265.0f);
-                OutPath[6] = FVector2D(158.0f, 263.0f);
-                OutArrowhead[0] = FVector2D(192.0f, 263.0f);
-                OutArrowhead[1] = FVector2D(155.0f, 274.0f);
-                OutArrowhead[2] = FVector2D(162.0f, 252.0f);
-                return true;
-            case ESh3dNavigationGlyph::LoopRight:
-                OutPath[0] = FVector2D(405.0f, 342.0f);
-                OutPath[1] = FVector2D(530.0f, 350.0f);
-                OutPath[2] = FVector2D(560.0f, 328.0f);
-                OutPath[3] = FVector2D(540.0f, 298.0f);
-                OutPath[4] = FVector2D(525.0f, 281.0f);
-                OutPath[5] = FVector2D(490.0f, 277.0f);
-                OutPath[6] = FVector2D(468.0f, 280.0f);
-                OutArrowhead[0] = FVector2D(440.0f, 283.0f);
-                OutArrowhead[1] = FVector2D(472.0f, 296.0f);
-                OutArrowhead[2] = FVector2D(487.0f, 275.0f);
-                return true;
-            default:
-                return false;
+            return false;
         }
+        for (int32 Index = 0; Index < 7; ++Index)
+        {
+            OutPath[Index] = NavigationLoopPoint(Glyph, GNavigationLoopPath[Index]);
+        }
+        for (int32 Index = 0; Index < 3; ++Index)
+        {
+            OutArrowhead[Index] = NavigationLoopPoint(Glyph, GNavigationLoopArrowhead[Index]);
+        }
+        return true;
     }
-
     FVector2D NavigationCubicPoint(
         const FVector2D& P0,
         const FVector2D& C1,
@@ -336,54 +377,20 @@ namespace
         return FVector2D::DistSquared(Point, From + Segment * Ratio);
     }
 
-    /// Hit path of one rotation loop, which ports the artwork's `class="hitbox"`
-    /// helper so the pad reacts over the same generous area instead of only on
-    /// the thin painted stroke.
+    /// Hit path of one rotation loop, so the pad reacts over a generous area
+    /// around the loop instead of only on the thin painted stroke.
     bool NavigationGlyphHitPath(ESh3dNavigationGlyph Glyph, FVector2D OutPath[7])
     {
-        switch (Glyph)
+        if (!IsNavigationLoop(Glyph))
         {
-            case ESh3dNavigationGlyph::LoopTop:
-                OutPath[0] = FVector2D(275.0f, 160.0f);
-                OutPath[1] = FVector2D(265.0f, 40.0f);
-                OutPath[2] = FVector2D(350.0f, 20.0f);
-                OutPath[3] = FVector2D(370.0f, 110.0f);
-                OutPath[4] = FVector2D(375.0f, 135.0f);
-                OutPath[5] = FVector2D(370.0f, 170.0f);
-                OutPath[6] = FVector2D(360.0f, 205.0f);
-                return true;
-            case ESh3dNavigationGlyph::LoopBottom:
-                OutPath[0] = FVector2D(245.0f, 395.0f);
-                OutPath[1] = FVector2D(240.0f, 545.0f);
-                OutPath[2] = FVector2D(290.0f, 580.0f);
-                OutPath[3] = FVector2D(320.0f, 545.0f);
-                OutPath[4] = FVector2D(340.0f, 520.0f);
-                OutPath[5] = FVector2D(340.0f, 480.0f);
-                OutPath[6] = FVector2D(310.0f, 425.0f);
-                return true;
-            case ESh3dNavigationGlyph::LoopLeft:
-                OutPath[0] = FVector2D(160.0f, 335.0f);
-                OutPath[1] = FVector2D(40.0f, 350.0f);
-                OutPath[2] = FVector2D(20.0f, 265.0f);
-                OutPath[3] = FVector2D(110.0f, 245.0f);
-                OutPath[4] = FVector2D(135.0f, 240.0f);
-                OutPath[5] = FVector2D(170.0f, 245.0f);
-                OutPath[6] = FVector2D(205.0f, 255.0f);
-                return true;
-            case ESh3dNavigationGlyph::LoopRight:
-                OutPath[0] = FVector2D(395.0f, 355.0f);
-                OutPath[1] = FVector2D(545.0f, 365.0f);
-                OutPath[2] = FVector2D(580.0f, 310.0f);
-                OutPath[3] = FVector2D(545.0f, 280.0f);
-                OutPath[4] = FVector2D(520.0f, 260.0f);
-                OutPath[5] = FVector2D(480.0f, 260.0f);
-                OutPath[6] = FVector2D(425.0f, 290.0f);
-                return true;
-            default:
-                return false;
+            return false;
         }
+        for (int32 Index = 0; Index < 7; ++Index)
+        {
+            OutPath[Index] = NavigationLoopPoint(Glyph, GNavigationLoopHitPath[Index]);
+        }
+        return true;
     }
-
     const TArray<FVector2D>& NavigationGlyphHitPoints(ESh3dNavigationGlyph Glyph)
     {
         const auto Build = [](ESh3dNavigationGlyph ForGlyph)
@@ -408,7 +415,7 @@ namespace
     }
 
     /// Radius of a loop's stroked hit path, in artboard units.
-    constexpr float GNavigationLoopHitRadius = 20.0f;
+    constexpr float GNavigationLoopHitRadius = 24.0f;
 
     /// Hit test in artboard units, mirroring `NavigationHitShape::contains`.
     bool NavigationGlyphContains(ESh3dNavigationGlyph Glyph, const FVector2D& Local)
@@ -700,89 +707,79 @@ namespace
         return Color;
     }
 
-    /// Colour of the artwork's `.primary-fill` / `.primary-stroke` parts.
-    FLinearColor NavigationPrimaryColor(ESh3dNavigationGlyphState State)
+    // ==================== HUD pad look and motion ====================
+    //
+    // Mirrors `navigation_pad.rs` in the host, which paints the same pad when
+    // Unreal is not presenting. Keep the constants and timings in step. The pad
+    // has no backdrop: only the controls are drawn, as light ink with a thin
+    // dark halo and a soft drop shadow that keep them legible over any scene.
+
+    constexpr float GNavigationInkWidth = 8.0f;
+    /// Extra width of the dark halo that outlines the ink.
+    constexpr float GNavigationHaloWidth = 12.0f;
+    constexpr float GNavigationBloomWidth = 30.0f;
+    constexpr float GNavigationInkShadowOffset = 5.0f;
+
+    constexpr float GNavigationHoverInSeconds = 0.09f;
+    constexpr float GNavigationHoverOutSeconds = 0.22f;
+    constexpr float GNavigationPressInSeconds = 0.045f;
+    constexpr float GNavigationPressOutSeconds = 0.18f;
+    /// A press jumps at least this far immediately, so feedback shows on the
+    /// very frame the button goes down.
+    constexpr float GNavigationPressAttack = 0.6f;
+    constexpr float GNavigationRippleSeconds = 0.42f;
+    constexpr float GNavigationIdlePresence = 0.8f;
+    constexpr float GNavigationPresenceInSeconds = 0.12f;
+    constexpr float GNavigationPresenceOutSeconds = 0.6f;
+
+    const FLinearColor GNavigationInk = NavigationSrgb(232, 238, 246);
+    const FLinearColor GNavigationAccent = NavigationSrgb(86, 182, 255);
+    const FLinearColor GNavigationPressedInk = NavigationSrgb(255, 255, 255);
+
+    FLinearColor WithAlpha(FLinearColor Color, float Alpha)
     {
-        switch (State)
-        {
-            case ESh3dNavigationGlyphState::Hovered: return NavigationSrgb(112, 181, 255);
-            case ESh3dNavigationGlyphState::Pressed: return NavigationSrgb(232, 244, 255);
-            case ESh3dNavigationGlyphState::Idle:
-            default: return NavigationSrgb(190, 202, 220);
-        }
+        Color.A = FMath::Clamp(Alpha, 0.0f, 1.0f);
+        return Color;
     }
 
-    /// Fill of the artwork's `.arrowhead` parts, which stay light so the loop
-    /// heads read as outlined arrows instead of solid blobs.
-    FLinearColor NavigationArrowheadFill(ESh3dNavigationGlyphState State)
+    /// Moves `Value` towards `Target` at a constant rate covering the whole
+    /// `0..1` range in `RiseSeconds` going up and `FallSeconds` going down.
+    float NavigationApproach(float Value, float Target, float DeltaSeconds, float RiseSeconds, float FallSeconds)
     {
-        switch (State)
-        {
-            case ESh3dNavigationGlyphState::Hovered: return NavigationSrgb(40, 63, 88);
-            case ESh3dNavigationGlyphState::Pressed: return NavigationSrgb(55, 88, 125);
-            case ESh3dNavigationGlyphState::Idle:
-            default: return NavigationSrgb(25, 33, 46);
-        }
+        return Target > Value
+            ? FMath::Min(Value + DeltaSeconds / RiseSeconds, Target)
+            : FMath::Max(Value - DeltaSeconds / FallSeconds, Target);
     }
 
-    /// Stand-in for the artwork's `drop-shadow` glow: a wide translucent stroke
-    /// drawn underneath the control.
-    bool NavigationGlowColor(ESh3dNavigationGlyphState State, FLinearColor& OutColor)
+    float NavigationEaseOut(float T)
     {
-        switch (State)
-        {
-            case ESh3dNavigationGlyphState::Hovered:
-                OutColor = NavigationSrgb(0x25, 0x63, 0xeb, 0.40f);
-                return true;
-            case ESh3dNavigationGlyphState::Pressed:
-                OutColor = NavigationSrgb(0x1d, 0x4e, 0xd8, 0.60f);
-                return true;
-            default:
-                return false;
-        }
+        const float Inverse = 1.0f - FMath::Clamp(T, 0.0f, 1.0f);
+        return 1.0f - Inverse * Inverse * Inverse;
     }
 
-    /// The opaque slate card provides contrast without stroke halos.
-    const FLinearColor GNavigationHalo = FLinearColor::Transparent;
+    constexpr int32 GNavigationRingSegments = 64;
 
-    /// A slate card keeps the controls readable over any scene.
-    const FLinearColor GNavigationCard = NavigationSrgb(25, 33, 46);
-
-    /// Corner radius of that card, in artboard units.
-    constexpr float GNavigationCardRadius = 56.0f;
-
-    /// Builds a rounded rectangle in artboard units, wound as a convex ring.
-    TArray<FVector2D> NavigationCardOutline(float Radius)
+    FVector2D NavigationCirclePoint(const FVector2D& Center, float Radius, float Angle)
     {
-        constexpr int32 CornerSamples = 6;
-        const FVector2D Corners[4] = {
-            FVector2D(GNavigationSvgArtboard - Radius, GNavigationSvgArtboard - Radius),
-            FVector2D(Radius, GNavigationSvgArtboard - Radius),
-            FVector2D(Radius, Radius),
-            FVector2D(GNavigationSvgArtboard - Radius, Radius),
-        };
-        TArray<FVector2D> Outline;
-        Outline.Reserve(4 * (CornerSamples + 1));
-        for (int32 Corner = 0; Corner < 4; ++Corner)
+        return Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius;
+    }
+
+    TArray<FVector2D> NavigationCircle(const FVector2D& Center, float Radius)
+    {
+        TArray<FVector2D> Points;
+        Points.Reserve(GNavigationRingSegments);
+        for (int32 Step = 0; Step < GNavigationRingSegments; ++Step)
         {
-            const float Start = UE_PI * 0.5f * static_cast<float>(Corner);
-            for (int32 Step = 0; Step <= CornerSamples; ++Step)
-            {
-                const float Angle =
-                    Start + UE_PI * 0.5f * static_cast<float>(Step) / static_cast<float>(CornerSamples);
-                Outline.Add(Corners[Corner]
-                    + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius);
-            }
+            Points.Add(NavigationCirclePoint(Center, Radius, UE_TWO_PI * Step / GNavigationRingSegments));
         }
-        return Outline;
+        return Points;
     }
 }
 
 void ASh3dViewerHUD::DrawNavigationGuide()
 {
-    // The rail is a hit area, not a panel: the live scene shows through it and
-    // only the pad glyphs are painted, so the 3D view is never covered by a
-    // darkened strip down its left edge.
+    // The pad has no backdrop: only its controls are painted over the scene,
+    // which shows through everywhere around them.
     const float ArtScale = GNavigationSvgScale * NavigationScale();
     if (!Canvas || ArtScale <= 0.0f)
     {
@@ -793,17 +790,46 @@ void ASh3dViewerHUD::DrawNavigationGuide()
     const FIntPoint Viewport(
         FMath::RoundToInt(LayoutViewport.X),
         FMath::RoundToInt(LayoutViewport.Y));
-    const float DeltaSeconds = FMath::Min(GetWorld()->GetDeltaSeconds(), 0.05f);
+    const float DeltaSeconds = FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.0f, 0.1f);
+    bool bAnyActive = false;
     for (const ESh3dNavigationGlyph Glyph : GNavigationGlyphs)
     {
         const int32 Index = static_cast<int32>(Glyph);
         const ESh3dNavigationGlyphState State = NavigationGlyphState(Glyph);
-        const float Hover = FMath::FInterpConstantTo(NavigationHover[Index], State != ESh3dNavigationGlyphState::Idle ? 1.0f : 0.0f, DeltaSeconds, 7.14f);
-        const float Press = FMath::FInterpConstantTo(NavigationPress[Index], State == ESh3dNavigationGlyphState::Pressed ? 1.0f : 0.0f, DeltaSeconds, 11.11f);
-        bNavigationGeometryDirty |= Hover != NavigationHover[Index] || Press != NavigationPress[Index];
+        const bool bPressed = State == ESh3dNavigationGlyphState::Pressed;
+        const float HoverTarget = State != ESh3dNavigationGlyphState::Idle ? 1.0f : 0.0f;
+        const float PressTarget = bPressed ? 1.0f : 0.0f;
+        bAnyActive |= State != ESh3dNavigationGlyphState::Idle;
+        float Hover = NavigationHover[Index];
+        float Press = NavigationPress[Index];
+        float Ripple = NavigationRipple[Index];
+        if (bPressed && !bNavigationHeld[Index])
+        {
+            Hover = FMath::Max(Hover, GNavigationPressAttack);
+            Press = FMath::Max(Press, GNavigationPressAttack);
+        }
+        // A fresh press restarts the ripple on this very frame.
+        Ripple = bPressed && !bNavigationHeld[Index]
+            ? 0.0f
+            : FMath::Min(Ripple + DeltaSeconds / GNavigationRippleSeconds, 1.0f);
+        bNavigationHeld[Index] = bPressed;
+        Hover = NavigationApproach(Hover, HoverTarget, DeltaSeconds, GNavigationHoverInSeconds, GNavigationHoverOutSeconds);
+        Press = NavigationApproach(Press, PressTarget, DeltaSeconds, GNavigationPressInSeconds, GNavigationPressOutSeconds);
+        bNavigationGeometryDirty |= Hover != NavigationHover[Index]
+            || Press != NavigationPress[Index]
+            || Ripple != NavigationRipple[Index];
         NavigationHover[Index] = Hover;
         NavigationPress[Index] = Press;
+        NavigationRipple[Index] = Ripple;
     }
+    const float Presence = NavigationApproach(
+        NavigationPresence,
+        bAnyActive ? 1.0f : GNavigationIdlePresence,
+        DeltaSeconds,
+        GNavigationPresenceInSeconds,
+        GNavigationPresenceOutSeconds);
+    bNavigationGeometryDirty |= Presence != NavigationPresence;
+    NavigationPresence = Presence;
     if (!bNavigationGeometryDirty
         && CachedNavigationViewport == Viewport
         && CachedNavigationItem.IsValid())
@@ -813,20 +839,13 @@ void ASh3dViewerHUD::DrawNavigationGuide()
     }
 
     const FVector2D Origin = NavigationPadOrigin();
-    // One batch keeps the artwork's document order intact, which is what makes
-    // a hovered control's glow sit under its own ink instead of over it.
+    const float Fade = FMath::Clamp(Presence, 0.0f, 1.0f);
+    // One batch keeps the painting order intact, which is what makes a
+    // hovered control's bloom sit under its own ink instead of over it.
     TArray<FCanvasUVTri> Triangles;
-    {
-        TArray<FVector2D> Card;
-        for (const FVector2D& Point : NavigationCardOutline(GNavigationCardRadius))
-        {
-            Card.Add(Origin + Point * ArtScale);
-        }
-        AppendConvexPolygon(Triangles, Card, GNavigationCard);
-    }
     for (const ESh3dNavigationGlyph Glyph : GNavigationGlyphs)
     {
-        AppendNavigationGlyph(Triangles, Glyph, Origin, ArtScale, NavigationGlyphState(Glyph));
+        AppendNavigationGlyph(Triangles, Glyph, Origin, ArtScale, Fade);
     }
     if (Triangles.Num() == 0)
     {
@@ -836,8 +855,8 @@ void ASh3dViewerHUD::DrawNavigationGuide()
     CachedNavigationItem = MakeUnique<FCanvasTriangleItem>(
         FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D::ZeroVector, GWhiteTexture);
     CachedNavigationItem->TriangleList = MoveTemp(Triangles);
-    // `FCanvasItem` defaults to opaque, which would drop the halo's translucency
-    // and every antialiasing ramp.
+    // `FCanvasItem` defaults to opaque, which would drop the halo's and
+    // shadow's translucency and every antialiasing ramp.
     CachedNavigationItem->BlendMode = SE_BLEND_AlphaBlend;
     CachedNavigationViewport = Viewport;
     bNavigationGeometryDirty = false;
@@ -926,101 +945,114 @@ bool ASh3dViewerHUD::NavigationGlyphFromBridgeName(
     return false;
 }
 
-/// Ports one control of the reference artwork: the optional hover/press glow,
-/// then the readability halo, then the ink, with the pressed `scale(0.88)`
-/// applied around the control's own centre.
+/// Paints one control: the hover bloom, a dark halo, a drop shadow and the
+/// ink, scaled around the control's own centre as it is hovered or pressed,
+/// then the ripple a press emits.
 void ASh3dViewerHUD::AppendNavigationGlyph(
     TArray<FCanvasUVTri>& Triangles,
     ESh3dNavigationGlyph Glyph,
     const FVector2D& Origin,
     float ArtScale,
-    ESh3dNavigationGlyphState State) const
+    float Fade) const
 {
-    if (ArtScale <= 0.0f)
+    if (ArtScale <= 0.0f || Fade <= 0.0f)
     {
         return;
     }
     const FVector2D Pivot = NavigationGlyphPivot(Glyph);
     const int32 GlyphIndex = static_cast<int32>(Glyph);
-    const float Hover = NavigationHover[GlyphIndex];
-    const float Down = NavigationPress[GlyphIndex];
-    const float Press = 1.0f + 0.06f * Hover - 0.16f * Down;
-    const auto At = [&Origin, ArtScale, &Pivot, Press](const FVector2D& Point)
+    const float Hover = NavigationEaseOut(NavigationHover[GlyphIndex]);
+    const float Down = NavigationEaseOut(NavigationPress[GlyphIndex]);
+    const float Size = 1.0f + 0.05f * Hover - 0.12f * Down;
+    const auto At = [&Origin, ArtScale, &Pivot, Size](const FVector2D& Point, float Offset)
     {
-        return Origin + (Pivot + (Point - Pivot) * Press) * ArtScale;
+        return Origin + (Pivot + (Point - Pivot) * Size + FVector2D(0.0f, Offset)) * ArtScale;
     };
     const auto Device = [ArtScale](float Svg)
     {
         return FMath::Max(Svg * ArtScale, 0.7f);
     };
-
-    const FLinearColor Primary = FMath::Lerp(
-        FMath::Lerp(NavigationPrimaryColor(ESh3dNavigationGlyphState::Idle), NavigationPrimaryColor(ESh3dNavigationGlyphState::Hovered), Hover),
-        NavigationPrimaryColor(ESh3dNavigationGlyphState::Pressed), Down);
-    if (GlyphIndex <= static_cast<int32>(ESh3dNavigationGlyph::TriangleRight))
-    {
-        TArray<FVector2D> Disc;
-        const float Radius = GlyphIndex < 2 ? 24.0f : 36.0f;
-        for (int32 Segment = 0; Segment < 32; ++Segment)
-        {
-            const float Angle = Segment * 2.0f * PI / 32.0f;
-            Disc.Add(Origin + (Pivot + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius) * ArtScale);
-        }
-        AppendConvexPolygon(Triangles, Disc, FMath::Lerp(NavigationSrgb(37, 47, 63), NavigationSrgb(50, 88, 132), Hover));
-    }
-    FLinearColor Glow;
-    const bool bGlow = NavigationGlowColor(State, Glow);
+    const FVector2D PivotPoint = Origin + Pivot * ArtScale;
+    const bool bZoom = Glyph == ESh3dNavigationGlyph::Plus || Glyph == ESh3dNavigationGlyph::Minus;
+    const float InkWidth = Device(GNavigationInkWidth);
 
     FVector2D Bars[2][2];
     const int32 BarCount = NavigationGlyphBars(Glyph, Bars);
-    for (int32 Index = 0; Index < BarCount; ++Index)
-    {
-        const TArray<FVector2D> Bar = {At(Bars[Index][0]), At(Bars[Index][1])};
-        if (bGlow)
-        {
-            AppendStroke(Triangles, Bar, Device(8.0f + 18.0f), Glow, false);
-        }
-        AppendStroke(Triangles, Bar, Device(8.0f + 5.0f), GNavigationHalo, false);
-        AppendStroke(Triangles, Bar, Device(8.0f), Primary, false);
-    }
-
     FVector2D Triangle[3];
-    if (NavigationGlyphTriangle(Glyph, Triangle))
-    {
-        const TArray<FVector2D> Outline = {At(Triangle[0]), At(Triangle[1]), At(Triangle[2])};
-        if (bGlow)
-        {
-            AppendStroke(Triangles, Outline, Device(26.0f), Glow, true);
-        }
-        AppendStroke(Triangles, Outline, Device(6.0f), GNavigationHalo, true);
-        AppendConvexPolygon(Triangles, Outline, Primary);
-    }
-
+    const bool bHasTriangle = NavigationGlyphTriangle(Glyph, Triangle);
     FVector2D Path[7];
     FVector2D Arrowhead[3];
-    if (NavigationGlyphLoopArt(Glyph, Path, Arrowhead))
-    {
-        const TArray<FVector2D> Source = NavigationPathPoints(Path);
-        TArray<FVector2D> Curve;
-        Curve.Reserve(Source.Num());
-        for (const FVector2D& Point : Source)
-        {
-            Curve.Add(At(Point));
-        }
-        if (bGlow)
-        {
-            AppendStroke(Triangles, Curve, Device(7.0f + 18.0f), Glow, false);
-        }
-        AppendStroke(Triangles, Curve, Device(7.0f + 5.0f), GNavigationHalo, false);
-        AppendStroke(Triangles, Curve, Device(7.0f), Primary, false);
+    const bool bHasLoop = NavigationGlyphLoopArt(Glyph, Path, Arrowhead);
+    const TArray<FVector2D> LoopSource = bHasLoop ? NavigationPathPoints(Path) : TArray<FVector2D>();
 
-        const TArray<FVector2D> Head = {At(Arrowhead[0]), At(Arrowhead[1]), At(Arrowhead[2])};
-        if (bGlow)
+    // Each layer reaches `Grow` pixels wider than the ink. Bloom layers only
+    // stroke the outline; the others also fill the solid parts.
+    const auto Layer = [&](float Offset, float Grow, const FLinearColor& Color, bool bBloom)
+    {
+        if (Color.A <= 0.0f)
         {
-            AppendStroke(Triangles, Head, Device(20.0f), Glow, true);
+            return;
         }
-        AppendStroke(Triangles, Head, Device(4.5f), Primary, true);
-        AppendConvexPolygon(Triangles, Head, NavigationArrowheadFill(State));
+        const float Width = InkWidth + Grow;
+        for (int32 Index = 0; Index < BarCount; ++Index)
+        {
+            AppendStroke(Triangles, {At(Bars[Index][0], Offset), At(Bars[Index][1], Offset)}, Width, Color, false);
+        }
+        if (bHasTriangle)
+        {
+            const TArray<FVector2D> Outline = {
+                At(Triangle[0], Offset), At(Triangle[1], Offset), At(Triangle[2], Offset)};
+            if (!bBloom)
+            {
+                AppendConvexPolygon(Triangles, Outline, Color);
+            }
+            // A thin outline rounds the tips off like the SVG's round joins.
+            AppendStroke(Triangles, Outline, bBloom ? Width : InkWidth * 0.5f + Grow, Color, true);
+        }
+        if (bHasLoop)
+        {
+            TArray<FVector2D> Curve;
+            Curve.Reserve(LoopSource.Num());
+            for (const FVector2D& Point : LoopSource)
+            {
+                Curve.Add(At(Point, Offset));
+            }
+            AppendStroke(Triangles, Curve, Width, Color, false);
+            const TArray<FVector2D> Head = {
+                At(Arrowhead[0], Offset), At(Arrowhead[1], Offset), At(Arrowhead[2], Offset)};
+            if (!bBloom)
+            {
+                AppendConvexPolygon(Triangles, Head, Color);
+            }
+            AppendStroke(Triangles, Head, bBloom ? Width : InkWidth * 0.55f + Grow, Color, true);
+        }
+    };
+
+    // Bloom, then the halo and drop shadow, then the ink itself.
+    if (Hover > 0.0f)
+    {
+        Layer(0.0f, Device(GNavigationBloomWidth), WithAlpha(GNavigationAccent, 0.10f * Hover * Fade), true);
+        Layer(0.0f, Device(14.0f), WithAlpha(GNavigationAccent, 0.22f * Hover * Fade), true);
+    }
+    Layer(0.0f, Device(GNavigationHaloWidth), FLinearColor(0.0f, 0.0f, 0.0f, 0.34f * Fade), false);
+    Layer(
+        GNavigationInkShadowOffset * (1.0f - 0.6f * Down),
+        0.0f,
+        FLinearColor(0.0f, 0.0f, 0.0f, (0.38f - 0.22f * Down) * Fade),
+        false);
+    const FLinearColor Ink = FMath::Lerp(FMath::Lerp(GNavigationInk, GNavigationAccent, Hover), GNavigationPressedInk, Down);
+    Layer(0.0f, 0.0f, WithAlpha(Ink, (0.90f + 0.10f * Hover) * Fade), false);
+
+    // Ripple emitted by a press.
+    const float Ripple = NavigationRipple[GlyphIndex];
+    if (Ripple < 1.0f)
+    {
+        const float Spread = NavigationEaseOut(Ripple);
+        const float Radius = bZoom ? 16.0f + 26.0f * Spread : 30.0f + 44.0f * Spread;
+        AppendStroke(
+            Triangles, NavigationCircle(PivotPoint, Radius * ArtScale),
+            Device(5.0f * (1.0f - Spread) + 0.5f),
+            WithAlpha(GNavigationAccent, 0.7f * (1.0f - Ripple) * Fade), true);
     }
 }
 

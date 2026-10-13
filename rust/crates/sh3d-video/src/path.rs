@@ -22,6 +22,7 @@ impl VideoFrameCamera {
                 * Mat4::from_rotation_y(-camera.yaw + std::f32::consts::PI)
                 * Mat4::from_rotation_x(-pitch),
             horizontal_field_of_view_radians: camera.field_of_view,
+            projection_offset: camera.projection_offset(),
             lens: match camera.lens {
                 CameraLens::Pinhole => PhotoLens::Pinhole,
                 CameraLens::Normal => PhotoLens::ThinLens,
@@ -76,6 +77,12 @@ impl VideoPath {
                 hash_bytes(&mut hash, &value.to_bits().to_le_bytes());
             }
             hash_bytes(&mut hash, &camera.time.to_le_bytes());
+            if camera.projection_offset() != [0.0; 2] {
+                hash_bytes(&mut hash, b"projection-offset");
+                for value in camera.projection_offset() {
+                    hash_bytes(&mut hash, &value.to_bits().to_le_bytes());
+                }
+            }
             hash_bytes(
                 &mut hash,
                 &[match camera.lens {
@@ -152,10 +159,14 @@ pub fn interpolate_camera_path(
             target.z - previous.z,
         )
         .length();
+        let previous_offset = previous.projection_offset();
+        let target_offset = target.projection_offset();
         let frame_count = (distance / move_distance_per_frame)
             .max((target.yaw - previous.yaw).abs() / move_angle_per_frame)
             .max((target.pitch - previous.pitch).abs() / move_angle_per_frame)
             .max((target.field_of_view - previous.field_of_view).abs() / move_angle_per_frame)
+            .max((target_offset[0] - previous_offset[0]).abs() / move_angle_per_frame)
+            .max((target_offset[1] - previous_offset[1]).abs() / move_angle_per_frame)
             .max((target.time - previous.time).unsigned_abs() as f32 / elapsed_time_per_frame)
             as usize;
         if frames
@@ -183,6 +194,10 @@ pub fn interpolate_camera_path(
                 camera.yaw = previous.yaw + delta_yaw * step_f32;
                 camera.pitch = previous.pitch + delta_pitch * step_f32;
                 camera.field_of_view = previous.field_of_view + delta_fov * step_f32;
+                camera.set_projection_offset(std::array::from_fn(|axis| {
+                    previous_offset[axis]
+                        + (target_offset[axis] - previous_offset[axis]) * step_f32 / divisor
+                })).expect("camera projection offsets remain finite during interpolation");
                 camera.time = previous.time + delta_time.saturating_mul(step as i64);
                 camera.lens = CameraLens::Pinhole;
                 frames.push(VideoFrameCamera(camera));

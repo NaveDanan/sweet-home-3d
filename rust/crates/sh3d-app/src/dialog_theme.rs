@@ -1,56 +1,207 @@
 //! Shared look and feel for every dialog window of the application.
 //!
-//! The palette, metrics and widget shapes below reproduce the reference HTML
-//! mock-up (`Modify furniture` / `Modify deformation`): a light `#fbfbfb`
-//! rounded card with a flat title bar, `#d9d9d9` fieldsets carrying a legend on
-//! their top border, white bordered inputs with spinner arrows, blue `#0078d4`
-//! accents and a footer whose primary button is filled with the accent color.
+//! The metrics and widget shapes below reproduce the reference HTML mock-up
+//! (`Modify furniture` / `Modify deformation`): a rounded card with a flat
+//! title bar, fieldsets carrying a legend on their top border, bordered inputs
+//! with spinner arrows, accent-filled checkboxes and radio buttons, and a footer
+//! whose primary button is filled with the accent color.
+//!
+//! The colours come from [`palette`], which follows the application theme the
+//! header toggle selects: the Light theme wears the mock-up's own `#fbfbfb`
+//! card, `#d9d9d9` fieldsets, white inputs and `#0078d4` accents, while the
+//! Dark and Cowboy themes derive every dialog colour from their
+//! [`crate::theme::Palette`] so a dialog never opens as a light card over a
+//! dark main window.
 
+use crate::theme::{self, AppTheme};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, Response, RichText,
     Sense, Shadow, Stroke, StrokeKind, TextStyle, Ui, Vec2, pos2, vec2,
 };
 
-/// Background of the dialog card (`#fbfbfb`).
-pub const DIALOG_BACKGROUND: Color32 = Color32::from_rgb(0xfb, 0xfb, 0xfb);
-/// Border of the dialog card (`#c9c9c9`).
-pub const DIALOG_BORDER: Color32 = Color32::from_rgb(0xc9, 0xc9, 0xc9);
-/// Title text of the title bar (`#1e1e1e`).
-pub const TITLE_TEXT: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
-/// Default body text (`#2b2b2b`).
-pub const TEXT: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
-/// Label text (`#333333`).
-pub const LABEL_TEXT: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
-/// Disabled text and controls (`#a8a8a8`).
-pub const DISABLED_TEXT: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
-/// Fieldset border (`#d9d9d9`).
-pub const FIELDSET_BORDER: Color32 = Color32::from_rgb(0xd9, 0xd9, 0xd9);
-/// Input border (`#bebebe`).
-pub const FIELD_BORDER: Color32 = Color32::from_rgb(0xbe, 0xbe, 0xbe);
-/// Input background.
-pub const FIELD_BACKGROUND: Color32 = Color32::WHITE;
-/// Focused input border (`#298bfb`).
-pub const FIELD_FOCUS_BORDER: Color32 = Color32::from_rgb(0x29, 0x8b, 0xfb);
-/// Accent color shared by primary buttons, checkboxes and radio buttons.
-pub const ACCENT: Color32 = Color32::from_rgb(0x00, 0x78, 0xd4);
-/// Hovered accent (`#006abc`).
-pub const ACCENT_HOVERED: Color32 = Color32::from_rgb(0x00, 0x6a, 0xbc);
-/// Border of the primary button (`#005a9e`).
-pub const ACCENT_BORDER: Color32 = Color32::from_rgb(0x00, 0x5a, 0x9e);
-/// Regular button background (`#fbfbfb`).
-pub const BUTTON_BACKGROUND: Color32 = Color32::from_rgb(0xfb, 0xfb, 0xfb);
-/// Hovered button background (`#f0f0f0`).
-pub const BUTTON_HOVERED: Color32 = Color32::from_rgb(0xf0, 0xf0, 0xf0);
-/// Pressed button background.
-pub const BUTTON_ACTIVE: Color32 = Color32::from_rgb(0xe4, 0xe4, 0xe4);
-/// Button border (`#c4c4c4`).
-pub const BUTTON_BORDER: Color32 = Color32::from_rgb(0xc4, 0xc4, 0xc4);
-/// Hover background of the title bar close button (`#e81123`).
-pub const CLOSE_HOVERED: Color32 = Color32::from_rgb(0xe8, 0x11, 0x23);
-/// Error text of validation messages.
-pub const ERROR_TEXT: Color32 = Color32::from_rgb(0xc4, 0x2b, 0x1c);
-/// Background of read-only viewports embedded in dialogs (`#e5e5e5`).
-pub const VIEWPORT_BACKGROUND: Color32 = Color32::from_rgb(0xe5, 0xe5, 0xe5);
+/// Every colour a dialog paints with, for one [`AppTheme`].
+///
+/// Read it through [`palette`] at paint time rather than caching it: the
+/// active theme is process-wide and may change between two frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialogPalette {
+    /// Background of the dialog card.
+    pub background: Color32,
+    /// Background of a Java-style dialog, Swing's control colour on Light.
+    pub java_background: Color32,
+    /// Border of the dialog card.
+    pub border: Color32,
+    /// Title text of the title bar and fieldset legends.
+    pub title_text: Color32,
+    /// Default body text.
+    pub text: Color32,
+    /// Label text next to fields and on checkboxes.
+    pub label_text: Color32,
+    /// Disabled text and controls.
+    pub disabled_text: Color32,
+    /// Fieldset border.
+    pub fieldset_border: Color32,
+    /// Input border.
+    pub field_border: Color32,
+    /// Hovered input border.
+    pub field_hover_border: Color32,
+    /// Focused input border.
+    pub field_focus_border: Color32,
+    /// Input background.
+    pub field_background: Color32,
+    /// Border of an unchecked checkbox or radio button.
+    pub control_border: Color32,
+    /// Border of a hovered, unchecked checkbox or radio button.
+    pub control_border_hovered: Color32,
+    /// Fill of inactive egui controls such as slider rails.
+    pub control_background: Color32,
+    /// Faint striping and disabled control fill.
+    pub faint_background: Color32,
+    /// Accent color shared by primary buttons, checkboxes and radio buttons.
+    pub accent: Color32,
+    /// Hovered accent.
+    pub accent_hovered: Color32,
+    /// Border of the primary button and of checked controls.
+    pub accent_border: Color32,
+    /// Text and marks drawn on an accent fill.
+    pub on_accent: Color32,
+    /// Regular button background.
+    pub button_background: Color32,
+    /// Hovered button background.
+    pub button_hovered: Color32,
+    /// Pressed button background.
+    pub button_active: Color32,
+    /// Button border.
+    pub button_border: Color32,
+    /// Hover background of the title bar close button.
+    pub close_hovered: Color32,
+    /// Glyphs: the close cross, spinner arrows and the mixed-state dash.
+    pub icon: Color32,
+    /// Error text of validation messages.
+    pub error_text: Color32,
+    /// Warning text.
+    pub warning_text: Color32,
+    /// Confirmation text such as "Drawing set updated.".
+    pub success_text: Color32,
+    /// Informational status text such as "Rebuilding terrain…".
+    pub info_text: Color32,
+    /// Soft background behind a warning or issue card.
+    pub warning_background: Color32,
+    /// Background of read-only viewports embedded in dialogs.
+    pub viewport_background: Color32,
+    /// Outline of a colour or texture swatch inset.
+    pub swatch_border: Color32,
+}
+
+/// The reference mock-up, worn by the Light theme.
+const LIGHT: DialogPalette = DialogPalette {
+    background: Color32::from_rgb(0xfb, 0xfb, 0xfb),
+    java_background: Color32::from_gray(240),
+    border: Color32::from_rgb(0xc9, 0xc9, 0xc9),
+    title_text: Color32::from_rgb(0x1e, 0x1e, 0x1e),
+    text: Color32::from_rgb(0x2b, 0x2b, 0x2b),
+    label_text: Color32::from_rgb(0x33, 0x33, 0x33),
+    disabled_text: Color32::from_rgb(0xa8, 0xa8, 0xa8),
+    fieldset_border: Color32::from_rgb(0xd9, 0xd9, 0xd9),
+    field_border: Color32::from_rgb(0xbe, 0xbe, 0xbe),
+    field_hover_border: Color32::from_rgb(0x9c, 0x9c, 0x9c),
+    field_focus_border: Color32::from_rgb(0x29, 0x8b, 0xfb),
+    field_background: Color32::WHITE,
+    control_border: Color32::from_rgb(0x9a, 0x9a, 0x9a),
+    control_border_hovered: Color32::from_rgb(0x7a, 0x7a, 0x7a),
+    control_background: Color32::from_rgb(0xe4, 0xe4, 0xe4),
+    faint_background: Color32::from_rgb(0xf3, 0xf3, 0xf3),
+    accent: Color32::from_rgb(0x00, 0x78, 0xd4),
+    accent_hovered: Color32::from_rgb(0x00, 0x6a, 0xbc),
+    accent_border: Color32::from_rgb(0x00, 0x5a, 0x9e),
+    on_accent: Color32::WHITE,
+    button_background: Color32::from_rgb(0xfb, 0xfb, 0xfb),
+    button_hovered: Color32::from_rgb(0xf0, 0xf0, 0xf0),
+    button_active: Color32::from_rgb(0xe4, 0xe4, 0xe4),
+    button_border: Color32::from_rgb(0xc4, 0xc4, 0xc4),
+    close_hovered: Color32::from_rgb(0xe8, 0x11, 0x23),
+    icon: Color32::from_rgb(0x55, 0x55, 0x55),
+    error_text: Color32::from_rgb(0xc4, 0x2b, 0x1c),
+    warning_text: Color32::from_rgb(0x9d, 0x5d, 0x00),
+    success_text: Color32::from_rgb(0x14, 0x69, 0x46),
+    info_text: Color32::from_rgb(0x24, 0x69, 0x8b),
+    warning_background: Color32::from_rgb(0xff, 0xf4, 0xda),
+    viewport_background: Color32::from_rgb(0xe5, 0xe5, 0xe5),
+    swatch_border: Color32::from_rgb(0x33, 0x33, 0x33),
+};
+
+/// The dialog colours of a dark theme, derived from its main-window palette so
+/// a dialog is the same surface as the floating panels of that theme.
+fn dark_dialog_palette(main: theme::Palette) -> DialogPalette {
+    DialogPalette {
+        background: main.panel,
+        java_background: main.panel,
+        border: main.border,
+        title_text: main.text_title,
+        text: main.text,
+        label_text: main.text,
+        disabled_text: main.disabled_text,
+        fieldset_border: main.border,
+        field_border: main.button_border,
+        field_hover_border: theme::mix(main.button_border, main.text, 0.3),
+        field_focus_border: main.accent,
+        field_background: main.input,
+        control_border: theme::mix(main.button_border, main.text, 0.35),
+        control_border_hovered: theme::mix(main.button_border, main.text, 0.55),
+        control_background: main.input,
+        faint_background: main.table_header,
+        accent: main.accent,
+        accent_hovered: theme::mix(main.accent, main.text, 0.15),
+        accent_border: main.checkbox_border,
+        on_accent: main.on_selection,
+        button_background: main.button,
+        button_hovered: main.button_hovered,
+        button_active: main.button_active,
+        button_border: main.button_border,
+        close_hovered: LIGHT.close_hovered,
+        icon: main.icon,
+        error_text: Color32::from_rgb(0xf2, 0x7c, 0x6f),
+        warning_text: Color32::from_rgb(0xe6, 0xa4, 0x3c),
+        success_text: Color32::from_rgb(0x6c, 0xc6, 0x8e),
+        info_text: Color32::from_rgb(0x6f, 0xb8, 0xea),
+        warning_background: theme::mix(main.panel, Color32::from_rgb(0xe6, 0xa4, 0x3c), 0.18),
+        viewport_background: main.window,
+        swatch_border: theme::mix(main.panel, main.text, 0.45),
+    }
+}
+
+/// The dialog colours of the active [`AppTheme`].
+#[must_use]
+pub fn palette() -> DialogPalette {
+    palette_for(theme::current())
+}
+
+/// The dialog colours of `app_theme`.
+#[must_use]
+pub fn palette_for(app_theme: AppTheme) -> DialogPalette {
+    match app_theme {
+        AppTheme::Light => LIGHT,
+        dark => dark_dialog_palette(dark.palette()),
+    }
+}
+
+/// Whether `ui` is drawn inside a dialog opened with
+/// [`DialogWindow::java_style`], whose controls copy Swing's metrics.
+#[must_use]
+pub fn is_java_style(ui: &Ui) -> bool {
+    let ctx = ui.ctx();
+    ctx.data(|data| data.get_temp::<bool>(ctx.viewport_id().0.with("java_style")))
+        .unwrap_or(false)
+}
+
+/// Swing's exact colours on the Light theme; the themed palette elsewhere.
+fn only_on_light(light: Color32, themed: Color32) -> Color32 {
+    if theme::current() == AppTheme::Light {
+        light
+    } else {
+        themed
+    }
+}
 
 /// Body font size of the mock-up.
 pub const FONT_SIZE: f32 = 12.0;
@@ -66,8 +217,8 @@ const SPINNER_ARROWS_WIDTH: f32 = 15.0;
 /// Frame of a dialog card: rounded, bordered and shadowed like the mock-up.
 pub fn dialog_frame() -> egui::Frame {
     egui::Frame::NONE
-        .fill(DIALOG_BACKGROUND)
-        .stroke(Stroke::new(1.0, DIALOG_BORDER))
+        .fill(palette().background)
+        .stroke(Stroke::new(1.0, palette().border))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin {
             left: 14,
@@ -184,6 +335,7 @@ pub struct DialogWindow<'open> {
     initial_position: Option<egui::Pos2>,
     java_style: bool,
     fit_content_width: bool,
+    fill: Option<Color32>,
 }
 
 impl DialogWindow<'static> {
@@ -200,6 +352,7 @@ impl DialogWindow<'static> {
             initial_position: None,
             java_style: false,
             fit_content_width: false,
+            fill: None,
         }
     }
 }
@@ -267,6 +420,14 @@ impl<'open> DialogWindow<'open> {
         self
     }
 
+    /// Background of the window around the dialog content, for dialogs that
+    /// follow the application theme instead of the light dialog palette.
+    #[must_use]
+    pub fn fill(mut self, fill: Color32) -> Self {
+        self.fill = Some(fill);
+        self
+    }
+
     /// Allow a content-sized dialog to shrink when its controls change.
     #[must_use]
     pub fn fit_content_width(mut self) -> Self {
@@ -320,6 +481,7 @@ impl<'open> DialogWindow<'open> {
             initial_position,
             java_style,
             fit_content_width,
+            fill,
         } = self;
         if open.as_deref().is_some_and(|open| !*open) {
             return None;
@@ -341,6 +503,7 @@ impl<'open> DialogWindow<'open> {
                 initial_position,
                 java_style,
                 fit_content_width,
+                fill,
             }
             .show_in_main_window(ctx, add_contents);
         }
@@ -377,6 +540,11 @@ impl<'open> DialogWindow<'open> {
             min_size,
             initial_dialog_position(ctx, id, size, initial_position),
         );
+        if ctx.input(|input| input.raw.viewports.contains_key(&egui::ViewportId(id))) {
+            // Creation hints must not become commands that compete with a
+            // native move/resize. The viewport owns its live bounds.
+            builder.inner_size = None;
+        }
         if java_style {
             builder = builder.with_decorations(false).with_resizable(false);
         }
@@ -394,9 +562,9 @@ impl<'open> DialogWindow<'open> {
                 .frame(
                     egui::Frame::NONE
                         .fill(if java_style {
-                            Color32::from_gray(240)
+                            palette().java_background
                         } else {
-                            DIALOG_BACKGROUND
+                            fill.unwrap_or(palette().background)
                         })
                         .inner_margin(if java_style {
                             Margin {
@@ -456,12 +624,16 @@ impl<'open> DialogWindow<'open> {
             );
         }
         let title = remembered_title(ctx, self.id, self.title);
-        let mut window =
-            egui::Window::new(RichText::new(title).size(13.0).strong().color(TITLE_TEXT))
-                .id(self.id)
-                .collapsible(false)
-                .frame(dialog_frame())
-                .resizable(self.resizable);
+        let mut window = egui::Window::new(
+            RichText::new(title)
+                .size(13.0)
+                .strong()
+                .color(palette().title_text),
+        )
+        .id(self.id)
+        .collapsible(false)
+        .frame(dialog_frame().fill(self.fill.unwrap_or(palette().background)))
+        .resizable(self.resizable);
         if let Some(open) = self.open {
             window = window.open(open);
         }
@@ -534,6 +706,9 @@ fn initial_dialog_position(
     size: Vec2,
     requested: Option<egui::Pos2>,
 ) -> Option<egui::Pos2> {
+    if ctx.input(|input| input.raw.viewports.contains_key(&egui::ViewportId(id))) {
+        return None;
+    }
     let key = id.with("dialog_position");
     if let Some(position) = ctx.data(|data| data.get_temp::<egui::Pos2>(key)) {
         return Some(position);
@@ -566,6 +741,19 @@ fn fit_dialog_window(
     else {
         return;
     };
+    // A maximized or full-screen window belongs to the window manager: fitting
+    // it would shrink it, the user's maximize would grow it back, and the two
+    // would fight every frame. Its restored size stays remembered meanwhile.
+    let (maximized, fullscreen) = ctx.input(|input| {
+        let viewport = input.viewport();
+        (
+            viewport.maximized.unwrap_or(false),
+            viewport.fullscreen.unwrap_or(false),
+        )
+    });
+    if maximized || fullscreen {
+        return;
+    }
     let margin = Vec2::new(
         f32::from(DIALOG_CONTENT_MARGIN.left + DIALOG_CONTENT_MARGIN.right),
         f32::from(
@@ -614,11 +802,13 @@ fn fitted_dialog_size(current: Vec2, needed: Vec2, min_size: Vec2, limit: Vec2) 
 }
 
 /// Applies the dialog palette, fonts and metrics to `ui` and its children.
+///
+/// The palette is the one of the active [`AppTheme`], so the same call makes a
+/// dialog light, dark or cowboy along with the main window.
 pub fn apply(ui: &mut Ui) {
-    let java_style = ui
-        .ctx()
-        .data(|data| data.get_temp::<bool>(ui.ctx().viewport_id().0.with("java_style")))
-        .unwrap_or(false);
+    let java_style = is_java_style(ui);
+    let palette = palette();
+    let dark = theme::current().is_dark();
     let style = ui.style_mut();
     style
         .text_styles
@@ -643,62 +833,62 @@ pub fn apply(ui: &mut Ui) {
     style.spacing.combo_height = 260.0;
 
     let visuals = &mut style.visuals;
-    visuals.dark_mode = false;
+    visuals.dark_mode = dark;
     visuals.override_text_color = None;
     visuals.panel_fill = if java_style {
-        Color32::from_gray(240)
+        palette.java_background
     } else {
-        DIALOG_BACKGROUND
+        palette.background
     };
     visuals.window_fill = visuals.panel_fill;
-    visuals.window_stroke = Stroke::new(1.0, DIALOG_BORDER);
+    visuals.window_stroke = Stroke::new(1.0, palette.border);
     visuals.window_corner_radius = CornerRadius::same(8);
     visuals.menu_corner_radius = CornerRadius::same(4);
-    visuals.faint_bg_color = Color32::from_rgb(0xf3, 0xf3, 0xf3);
-    visuals.extreme_bg_color = FIELD_BACKGROUND;
-    visuals.text_edit_bg_color = Some(FIELD_BACKGROUND);
-    visuals.weak_text_color = Some(DISABLED_TEXT);
+    visuals.faint_bg_color = palette.faint_background;
+    visuals.extreme_bg_color = palette.field_background;
+    visuals.text_edit_bg_color = Some(palette.field_background);
+    visuals.weak_text_color = Some(palette.disabled_text);
     visuals.striped = false;
     visuals.disabled_alpha = 0.55;
-    visuals.selection.bg_fill = ACCENT;
-    visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-    visuals.hyperlink_color = ACCENT;
-    visuals.warn_fg_color = Color32::from_rgb(0x9d, 0x5d, 0x00);
-    visuals.error_fg_color = ERROR_TEXT;
+    visuals.selection.bg_fill = palette.accent;
+    visuals.selection.stroke = Stroke::new(1.0, palette.on_accent);
+    visuals.hyperlink_color = palette.accent;
+    visuals.warn_fg_color = palette.warning_text;
+    visuals.error_fg_color = palette.error_text;
 
     let widgets = &mut visuals.widgets;
-    widgets.noninteractive.bg_fill = DIALOG_BACKGROUND;
-    widgets.noninteractive.weak_bg_fill = DIALOG_BACKGROUND;
-    widgets.noninteractive.bg_stroke = Stroke::new(1.0, FIELDSET_BORDER);
-    widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    widgets.noninteractive.bg_fill = visuals.panel_fill;
+    widgets.noninteractive.weak_bg_fill = visuals.panel_fill;
+    widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.fieldset_border);
+    widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.text);
     widgets.noninteractive.corner_radius = CornerRadius::same(2);
     widgets.noninteractive.expansion = 0.0;
 
-    widgets.inactive.bg_fill = Color32::from_rgb(0xe4, 0xe4, 0xe4);
-    widgets.inactive.weak_bg_fill = BUTTON_BACKGROUND;
-    widgets.inactive.bg_stroke = Stroke::new(1.0, BUTTON_BORDER);
-    widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    widgets.inactive.bg_fill = palette.control_background;
+    widgets.inactive.weak_bg_fill = palette.button_background;
+    widgets.inactive.bg_stroke = Stroke::new(1.0, palette.button_border);
+    widgets.inactive.fg_stroke = Stroke::new(1.0, palette.text);
     widgets.inactive.corner_radius = CornerRadius::same(4);
     widgets.inactive.expansion = 0.0;
 
-    widgets.hovered.bg_fill = FIELD_BACKGROUND;
-    widgets.hovered.weak_bg_fill = BUTTON_HOVERED;
-    widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0xac, 0xac, 0xac));
-    widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+    widgets.hovered.bg_fill = palette.field_background;
+    widgets.hovered.weak_bg_fill = palette.button_hovered;
+    widgets.hovered.bg_stroke = Stroke::new(1.0, palette.field_hover_border);
+    widgets.hovered.fg_stroke = Stroke::new(1.0, palette.text);
     widgets.hovered.corner_radius = CornerRadius::same(4);
     widgets.hovered.expansion = 0.0;
 
-    widgets.active.bg_fill = FIELD_BACKGROUND;
-    widgets.active.weak_bg_fill = BUTTON_ACTIVE;
-    widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
-    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+    widgets.active.bg_fill = palette.field_background;
+    widgets.active.weak_bg_fill = palette.button_active;
+    widgets.active.bg_stroke = Stroke::new(1.0, palette.accent);
+    widgets.active.fg_stroke = Stroke::new(1.0, palette.text);
     widgets.active.corner_radius = CornerRadius::same(4);
     widgets.active.expansion = 0.0;
 
-    widgets.open.bg_fill = FIELD_BACKGROUND;
-    widgets.open.weak_bg_fill = BUTTON_HOVERED;
-    widgets.open.bg_stroke = Stroke::new(1.0, FIELD_BORDER);
-    widgets.open.fg_stroke = Stroke::new(1.0, TEXT);
+    widgets.open.bg_fill = palette.field_background;
+    widgets.open.weak_bg_fill = palette.button_hovered;
+    widgets.open.bg_stroke = Stroke::new(1.0, palette.field_border);
+    widgets.open.fg_stroke = Stroke::new(1.0, palette.text);
     widgets.open.corner_radius = CornerRadius::same(4);
     widgets.open.expansion = 0.0;
 }
@@ -808,7 +998,7 @@ fn title_bar_content(ui: &mut Ui, title: &str, icon_png: Option<&'static [u8]>) 
             ui.label(
                 RichText::new(title)
                     .font(FontId::new(12.0, family))
-                    .color(TITLE_TEXT),
+                    .color(palette().title_text),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 close = close_button(ui).clicked();
@@ -828,7 +1018,12 @@ fn title_bar_content(ui: &mut Ui, title: &str, icon_png: Option<&'static [u8]>) 
         // to paint its own caption. See [`DialogWindow`].
         let mut closed = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(title).size(13.0).strong().color(TITLE_TEXT));
+            ui.label(
+                RichText::new(title)
+                    .size(13.0)
+                    .strong()
+                    .color(palette().title_text),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 closed = close_button(ui).clicked();
             });
@@ -901,9 +1096,9 @@ pub fn close_button(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
     let painter = ui.painter();
     let (background, foreground) = if response.hovered() {
-        (CLOSE_HOVERED, Color32::WHITE)
+        (palette().close_hovered, Color32::WHITE)
     } else {
-        (Color32::TRANSPARENT, Color32::from_rgb(0x55, 0x55, 0x55))
+        (Color32::TRANSPARENT, palette().icon)
     };
     painter.rect_filled(rect, CornerRadius::same(4), background);
     let center = rect.center();
@@ -931,15 +1126,24 @@ pub fn close_button(ui: &mut Ui) -> Response {
 /// The legend is painted inside the frame rectangle so a fieldset never draws
 /// outside the space it reserved, which keeps localized dialogs clip-safe.
 pub fn fieldset<R>(ui: &mut Ui, legend: &str, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
-    let java_style = ui.visuals().panel_fill == Color32::from_gray(240);
+    fieldset_with_padding(ui, legend, 12, add_contents)
+}
+
+pub fn fieldset_with_padding<R>(
+    ui: &mut Ui,
+    legend: &str,
+    horizontal_padding: i8,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let java_style = is_java_style(ui);
     ui.add_space(2.0);
     let legend_height = if legend.is_empty() { 0 } else { 6 };
     let inner = egui::Frame::NONE
-        .stroke(Stroke::new(1.0, FIELDSET_BORDER))
+        .stroke(Stroke::new(1.0, palette().fieldset_border))
         .corner_radius(CornerRadius::same(2))
         .inner_margin(Margin {
-            left: 12,
-            right: 12,
+            left: horizontal_padding,
+            right: horizontal_padding,
             top: if java_style { 10 } else { 8 + legend_height },
             bottom: if java_style { 4 } else { 7 },
         })
@@ -952,7 +1156,7 @@ pub fn fieldset<R>(ui: &mut Ui, legend: &str, add_contents: impl FnOnce(&mut Ui)
         let galley = ui.painter().layout_no_wrap(
             legend.to_owned(),
             FontId::proportional(FONT_SIZE),
-            TITLE_TEXT,
+            palette().title_text,
         );
         let size = galley.size();
         let origin = pos2(
@@ -964,7 +1168,7 @@ pub fn fieldset<R>(ui: &mut Ui, legend: &str, add_contents: impl FnOnce(&mut Ui)
             CornerRadius::ZERO,
             ui.visuals().panel_fill,
         );
-        ui.painter().galley(origin, galley, TITLE_TEXT);
+        ui.painter().galley(origin, galley, palette().title_text);
     }
     inner.inner
 }
@@ -987,16 +1191,16 @@ pub fn single_line_label(ui: &mut Ui, text: impl Into<String>) -> Response {
 }
 
 fn dialog_label_color(ui: &Ui) -> Color32 {
-    if ui.visuals().panel_fill == Color32::from_gray(240) {
-        Color32::from_gray(100)
+    if is_java_style(ui) {
+        only_on_light(Color32::from_gray(100), palette().label_text)
     } else {
-        LABEL_TEXT
+        palette().label_text
     }
 }
 
 /// A right-aligned label of fixed width, used by the form rows of the mock-up.
 pub fn label_sized(ui: &mut Ui, width: f32, text: impl Into<String>) -> Response {
-    if ui.visuals().panel_fill == Color32::from_gray(240) {
+    if is_java_style(ui) {
         let (rect, response) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
         ui.painter().text(
             rect.left_center(),
@@ -1022,7 +1226,7 @@ pub fn text_field(ui: &mut Ui, width: f32, text: &mut String) -> Response {
 
 /// A white bordered single line text field showing `hint` while empty.
 pub fn text_field_hinted(ui: &mut Ui, width: f32, text: &mut String, hint: &str) -> Response {
-    let height = if ui.visuals().panel_fill == Color32::from_gray(240) {
+    let height = if is_java_style(ui) {
         22.0
     } else {
         FIELD_HEIGHT
@@ -1039,7 +1243,7 @@ pub fn text_field_hinted(ui: &mut Ui, width: f32, text: &mut String, hint: &str)
         }
     });
     scope.inner.layer_id = scope.response.layer_id;
-    paint_java_field_focus(ui, &scope.inner);
+    paint_field_focus(ui, &scope.inner);
     scope.inner
 }
 
@@ -1096,7 +1300,7 @@ pub fn spinner_decimals_with_precision(
         *value = *range.start();
     }
     let step = spinner_step(&range, speed);
-    let java_style = ui.visuals().panel_fill == Color32::from_gray(240);
+    let java_style = is_java_style(ui);
     let height = if java_style { 22.0 } else { FIELD_HEIGHT };
     ui.scope(|ui| {
         field_visuals(ui);
@@ -1169,7 +1373,7 @@ pub fn spinner_decimals_with_precision(
                         }
                     }
                     ui.data_mut(|data| data.insert_temp(text_id, text));
-                    paint_java_field_focus(ui, &response);
+                    paint_field_focus(ui, &response);
                     response
                 } else {
                     let mut drag = egui::DragValue::new(value)
@@ -1233,7 +1437,7 @@ pub fn spinner_text(
     step: f64,
     maximum: f64,
 ) -> Response {
-    let java_style = ui.visuals().panel_fill == Color32::from_gray(240);
+    let java_style = is_java_style(ui);
     let height = if java_style { 22.0 } else { FIELD_HEIGHT };
     ui.scope(|ui| {
         field_visuals(ui);
@@ -1251,7 +1455,7 @@ pub fn spinner_text(
                         .margin(Margin::symmetric(6, 3))
                         .horizontal_align(Align::Max),
                 );
-                paint_java_field_focus(ui, &response);
+                paint_field_focus(ui, &response);
                 let (arrows, _) =
                     ui.allocate_exact_size(vec2(SPINNER_ARROWS_WIDTH, height), Sense::hover());
                 let enabled = ui.is_enabled();
@@ -1324,16 +1528,16 @@ pub fn color_preview(ui: &mut Ui, color: Color32, inset: Vec2) -> Response {
 pub fn color_preview_sized(ui: &mut Ui, width: f32, color: Color32, inset: Vec2) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(3), FIELD_BACKGROUND);
+    painter.rect_filled(rect, CornerRadius::same(3), palette().field_background);
     painter.rect_stroke(
         rect,
         CornerRadius::same(3),
         Stroke::new(
             1.0,
             if response.hovered() {
-                ACCENT
+                palette().accent
             } else {
-                FIELD_BORDER
+                palette().field_border
             },
         ),
         StrokeKind::Inside,
@@ -1343,7 +1547,7 @@ pub fn color_preview_sized(ui: &mut Ui, width: f32, color: Color32, inset: Vec2)
     painter.rect_stroke(
         inner,
         CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::from_rgb(0x33, 0x33, 0x33)),
+        Stroke::new(1.0, palette().swatch_border),
         StrokeKind::Inside,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1360,16 +1564,16 @@ pub fn texture_preview_sized(
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(3), FIELD_BACKGROUND);
+    painter.rect_filled(rect, CornerRadius::same(3), palette().field_background);
     painter.rect_stroke(
         rect,
         CornerRadius::same(3),
         Stroke::new(
             1.0,
             if response.hovered() {
-                ACCENT
+                palette().accent
             } else {
-                FIELD_BORDER
+                palette().field_border
             },
         ),
         StrokeKind::Inside,
@@ -1391,7 +1595,7 @@ pub fn texture_preview_sized(
     painter.rect_stroke(
         inner,
         CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::from_rgb(0x33, 0x33, 0x33)),
+        Stroke::new(1.0, palette().swatch_border),
         StrokeKind::Inside,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1417,7 +1621,8 @@ fn spinner_arrow(ui: &mut Ui, rect: Rect, up: bool, enabled: bool) -> bool {
         },
     );
     let painter = ui.painter();
-    if ui.visuals().panel_fill == Color32::from_gray(240) {
+    let palette = palette();
+    if is_java_style(ui) {
         let pill = rect.shrink2(vec2(0.5, 0.0));
         let corners = if up {
             CornerRadius {
@@ -1438,9 +1643,9 @@ fn spinner_arrow(ui: &mut Ui, rect: Rect, up: bool, enabled: bool) -> bool {
             pill,
             corners,
             if response.hovered() {
-                Color32::from_gray(232)
+                only_on_light(Color32::from_gray(232), palette.button_hovered)
             } else {
-                Color32::from_gray(250)
+                only_on_light(Color32::from_gray(250), palette.button_background)
             },
         );
         if !up {
@@ -1450,15 +1655,18 @@ fn spinner_arrow(ui: &mut Ui, rect: Rect, up: bool, enabled: bool) -> bool {
             painter.rect_stroke(
                 outline,
                 CornerRadius::same(7),
-                Stroke::new(1.0, Color32::from_gray(216)),
+                Stroke::new(
+                    1.0,
+                    only_on_light(Color32::from_gray(216), palette.button_border),
+                ),
                 StrokeKind::Inside,
             );
         }
         let center = rect.center();
         let color = if enabled {
-            Color32::from_gray(85)
+            only_on_light(Color32::from_gray(85), palette.icon)
         } else {
-            DISABLED_TEXT
+            palette.disabled_text
         };
         let direction = if up { -1.0 } else { 1.0 };
         painter.add(egui::Shape::line(
@@ -1472,13 +1680,13 @@ fn spinner_arrow(ui: &mut Ui, rect: Rect, up: bool, enabled: bool) -> bool {
         return enabled && response.clicked();
     }
     let background = if !enabled {
-        Color32::from_rgb(0xf4, 0xf4, 0xf4)
+        palette.faint_background
     } else if response.is_pointer_button_down_on() {
-        Color32::from_rgb(0xdd, 0xdd, 0xdd)
+        palette.button_active
     } else if response.hovered() {
-        Color32::from_rgb(0xe9, 0xe9, 0xe9)
+        palette.button_hovered
     } else {
-        Color32::from_rgb(0xfd, 0xfd, 0xfd)
+        palette.button_background
     };
     painter.rect_filled(rect.shrink(0.5), CornerRadius::ZERO, background);
     painter.line_segment(
@@ -1486,12 +1694,12 @@ fn spinner_arrow(ui: &mut Ui, rect: Rect, up: bool, enabled: bool) -> bool {
             pos2(rect.left(), rect.top()),
             pos2(rect.left(), rect.bottom()),
         ],
-        Stroke::new(1.0, Color32::from_rgb(0xe0, 0xe0, 0xe0)),
+        Stroke::new(1.0, palette.field_border),
     );
     let color = if enabled {
-        Color32::from_rgb(0x55, 0x55, 0x55)
+        palette.icon
     } else {
-        DISABLED_TEXT
+        palette.disabled_text
     };
     let center = rect.center();
     let half = 3.0;
@@ -1512,11 +1720,15 @@ fn spinner_arrow(ui: &mut Ui, rect: Rect, up: bool, enabled: bool) -> bool {
     enabled && response.clicked()
 }
 
+/// Field colours for the text helpers.
+///
+/// `selection.stroke` is deliberately left as [`apply`] set it: egui paints
+/// both the focused outline and the selected characters with that colour, so
+/// a focus-border blue here would hide selected text on the accent highlight.
+/// [`paint_field_focus`] draws the themed outline over egui's instead.
 fn field_visuals(ui: &mut Ui) {
-    let java_style = ui.visuals().panel_fill == Color32::from_gray(240);
-    if java_style {
-        ui.visuals_mut().selection.stroke = Stroke::new(1.5, Color32::from_rgb(60, 145, 235));
-    }
+    let java_style = is_java_style(ui);
+    let palette = palette();
     let visuals = &mut ui.visuals_mut().widgets;
     for widget in [
         &mut visuals.inactive,
@@ -1524,22 +1736,22 @@ fn field_visuals(ui: &mut Ui) {
         &mut visuals.active,
         &mut visuals.open,
     ] {
-        widget.weak_bg_fill = FIELD_BACKGROUND;
-        widget.bg_fill = FIELD_BACKGROUND;
+        widget.weak_bg_fill = palette.field_background;
+        widget.bg_fill = palette.field_background;
         widget.corner_radius = CornerRadius::same(if java_style { 0 } else { 3 });
         widget.expansion = 0.0;
     }
     visuals.inactive.bg_stroke = Stroke::new(
         1.0,
         if java_style {
-            Color32::from_gray(216)
+            only_on_light(Color32::from_gray(216), palette.field_border)
         } else {
-            FIELD_BORDER
+            palette.field_border
         },
     );
-    visuals.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x9c, 0x9c, 0x9c));
-    visuals.active.bg_stroke = Stroke::new(1.5, FIELD_FOCUS_BORDER);
-    visuals.open.bg_stroke = Stroke::new(1.0, FIELD_FOCUS_BORDER);
+    visuals.hovered.bg_stroke = Stroke::new(1.0, palette.field_hover_border);
+    visuals.active.bg_stroke = Stroke::new(1.5, palette.field_focus_border);
+    visuals.open.bg_stroke = Stroke::new(1.0, palette.field_focus_border);
 }
 
 /// A checkbox painted with the accent color of the mock-up.
@@ -1563,7 +1775,11 @@ pub fn checkbox_nullable_at(ui: &mut Ui, value: Option<bool>, text: impl Into<St
     let galley = ui.painter().layout_no_wrap(
         text,
         FontId::proportional(FONT_SIZE),
-        if enabled { LABEL_TEXT } else { DISABLED_TEXT },
+        if enabled {
+            palette().label_text
+        } else {
+            palette().disabled_text
+        },
     );
     let box_size = 13.0;
     let spacing = if galley.size().x > 0.0 { 6.0 } else { 0.0 };
@@ -1584,7 +1800,7 @@ pub fn checkbox_nullable_at(ui: &mut Ui, value: Option<bool>, text: impl Into<St
         pos2(rect.left(), rect.center().y - box_size / 2.0),
         Vec2::splat(box_size),
     );
-    let (fill, border) = if ui.visuals().panel_fill == Color32::from_gray(240) {
+    let (fill, border) = if is_java_style(ui) {
         java_box_colors(checked, enabled, response.hovered())
     } else {
         box_colors(checked, enabled, response.hovered())
@@ -1605,14 +1821,14 @@ pub fn checkbox_nullable_at(ui: &mut Ui, value: Option<bool>, text: impl Into<St
             Stroke::new(
                 1.5,
                 if enabled {
-                    Color32::from_gray(85)
+                    palette().icon
                 } else {
-                    DISABLED_TEXT
+                    palette().disabled_text
                 },
             ),
         );
     } else if checked {
-        let check = Stroke::new(1.6, Color32::WHITE);
+        let check = Stroke::new(1.6, palette().on_accent);
         let center = box_rect.center();
         painter.line_segment(
             [
@@ -1635,33 +1851,50 @@ pub fn checkbox_nullable_at(ui: &mut Ui, value: Option<bool>, text: impl Into<St
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        if enabled { LABEL_TEXT } else { DISABLED_TEXT },
+        if enabled {
+            palette().label_text
+        } else {
+            palette().disabled_text
+        },
     );
     response
 }
 
 fn box_colors(selected: bool, enabled: bool, hovered: bool) -> (Color32, Color32) {
+    let palette = palette();
     if !enabled {
         if selected {
-            (DISABLED_TEXT, DISABLED_TEXT)
+            (palette.disabled_text, palette.disabled_text)
         } else {
-            (Color32::from_rgb(0xf2, 0xf2, 0xf2), DISABLED_TEXT)
+            (palette.faint_background, palette.disabled_text)
         }
     } else if selected {
-        (if hovered { ACCENT_HOVERED } else { ACCENT }, ACCENT_BORDER)
+        (
+            if hovered {
+                palette.accent_hovered
+            } else {
+                palette.accent
+            },
+            palette.accent_border,
+        )
     } else {
         (
-            FIELD_BACKGROUND,
+            palette.field_background,
             if hovered {
-                Color32::from_rgb(0x7a, 0x7a, 0x7a)
+                palette.control_border_hovered
             } else {
-                Color32::from_rgb(0x9a, 0x9a, 0x9a)
+                palette.control_border
             },
         )
     }
 }
 
+/// Swing's exact radio/checkbox colours; themes other than Light fall back to
+/// [`box_colors`] so the controls stay legible on dark backgrounds.
 fn java_box_colors(selected: bool, enabled: bool, hovered: bool) -> (Color32, Color32) {
+    if theme::current() != AppTheme::Light {
+        return box_colors(selected, enabled, hovered);
+    }
     if selected && enabled {
         let blue = Color32::from_rgb(0, if hovered { 116 } else { 128 }, 255);
         (blue, blue)
@@ -1675,7 +1908,7 @@ fn java_box_colors(selected: bool, enabled: bool, hovered: bool) -> (Color32, Co
 
 fn control_painter(ui: &Ui) -> egui::Painter {
     let mut painter = ui.painter().clone();
-    if !ui.is_enabled() && ui.visuals().panel_fill == Color32::from_gray(240) {
+    if !ui.is_enabled() && is_java_style(ui) {
         // These controls already choose Java's disabled colors explicitly.
         // Avoid applying egui's disabled fade a second time.
         painter.set_opacity((painter.opacity() / ui.visuals().disabled_alpha).min(1.0));
@@ -1694,7 +1927,11 @@ pub fn radio(ui: &mut Ui, selected: bool, text: impl Into<String>) -> Response {
     let galley = ui.painter().layout_no_wrap(
         text,
         FontId::proportional(FONT_SIZE),
-        if enabled { LABEL_TEXT } else { DISABLED_TEXT },
+        if enabled {
+            palette().label_text
+        } else {
+            palette().disabled_text
+        },
     );
     let diameter = 13.0;
     let spacing = if galley.size().x > 0.0 { 6.0 } else { 0.0 };
@@ -1712,7 +1949,7 @@ pub fn radio(ui: &mut Ui, selected: bool, text: impl Into<String>) -> Response {
     );
     let painter = control_painter(ui);
     let center = pos2(rect.left() + diameter / 2.0, rect.center().y);
-    let (fill, border) = if ui.visuals().panel_fill == Color32::from_gray(240) {
+    let (fill, border) = if is_java_style(ui) {
         java_box_colors(selected, enabled, response.hovered())
     } else {
         box_colors(selected, enabled, response.hovered())
@@ -1720,7 +1957,7 @@ pub fn radio(ui: &mut Ui, selected: bool, text: impl Into<String>) -> Response {
     painter.circle_filled(center, diameter / 2.0, fill);
     painter.circle_stroke(center, diameter / 2.0 - 0.5, Stroke::new(1.0, border));
     if selected {
-        painter.circle_filled(center, 2.6, Color32::WHITE);
+        painter.circle_filled(center, 2.6, palette().on_accent);
     }
     painter.galley(
         pos2(
@@ -1728,20 +1965,24 @@ pub fn radio(ui: &mut Ui, selected: bool, text: impl Into<String>) -> Response {
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        if enabled { LABEL_TEXT } else { DISABLED_TEXT },
+        if enabled {
+            palette().label_text
+        } else {
+            palette().disabled_text
+        },
     );
     response
 }
 
 /// A regular push button.
 pub fn button(ui: &mut Ui, text: impl Into<String>) -> Response {
-    let height = if ui.visuals().panel_fill == Color32::from_gray(240) {
+    let height = if is_java_style(ui) {
         22.0
     } else {
         BUTTON_HEIGHT
     };
     let response = ui.add(
-        egui::Button::new(RichText::new(text.into()).color(TEXT))
+        egui::Button::new(RichText::new(text.into()).color(palette().text))
             .min_size(vec2(0.0, height))
             .corner_radius(CornerRadius::same(4)),
     );
@@ -1751,13 +1992,13 @@ pub fn button(ui: &mut Ui, text: impl Into<String>) -> Response {
 
 /// A regular push button of fixed width.
 pub fn button_sized(ui: &mut Ui, width: f32, text: impl Into<String>) -> Response {
-    let height = if ui.visuals().panel_fill == Color32::from_gray(240) {
+    let height = if is_java_style(ui) {
         22.0
     } else {
         BUTTON_HEIGHT
     };
     let response = ui.add(
-        egui::Button::new(RichText::new(text.into()).color(TEXT))
+        egui::Button::new(RichText::new(text.into()).color(palette().text))
             .min_size(vec2(width, height))
             .corner_radius(CornerRadius::same(4)),
     );
@@ -1765,46 +2006,77 @@ pub fn button_sized(ui: &mut Ui, width: f32, text: impl Into<String>) -> Respons
     response
 }
 
-fn paint_java_field_focus(ui: &Ui, response: &Response) {
-    if ui.visuals().panel_fill == Color32::from_gray(240)
-        && response.enabled()
-        && response.has_focus()
-    {
+/// Swing's two-tone focus ring: the exact blues on Light, accent-derived
+/// colours on the other themes.
+fn java_focus_strokes() -> (Color32, Color32) {
+    let palette = palette();
+    (
+        only_on_light(
+            Color32::from_rgb(186, 213, 246),
+            theme::mix(palette.accent, palette.background, 0.5),
+        ),
+        only_on_light(Color32::from_rgb(83, 151, 234), palette.accent),
+    )
+}
+
+/// Paints the focused outline of a text field over the one egui drew with
+/// `selection.stroke`, so the outline can follow the field focus colour while
+/// selected text keeps a readable colour.
+fn paint_field_focus(ui: &Ui, response: &Response) {
+    if !response.enabled() || !response.has_focus() {
+        return;
+    }
+    if is_java_style(ui) {
+        let (outer, inner) = java_focus_strokes();
+        ui.painter().rect_stroke(
+            response.rect,
+            CornerRadius::ZERO,
+            Stroke::new(1.0, inner),
+            StrokeKind::Inside,
+        );
         // Swing's focused text border extends two pixels beyond the normal
         // field bounds without changing the layout or including spinner arrows.
         ui.painter().rect_stroke(
             response.rect.expand(1.5),
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(186, 213, 246)),
+            Stroke::new(1.0, outer),
             StrokeKind::Middle,
         );
         ui.painter().rect_stroke(
             response.rect.expand(0.5),
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(83, 151, 234)),
+            Stroke::new(1.0, inner),
             StrokeKind::Middle,
+        );
+    } else {
+        ui.painter().rect_stroke(
+            response.rect,
+            CornerRadius::same(3),
+            Stroke::new(1.0, palette().field_focus_border),
+            StrokeKind::Inside,
         );
     }
 }
 
 fn paint_java_button_focus(ui: &Ui, response: &Response) {
-    if ui.visuals().panel_fill != Color32::from_gray(240) || !response.enabled() {
+    if !is_java_style(ui) || !response.enabled() {
         return;
     }
     if response.clicked() {
         response.request_focus();
     }
     if response.has_focus() {
+        let (outer, inner) = java_focus_strokes();
         ui.painter().rect_stroke(
             response.rect.expand(2.0),
             CornerRadius::same(7),
-            Stroke::new(1.0, Color32::from_rgb(186, 213, 246)),
+            Stroke::new(1.0, outer),
             StrokeKind::Outside,
         );
         ui.painter().rect_stroke(
             response.rect.expand(1.0),
             CornerRadius::same(6),
-            Stroke::new(2.0, Color32::from_rgb(83, 151, 234)),
+            Stroke::new(2.0, inner),
             StrokeKind::Middle,
         );
     }
@@ -1818,31 +2090,33 @@ pub fn primary_button(ui: &mut Ui, text: impl Into<String>) -> Response {
 /// The blue default button of a dialog footer, with a fixed width.
 pub fn primary_button_sized(ui: &mut Ui, width: f32, text: impl Into<String>) -> Response {
     let enabled = ui.is_enabled();
-    let java_style = ui.visuals().panel_fill == Color32::from_gray(240);
+    let java_style = is_java_style(ui);
+    let palette = palette();
+    let java_blue = only_on_light(Color32::from_rgb(0, 128, 255), palette.accent);
     let mut scope = ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
         widgets.inactive.weak_bg_fill = if java_style {
-            Color32::from_rgb(0, 128, 255)
+            java_blue
         } else {
-            ACCENT
+            palette.accent
         };
         widgets.inactive.bg_stroke = Stroke::new(
             1.0,
             if java_style {
-                Color32::from_rgb(0, 128, 255)
+                java_blue
             } else {
-                ACCENT_BORDER
+                palette.accent_border
             },
         );
-        widgets.hovered.weak_bg_fill = ACCENT_HOVERED;
-        widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT_BORDER);
-        widgets.active.weak_bg_fill = ACCENT_BORDER;
-        widgets.active.bg_stroke = Stroke::new(1.0, ACCENT_BORDER);
+        widgets.hovered.weak_bg_fill = palette.accent_hovered;
+        widgets.hovered.bg_stroke = Stroke::new(1.0, palette.accent_border);
+        widgets.active.weak_bg_fill = palette.accent_border;
+        widgets.active.bg_stroke = Stroke::new(1.0, palette.accent_border);
         ui.add(
             egui::Button::new(RichText::new(text.into()).color(if enabled {
-                Color32::WHITE
+                palette.on_accent
             } else {
-                Color32::from_gray(0xee)
+                theme::mix(palette.on_accent, palette.accent, 0.15)
             }))
             .min_size(vec2(width, if java_style { 22.0 } else { BUTTON_HEIGHT }))
             .corner_radius(CornerRadius::same(4)),
@@ -1865,18 +2139,18 @@ pub fn footer(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut U
 
 /// Paints a validation message with the error color of the mock-up.
 pub fn error_label(ui: &mut Ui, message: &str) {
-    ui.colored_label(ERROR_TEXT, message);
+    ui.colored_label(palette().error_text, message);
 }
 
 /// Paints the flat `#e5e5e5` viewport background used by 3D previews.
 pub fn viewport_frame(ui: &mut Ui, size: Vec2, sense: Sense) -> (Rect, Response) {
     let (rect, response) = ui.allocate_exact_size(size, sense);
     ui.painter()
-        .rect_filled(rect, CornerRadius::ZERO, VIEWPORT_BACKGROUND);
+        .rect_filled(rect, CornerRadius::ZERO, palette().viewport_background);
     ui.painter().rect_stroke(
         rect,
         CornerRadius::ZERO,
-        Stroke::new(1.0, FIELD_BORDER),
+        Stroke::new(1.0, palette().field_border),
         StrokeKind::Inside,
     );
     (rect, response)
@@ -1901,6 +2175,49 @@ mod tests {
         let context = egui::Context::default();
         context.set_theme(egui::Theme::Light);
         context
+    }
+
+    /// Marks the viewport of `ui` as a Java-style dialog, like
+    /// [`DialogWindow::show`] does for `window_java`.
+    fn simulate_java_style(ui: &Ui) {
+        let flag = ui.ctx().viewport_id().0.with("java_style");
+        ui.ctx().data_mut(|data| data.insert_temp(flag, true));
+    }
+
+    #[test]
+    fn moving_a_live_dialog_does_not_send_a_position_command_back_to_windows() {
+        let ctx = context();
+        let id = egui::Id::new("moving-dialog");
+        let size = vec2(640.0, 480.0);
+        let mut builder =
+            dialog_viewport_builder("Dialog", size, Vec2::ZERO, Some(pos2(100.0, 100.0)));
+        for position in [pos2(110.0, 110.0), pos2(120.0, 120.0), pos2(130.0, 130.0)] {
+            ctx.data_mut(|data| data.insert_temp(id.with("dialog_position"), position));
+            let mut input = egui::RawInput::default();
+            input.viewports.insert(
+                egui::ViewportId(id),
+                egui::ViewportInfo {
+                    outer_rect: Some(Rect::from_min_size(position, size)),
+                    inner_rect: Some(Rect::from_min_size(position, size)),
+                    ..Default::default()
+                },
+            );
+            let _ = ctx.run_ui(input, |ui| {
+                let position = initial_dialog_position(ui.ctx(), id, size, None);
+                let (commands, _) = builder.patch(dialog_viewport_builder(
+                    "Dialog",
+                    size,
+                    Vec2::ZERO,
+                    position,
+                ));
+                assert!(
+                    !commands
+                        .iter()
+                        .any(|cmd| matches!(cmd, egui::ViewportCommand::OuterPosition(_))),
+                    "the dialog builder fights the native drag: {commands:?}"
+                );
+            });
+        }
     }
 
     #[test]
@@ -2046,15 +2363,52 @@ mod tests {
         let output = context.run_ui(egui::RawInput::default(), |ui| {
             apply(ui);
             let style = ui.style();
-            assert_eq!(style.visuals.window_fill, DIALOG_BACKGROUND);
-            assert_eq!(style.visuals.selection.bg_fill, ACCENT);
-            assert_eq!(style.visuals.extreme_bg_color, FIELD_BACKGROUND);
+            assert_eq!(style.visuals.window_fill, palette().background);
+            assert_eq!(style.visuals.selection.bg_fill, palette().accent);
+            assert_eq!(style.visuals.extreme_bg_color, palette().field_background);
             assert_eq!(
                 style.text_styles[&TextStyle::Body],
                 FontId::proportional(FONT_SIZE)
             );
         });
         drop(output);
+    }
+
+    #[test]
+    fn dialog_palette_follows_the_application_theme() {
+        // Every theme gets a palette whose text stays legible on its own
+        // background, and the Light palette is the mock-up's exact one.
+        for app_theme in [AppTheme::Light, AppTheme::Dark, AppTheme::Cowboy] {
+            let main = app_theme.palette();
+            let dialog = palette_for(app_theme);
+            let contrast = |a: Color32, b: Color32| (luma(a) - luma(b)).abs();
+            assert!(
+                contrast(dialog.text, dialog.background) > 0.4,
+                "{app_theme:?}: text {:?} on {:?}",
+                dialog.text,
+                dialog.background
+            );
+            assert!(
+                contrast(dialog.label_text, dialog.java_background) > 0.4,
+                "{app_theme:?}: label on java background"
+            );
+            assert!(
+                contrast(dialog.on_accent, dialog.accent) > 0.3,
+                "{app_theme:?}: on_accent on accent"
+            );
+            if app_theme == AppTheme::Light {
+                assert_eq!(dialog, LIGHT);
+            } else {
+                assert_eq!(dialog.accent, main.accent);
+                assert_eq!(dialog.background, main.panel);
+                assert_eq!(dialog.field_background, main.input);
+            }
+        }
+
+        fn luma(color: Color32) -> f32 {
+            let [r, g, b, _] = color.to_array();
+            (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0
+        }
     }
 
     #[test]
@@ -2088,8 +2442,8 @@ mod tests {
         let context = context();
         let mut value = 5.0;
         let draw = |ui: &mut Ui, value: &mut f32| {
+            simulate_java_style(ui);
             apply(ui);
-            ui.visuals_mut().panel_fill = Color32::from_gray(240);
             spinner_decimals_nullable(ui, 100.0, value, -1000.0..=1000.0, 0.005, Some(3), true)
         };
         let _ = context.run_ui(egui::RawInput::default(), |ui| {
@@ -2114,8 +2468,8 @@ mod tests {
         let mut price = String::new();
         let mut tax = "20".to_owned();
         let draw = |ui: &mut Ui, price: &mut String, tax: &mut String| {
+            simulate_java_style(ui);
             apply(ui);
-            ui.visuals_mut().panel_fill = Color32::from_gray(240);
             let response = spinner_text(ui, 148.0, price, 1.0, 2.0);
             spinner_text(ui, 100.0, tax, 0.5, 100.0);
             response

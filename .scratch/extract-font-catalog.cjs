@@ -1,0 +1,13 @@
+const fs = require('fs');
+const appPath = 'rust/crates/sh3d-app/src/system_fonts.rs';
+let app = fs.readFileSync(appPath, 'utf8');
+const registryStart = app.indexOf('/// Windows also allows');
+const registryEnd = app.indexOf('impl SystemFonts {');
+const registry = app.slice(registryStart, registryEnd);
+const aliasesStart = app.indexOf('        // AWT lists legacy');
+const aliasesEnd = app.indexOf('        let mut names =', aliasesStart);
+const aliases = app.slice(aliasesStart, aliasesEnd);
+fs.writeFileSync('rust/crates/sh3d-render/src/text_fonts.rs', `//! Shared, once-only installed font discovery for plan and 3D text.\nuse fontdb::Database;\nuse std::collections::BTreeSet;\nuse std::sync::OnceLock;\n\npub fn installed_font_database() -> &'static Database {\n    static DATABASE: OnceLock<Database> = OnceLock::new();\n    DATABASE.get_or_init(|| {\n        let mut database = Database::new();\n        database.load_system_fonts();\n        #[cfg(windows)]\n        load_registered_windows_fonts(&mut database);\n${aliases}\n        database\n    })\n}\n\n${registry}`);
+app = app.replace(/        let mut database = Database::new\(\);\r?\n        database.load_system_fonts\(\);\r?\n        #\[cfg\(windows\)\]\r?\n        load_registered_windows_fonts\(&mut database\);/, '        let database = sh3d_render::text_fonts::installed_font_database().clone();');
+app = app.replace(registry, '').replace(aliases, '').replace('fn from_database(mut database: Database)', 'fn from_database(database: Database)');
+fs.writeFileSync(appPath, app);

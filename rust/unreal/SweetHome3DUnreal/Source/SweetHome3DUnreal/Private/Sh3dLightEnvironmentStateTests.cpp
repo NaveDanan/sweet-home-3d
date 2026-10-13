@@ -1,14 +1,22 @@
 #include "Sh3dLiveBridge.h"
+#include "Sh3dSceneActor.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/DirectionalLightComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Dom/JsonObject.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Material.h"
 #include "Misc/AutomationTest.h"
+#include "PrimitiveSceneProxy.h"
+#include "RenderUtils.h"
+#include "RenderingThread.h"
 #include "UObject/Package.h"
 
 namespace
@@ -53,6 +61,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FSh3dWallEnvironmentRuntimeTest,
     "SweetHome3D.LiveViewport.Environment.WallsUsePrecompiledBlendAndDrawingMode",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSh3dWallLightingIsolationTest,
+    "SweetHome3D.LiveViewport.Environment.WallTransparencyPreservesOpaqueLighting",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -258,6 +271,220 @@ bool FSh3dWallEnvironmentRuntimeTest::RunTest(const FString& Parameters)
         NonWallComponent->GetMaterial(0), static_cast<UMaterialInterface*>(Material));
     TestEqual(TEXT("fill-and-outline installs the visible wireframe overlay"),
         NonWallComponent->GetOverlayMaterial(), Wireframe);
+    return true;
+}
+
+bool FSh3dWallLightingIsolationTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    ASh3dSceneActor* Actor = World->SpawnActor<ASh3dSceneActor>();
+    UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+    if (!Actor || !Mesh)
+    {
+        AddError(TEXT("wall lighting fixture could not load"));
+        World->DestroyWorld(false);
+        return false;
+    }
+    // The production viewer selects hardware Lumen before creating wall
+    // proxies. Reproduce that lifecycle so the proxy's lighting eligibility
+    // reflects the renderer being exercised by this test.
+    Actor->ApplyAdaptiveQuality(true);
+    FSh3dEnvironmentState Environment = EnvironmentState();
+    Environment.WallsAlpha = 0.5f;
+    FString Error;
+    TestTrue(TEXT("transparent starting environment accepted"),
+        Actor->EnvironmentStateStore.Configure(Environment, Error));
+
+    FSh3dSceneObjectDescriptor Object;
+    Object.SceneObjectId = TEXT("architecture:wall:fixture");
+    Object.VisualAssetId = TEXT("wall-fixture");
+    TSharedPtr<FJsonObject> Family = MakeShared<FJsonObject>();
+    Family->SetStringField(TEXT("alpha_mode"), TEXT("opaque"));
+    Family->SetBoolField(TEXT("two_sided"), false);
+    Family->SetBoolField(TEXT("casts_shadow"), true);
+    TSharedPtr<FJsonObject> Section = MakeShared<FJsonObject>();
+    Section->SetObjectField(TEXT("material"), Family);
+    FSh3dVisualAssetRuntime Asset;
+    Asset.Meshes.Add(Mesh);
+    Asset.CastShadow.Add(1);
+    Asset.Sections.Add(MakeShared<FJsonValueObject>(Section));
+    Actor->VisualAssetCache.Add(Object.VisualAssetId, Asset);
+
+    FSh3dSceneObjectRuntime Runtime;
+    TestTrue(TEXT("wall scene object created"),
+        Actor->CreateSceneObject(Object, Actor->SceneRoot, Runtime, Error));
+    FSh3dMaterialBindingDescriptor Binding;
+    Binding.MaterialBindingId = FString::ChrN(64, TEXT('a'));
+    Binding.SceneObjectId = Object.SceneObjectId;
+    FSh3dMaterialBindingRuntime Material;
+    TestTrue(TEXT("wall material installed"),
+        Actor->InstallMaterialBinding(Binding, Runtime, Material, Error));
+    if (!Material.Material || !Runtime.Root)
+    {
+        Actor->DestroySceneObject(Runtime);
+        World->DestroyWorld(false);
+        return false;
+    }
+
+    int32 OpaqueLightingComponents = 0;
+    TArray<USceneComponent*> Children;
+    Runtime.Root->GetChildrenComponents(true, Children);
+    for (USceneComponent* Child : Children)
+    {
+        UStaticMeshComponent* Component = Cast<UStaticMeshComponent>(Child);
+        if (Component && Component->CastShadow && Component->bAffectDynamicIndirectLighting
+            && Component->bVisibleInRayTracing && Component->GetMaterial(0)
+            && Component->GetMaterial(0)->GetBlendMode() == BLEND_Opaque)
+        {
+            ++OpaqueLightingComponents;
+            TestTrue(TEXT("lighting uses the original wall geometry"), Component->GetStaticMesh() == Mesh);
+            TestTrue(TEXT("opaque lighting wall is hidden from the camera"), Component->bHiddenInGame != 0);
+            TestTrue(TEXT("hidden wall still casts shadows"), Component->bCastHiddenShadow != 0);
+            TestTrue(TEXT("hidden wall still contributes indirect light"), Component->bAffectIndirectLightingWhileHidden != 0);
+        }
+    }
+    TestEqual(TEXT("see-through wall keeps one opaque shadow and bounce surface"), OpaqueLightingComponents, 1);
+    TestEqual(TEXT("camera wall remains translucent"), Material.Material->GetBlendMode(), BLEND_Translucent);
+    TestEqual(TEXT("camera opacity follows the visibility slider"),
+        Material.Material->K2_GetScalarParameterValue(TEXT("Opacity")), 0.5f);
+
+    if (Runtime.WallLightingComponents.Num() != 1 || !Material.WallLightingMaterial)
+    {
+        Actor->DestroySceneObject(Runtime);
+        World->DestroyWorld(false);
+        return false;
+    }
+    UStaticMeshComponent* Lighting = Runtime.WallLightingComponents[0];
+    UMaterialInstanceDynamic* LightingMaterial = Material.WallLightingMaterial;
+    TestFalse(TEXT("camera wall cannot cast another shadow"), Material.Component->CastShadow != 0);
+    TestFalse(TEXT("camera wall cannot affect indirect lighting"), Material.Component->bAffectDynamicIndirectLighting != 0);
+    TestFalse(TEXT("camera wall cannot enter ray tracing"), Material.Component->bVisibleInRayTracing != 0);
+    TestTrue(TEXT("lighting retains ray tracing eligibility"), Lighting->bRenderInMainPass != 0);
+    Actor->MaterialBindings.Add(Binding.MaterialBindingId, Material);
+    TestTrue(TEXT("wall material state registered"), Actor->MaterialStateStore.Register(Binding, Error));
+    const uint64 MeshBuilds = Actor->StaticMeshResourceBuildCount;
+    const uint64 RayTracingBuilds = Actor->RayTracingGeometryBuildCount;
+    uint64 EnvironmentSequence = 0;
+    for (float Transparency : {0.0f, 0.35f, 1.0f, 0.0f, 0.5f})
+    {
+        FSh3dEnvironmentStateUpdate Update;
+        Update.BasePublication = Actor->ActivePublication;
+        Update.Publication.ModelGeneration = Actor->ActivePublication.ModelGeneration + 1;
+        Update.EnvironmentSequence = ++EnvironmentSequence;
+        Update.Environment = Environment;
+        Update.Environment.WallsAlpha = Transparency;
+        Update.ChangedResources = {ESh3dEnvironmentResource::Walls};
+        Update.RetainedResources = {ESh3dEnvironmentResource::Ground, ESh3dEnvironmentResource::Sky,
+            ESh3dEnvironmentResource::AmbientLighting, ESh3dEnvironmentResource::DrawingMode};
+        TestTrue(TEXT("wall slider state update succeeds"), Actor->ApplyLiveEnvironmentStateUpdate(Update, Error));
+        const FSh3dMaterialBindingRuntime& Current = Actor->MaterialBindings.FindChecked(Binding.MaterialBindingId);
+        TestTrue(TEXT("slider retains lighting material identity"), Current.WallLightingMaterial == LightingMaterial);
+        TestEqual(TEXT("slider changes only camera opacity"),
+            Current.Material->K2_GetScalarParameterValue(TEXT("Opacity")), 1.0f - Transparency);
+        TestEqual(TEXT("lighting always uses zero transparency"),
+            LightingMaterial->K2_GetScalarParameterValue(TEXT("Opacity")), 1.0f);
+        TestEqual(TEXT("lighting stays opaque at both slider endpoints"), LightingMaterial->GetBlendMode(), BLEND_Opaque);
+        TestEqual(TEXT("wall remains assigned its lighting material"), Lighting->GetMaterial(0),
+            static_cast<UMaterialInterface*>(LightingMaterial));
+        TestTrue(TEXT("slider retains lighting component identity"), Runtime.WallLightingComponents[0] == Lighting);
+        Environment = Update.Environment;
+    }
+    TestEqual(TEXT("slider never rebuilds wall meshes"), Actor->StaticMeshResourceBuildCount, MeshBuilds);
+    TestEqual(TEXT("slider never rebuilds ray tracing geometry"), Actor->RayTracingGeometryBuildCount, RayTracingBuilds);
+
+    Binding.State.BaseColorLinear = FLinearColor(0.8f, 0.2f, 0.1f, 1.0f);
+    Binding.State.Roughness = 0.75f;
+    FSh3dMaterialStateUpdate MaterialUpdate;
+    MaterialUpdate.BasePublication = Actor->ActivePublication;
+    MaterialUpdate.Publication.ModelGeneration = Actor->ActivePublication.ModelGeneration + 1;
+    MaterialUpdate.MaterialSequence = 1;
+    MaterialUpdate.ChangedMaterialBindings = {Binding};
+    TestTrue(TEXT("wall color update succeeds"), Actor->ApplyLiveMaterialStateUpdate(MaterialUpdate, Error));
+    TestEqual(TEXT("bounced light uses the updated wall color"),
+        LightingMaterial->K2_GetVectorParameterValue(TEXT("BaseColor")), Binding.State.BaseColorLinear);
+    TestEqual(TEXT("lighting roughness follows material edits"),
+        LightingMaterial->K2_GetScalarParameterValue(TEXT("Roughness")), Binding.State.Roughness);
+    TestEqual(TEXT("wall color edit retains camera transparency"),
+        Actor->MaterialBindings.FindChecked(Binding.MaterialBindingId).Material->K2_GetScalarParameterValue(TEXT("Opacity")), 0.5f);
+
+    FSh3dSceneObjectRuntimeState Hidden;
+    Hidden.SceneObject = Object;
+    Hidden.SceneObject.bVisible = false;
+    Actor->ApplySceneObjectPresentation(Runtime, Hidden, true);
+    TestFalse(TEXT("hiding the actual wall also hides its lighting geometry"), Lighting->GetVisibleFlag());
+    TestFalse(TEXT("a hidden Level cannot cast wall shadows"), Lighting->bCastHiddenShadow != 0);
+    TestFalse(TEXT("a hidden Level cannot bounce light off walls"), Lighting->bAffectIndirectLightingWhileHidden != 0);
+    TestFalse(TEXT("a hidden Level removes walls from ray tracing"), Lighting->bVisibleInRayTracing != 0);
+    Hidden.SceneObject.bVisible = true;
+    Hidden.bSelected = true;
+    Actor->ApplySceneObjectPresentation(Runtime, Hidden, true);
+    TestTrue(TEXT("showing the actual wall restores its lighting geometry"), Lighting->GetVisibleFlag());
+    TestTrue(TEXT("showing the actual wall restores shadows"), Lighting->bCastHiddenShadow != 0);
+    TestTrue(TEXT("showing the actual wall restores bounced light"), Lighting->bAffectIndirectLightingWhileHidden != 0);
+    TestTrue(TEXT("selection only highlights the camera wall"), Material.Component->bRenderCustomDepth != 0);
+    TestFalse(TEXT("lighting wall cannot obscure selection"), Lighting->bRenderCustomDepth != 0);
+
+    Actor->CutWalls.Add(TEXT("fixture"));
+    Actor->ApplyWallViewVisibility(Runtime, Object);
+    TestTrue(TEXT("cutaway hides the camera wall"), Material.Component->bHiddenInGame != 0);
+    TestTrue(TEXT("cutaway preserves the full lighting mesh"), Lighting->GetStaticMesh() == Mesh);
+    TestTrue(TEXT("cutaway preserves opaque bounced light"), Lighting->bAffectIndirectLightingWhileHidden != 0);
+    TestTrue(TEXT("cutaway preserves full-height shadows"), Lighting->bCastHiddenShadow != 0);
+    TestEqual(TEXT("cutaway rebuilds no mesh resources"), Actor->StaticMeshResourceBuildCount, MeshBuilds);
+    TestEqual(TEXT("cutaway rebuilds no ray tracing geometry"), Actor->RayTracingGeometryBuildCount, RayTracingBuilds);
+    FSh3dSceneObjectDescriptor Trace = Object;
+    Trace.SceneObjectId = TEXT("architecture:wall-trace:fixture");
+    FSh3dSceneObjectRuntime TraceRuntime;
+    TestTrue(TEXT("trace created"), Actor->CreateSceneObject(Trace, Actor->SceneRoot, TraceRuntime, Error));
+    TestFalse(TEXT("cutaway shows the solid trace"), TraceRuntime.Components[0]->bHiddenInGame != 0);
+    TestFalse(TEXT("trace never changes shadows"), TraceRuntime.Components[0]->CastShadow != 0);
+    TestFalse(TEXT("trace never enters ray tracing"), TraceRuntime.Components[0]->bVisibleInRayTracing != 0);
+    Actor->CutWalls.Reset();
+    Actor->ApplyWallViewVisibility(Runtime, Object);
+    Actor->ApplyWallViewVisibility(TraceRuntime, Trace);
+    TestFalse(TEXT("full mode restores the original camera wall"), Material.Component->bHiddenInGame != 0);
+    TestTrue(TEXT("full mode hides the trace"), TraceRuntime.Components[0]->bHiddenInGame != 0);
+
+    // Photos and videos show the walls as opaque as light sees them, whatever
+    // the slider and even through a cut, with Lumen as with path tracing.
+    Actor->CutWalls.Add(TEXT("fixture"));
+    Actor->bCinematicPresentation = true;
+    Actor->ApplyWallViewVisibility(Runtime, Object);
+    Actor->ApplyWallViewVisibility(TraceRuntime, Trace);
+    TestTrue(TEXT("cinematic capture hides the translucent camera wall"), Material.Component->bHiddenInGame != 0);
+    TestFalse(TEXT("cinematic capture shows the opaque lighting wall"), Lighting->bHiddenInGame != 0);
+    TestEqual(TEXT("cinematic wall is opaque"), Lighting->GetMaterial(0)->GetBlendMode(), BLEND_Opaque);
+    TestTrue(TEXT("cinematic capture never shows a trace"), TraceRuntime.Components[0]->bHiddenInGame != 0);
+    Actor->bCinematicPresentation = false;
+    Actor->CutWalls.Reset();
+    Actor->ApplyWallViewVisibility(Runtime, Object);
+    TestFalse(TEXT("live view restores the camera wall"), Material.Component->bHiddenInGame != 0);
+    TestTrue(TEXT("live view hides the lighting wall again"), Lighting->bHiddenInGame != 0);
+    Actor->DestroySceneObject(TraceRuntime);
+
+    if (IsRayTracingEnabled())
+    {
+        AddInfo(TEXT("Checking wall lighting with hardware ray tracing enabled"));
+        Actor->ConfigureLumenForRuntimeGeometry();
+        for (const TCHAR* Name : {TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), TEXT("r.Lumen.Reflections.ScreenTraces")})
+        {
+            TestEqual(TEXT("Lumen uses geometry rather than transparent camera pixels"),
+                IConsoleManager::Get().FindConsoleVariable(Name)->GetInt(), 0);
+        }
+        World->SendAllEndOfFrameUpdates();
+        FlushRenderingCommands();
+        FPrimitiveSceneProxy* Proxy = Lighting->GetSceneProxy();
+        TestNotNull(TEXT("lighting wall has a render proxy"), Proxy);
+        if (Proxy)
+        {
+            TestTrue(TEXT("hidden wall reaches Lumen"), Proxy->IsVisibleInLumenScene());
+            TestTrue(TEXT("hidden wall reaches hardware ray tracing"), Proxy->IsVisibleInRayTracing());
+            TestTrue(TEXT("hidden wall can bounce light"), Proxy->AffectsIndirectLightingWhileHidden());
+        }
+    }
+    Actor->DestroySceneObject(Runtime);
+    TestTrue(TEXT("wall deletion releases its lighting component"), Lighting->IsBeingDestroyed());
+    World->DestroyWorld(false);
     return true;
 }
 

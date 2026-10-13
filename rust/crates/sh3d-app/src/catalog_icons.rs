@@ -24,6 +24,7 @@ pub struct IconGlyph {
 /// keywords across the languages Sweet Home 3D ships rather than exact names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CategoryIcon {
+    User,
     Bedroom,
     Bathroom,
     Kitchen,
@@ -42,6 +43,7 @@ impl CategoryIcon {
     #[must_use]
     pub fn glyph(self) -> &'static IconGlyph {
         match self {
+            Self::User => &glyphs::CAT_MISCELLANEOUS,
             Self::Bedroom => &glyphs::CAT_BEDROOM,
             Self::Bathroom => &glyphs::CAT_BATHROOM,
             Self::Kitchen => &glyphs::CAT_KITCHEN,
@@ -61,6 +63,7 @@ impl CategoryIcon {
     #[must_use]
     pub fn subcategories(self) -> &'static [Subcategory] {
         match self {
+            Self::User => USER,
             Self::Bedroom => BEDROOM,
             Self::Bathroom => BATHROOM,
             Self::Kitchen => KITCHEN,
@@ -121,6 +124,9 @@ pub fn normalize(text: &str) -> String {
 /// ever renders without an icon.
 #[must_use]
 pub fn category_kind(category: &str) -> CategoryIcon {
+    if normalize(category).trim() == "user" {
+        return CategoryIcon::User;
+    }
     const KEYWORDS: &[(CategoryIcon, &[&str])] = &[
         (
             CategoryIcon::DoorsAndWindows,
@@ -724,6 +730,23 @@ static OFFICE: &[Subcategory] = &[
     },
 ];
 
+// User imports retain their own top-level category while sharing useful groups.
+// Order puts stonework and doors ahead of generic stair and screen terms.
+static USER: &[Subcategory] = &[
+    Subcategory { name: "Stonework", glyph: &glyphs::CAT_EXTERIOR,
+        keywords: &["limestone", "stone pile", "rockery", "stonework"] },
+    Subcategory { name: "Doors and windows", glyph: &glyphs::CAT_DOORS_AND_WINDOWS,
+        keywords: &["screen door", "transom", "window", "entrance door"] },
+    Subcategory { name: "Fences and railings", glyph: &glyphs::CAT_EXTERIOR,
+        keywords: &["handrail", "railing", "fence", "timber screen"] },
+    Subcategory { name: "Steps and platforms", glyph: &glyphs::CAT_STAIRCASES,
+        keywords: &["step", "platform", "backyard descent", "staircase"] },
+    Subcategory { name: "Building parts", glyph: &glyphs::CAT_MISCELLANEOUS,
+        keywords: &["foundation", "plinth", "soffit", "overhang"] },
+    Subcategory { name: "Outdoor equipment", glyph: &glyphs::CAT_EXTERIOR,
+        keywords: &["condenser", "air conditioner", "ac unit"] },
+];
+
 static LIVING_ROOM: &[Subcategory] = &[
     Subcategory {
         name: "Armchairs",
@@ -938,6 +961,26 @@ mod tests {
             ("Divers", CategoryIcon::Miscellaneous),
         ] {
             assert_eq!(category_kind(category), expected, "category {category}");
+        }
+    }
+
+    #[test]
+    fn user_entrance_assets_have_separate_categories() {
+        let category = category_kind("User");
+        for (name, expected) in [
+            ("approach step 1", "Steps and platforms"),
+            ("door platform", "Steps and platforms"),
+            ("limestone pile beside backyard descent", "Stonework"),
+            ("metal handrail beside backyard descent", "Fences and railings"),
+            ("timber screen along entrance garden", "Fences and railings"),
+            ("exposed gray concrete foundations", "Building parts"),
+            ("entrance soffit and shallow overhang", "Building parts"),
+            ("gray entrance screen door and transom", "Doors and windows"),
+            ("exterior condenser 1", "Outdoor equipment"),
+        ] {
+            let found = subcategory_of(category, name)
+                .map(|i| category.subcategories()[i].name);
+            assert_eq!(found, Some(expected), "{name}");
         }
     }
 

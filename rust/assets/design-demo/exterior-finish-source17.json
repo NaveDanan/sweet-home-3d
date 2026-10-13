@@ -1,0 +1,336 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "reference_south_near_land",
+      "obj_sha256": "206c4510d38ac490987e82825590dc01a4f219748a2408dcff9b63f3db11a53b",
+      "geometry_sha256": "e920a3fb02622002b9d2c708f6449da2b50c93f1da4e2308c9e504defb56c39c",
+      "physical_ground_tile_cm": [
+        200,
+        200
+      ]
+    },
+    {
+      "id": "reference_opposite_bank",
+      "obj_sha256": "7b4c1a85adc80879aad9414598ce5767f833b39e6651dcea57112127b6e3dad6",
+      "geometry_sha256": "49ee8d354de62d557f1afb7954abf266af261f31d9f6dc5d5c547bc648a24382",
+      "physical_ground_tile_cm": [
+        200,
+        200
+      ]
+    },
+    {
+      "id": "reference_north_forest_ground",
+      "obj_sha256": "6bc07f5b5afd6cab57cee29300b6851dea9aa447db641109f012025e6609ffcc",
+      "geometry_sha256": "30cf51803febbdd675995c67dbcfc9e401e45d2d2d7e33a0bf0b6db4695648f4",
+      "physical_ground_tile_cm": [
+        200,
+        200
+      ]
+    },
+    {
+      "id": "reference_east_forest_ground",
+      "obj_sha256": "f54f7394fb437b0d79411adc68b192f6bb3dee287484a505ae327891affe18d0",
+      "geometry_sha256": "32cbd43730266a544880aa1950a22a9d12dbefc0a26dff987576011ff82ef971",
+      "physical_ground_tile_cm": [
+        200,
+        200
+      ]
+    }
+  ],
+  "raw_maps": [
+    {
+      "role": "Diffuse",
+      "file": "Diffuse.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leafy_grass/leafy_grass_diff_1k.jpg",
+      "bytes": 1195394,
+      "md5": "0dbc071e91d6905edfcfbe8eb785a1ab",
+      "sha256": "cfa40bc9d9417d1852db8753a8d5917f110c40101179f63543c382e39bc05e4a",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "sRGB",
+      "channel_percentiles_05_50_95": [
+        [
+          116.0,
+          101.0,
+          62.0
+        ],
+        [
+          149.0,
+          130.0,
+          87.0
+        ],
+        [
+          192.0,
+          167.0,
+          125.0
+        ]
+      ],
+      "asset": "leafy_grass",
+      "candidate_path": "textures/leafy_grass-Diffuse.jpg"
+    },
+    {
+      "role": "nor_gl",
+      "file": "nor_gl.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/leafy_grass/leafy_grass_nor_gl_1k.png",
+      "bytes": 6111876,
+      "md5": "a98f306f4dafb1e956d562b78503e174",
+      "sha256": "7cba8d8a3cbd14663fd974b73ecebcbb42e0cc258d912867e9dd67a5582ca4d9",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          66.0,
+          66.0,
+          197.0
+        ],
+        [
+          127.0,
+          128.0,
+          227.0
+        ],
+        [
+          189.0,
+          190.0,
+          251.0
+        ]
+      ],
+      "asset": "leafy_grass",
+      "candidate_path": "textures/leafy_grass-nor_gl.png"
+    },
+    {
+      "role": "Rough",
+      "file": "Rough.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/leafy_grass/leafy_grass_rough_1k.png",
+      "bytes": 2444449,
+      "md5": "5dff12e1e81532a92d074e63473ab127",
+      "sha256": "3b2e89d11950b1ea33731514eff86ed211f4e2e7af3b4be4a2deb6bb8a1cba84",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          168.0,
+          168.0,
+          168.0
+        ],
+        [
+          175.0,
+          175.0,
+          175.0
+        ],
+        [
+          180.0,
+          180.0,
+          180.0
+        ]
+      ],
+      "asset": "leafy_grass",
+      "candidate_path": "textures/leafy_grass-Rough.png"
+    },
+    {
+      "role": "AO",
+      "file": "AO.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/leafy_grass/leafy_grass_ao_1k.png",
+      "bytes": 2018347,
+      "md5": "30333f7caa6a2984bf3fcea54b0f95b1",
+      "sha256": "529ecd598fd16824cfc67bfb5891709a5b323e0f627ca6ddfb44fe8e166489d1",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "I;16",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        34036.0,
+        49342.0,
+        59938.0
+      ],
+      "asset": "leafy_grass",
+      "candidate_path": "textures/leafy_grass-AO.png"
+    },
+    {
+      "role": "Diffuse",
+      "file": "Diffuse.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks_grey/wood_planks_grey_diff_1k.jpg",
+      "bytes": 228279,
+      "md5": "f2b4a70fed329c13850917c5f2d1498c",
+      "sha256": "d758be23e8fe7bfbd73bc4ab257cfd59406e1835f6557c12a67cd4fdb15de0d8",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "sRGB",
+      "channel_percentiles_05_50_95": [
+        [
+          49.0,
+          47.0,
+          42.0
+        ],
+        [
+          70.0,
+          68.0,
+          64.0
+        ],
+        [
+          91.0,
+          89.0,
+          85.0
+        ]
+      ],
+      "asset": "wood_planks_grey",
+      "candidate_path": "textures/wood_planks_grey-Diffuse.jpg"
+    },
+    {
+      "role": "nor_gl",
+      "file": "nor_gl.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/wood_planks_grey/wood_planks_grey_nor_gl_1k.png",
+      "bytes": 5350344,
+      "md5": "0133a783487fff34b45edd8196878465",
+      "sha256": "a9f2ad602eca2d59e84f203b1087e819e62ae517532bb25f7eb02a13c826e08b",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          110.0,
+          117.0,
+          245.0
+        ],
+        [
+          127.0,
+          128.0,
+          255.0
+        ],
+        [
+          147.0,
+          138.0,
+          255.0
+        ]
+      ],
+      "asset": "wood_planks_grey",
+      "candidate_path": "textures/wood_planks_grey-nor_gl.png"
+    },
+    {
+      "role": "Rough",
+      "file": "Rough.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/wood_planks_grey/wood_planks_grey_rough_1k.png",
+      "bytes": 1832684,
+      "md5": "d519c5f0d242e2fd3534536572118597",
+      "sha256": "f6d4d20bd344335b9f114d2f6873dffe8b62e774d268dd6fe43750caa045643e",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "I;16",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        51035.0,
+        55325.0,
+        59090.0
+      ],
+      "asset": "wood_planks_grey",
+      "candidate_path": "textures/wood_planks_grey-Rough.png"
+    },
+    {
+      "role": "AO",
+      "file": "AO.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/wood_planks_grey/wood_planks_grey_ao_1k.png",
+      "bytes": 1264854,
+      "md5": "e5fd885bc3eda550b457c5028abf82d0",
+      "sha256": "fa5198238930aacb7a081fde36372fab1c3895f806046165da1566c4fbdb27cf",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "original_vendor_bytes_unchanged": true,
+      "color_space": "Linear data",
+      "channel_percentiles_05_50_95": [
+        [
+          231.0,
+          231.0,
+          231.0
+        ],
+        [
+          255.0,
+          255.0,
+          255.0
+        ],
+        [
+          255.0,
+          255.0,
+          255.0
+        ]
+      ],
+      "asset": "wood_planks_grey",
+      "candidate_path": "textures/wood_planks_grey-AO.png"
+    }
+  ],
+  "terrace_finish": {
+    "id": "design-demo-front-terrace-gray-weathered-v17",
+    "name": "Raw weathered gray terrace timber candidate",
+    "category": "Wood",
+    "source": "Poly Haven",
+    "source_url": "https://polyhaven.com/a/wood_planks_grey",
+    "license": "CC0-1.0",
+    "dimensions_cm": [
+      150,
+      150.00001192092896
+    ],
+    "size_cm": [
+      150,
+      150.00001192092896
+    ],
+    "rotation_degrees": 90,
+    "offset_cm": [
+      353.9,
+      -1804.7
+    ],
+    "tint": [
+      1,
+      1,
+      1
+    ],
+    "glossiness": 0.5,
+    "relief": 1,
+    "mesh_depth_cm": 0,
+    "metallic": 0,
+    "normal_opengl": true,
+    "quality": "1k",
+    "maps": {
+      "base": "textures/wood_planks_grey-Diffuse.jpg",
+      "normal": "textures/wood_planks_grey-nor_gl.png",
+      "roughness": "textures/wood_planks_grey-Rough.png",
+      "ao": "textures/wood_planks_grey-AO.png"
+    },
+    "target_room_id": "design-demo-third-front-terrace",
+    "target_surface": "Floor",
+    "scalar_note": "Finish producer roughness=rawR+.5-glossiness. .5 therefore retains raw roughness before8bit runtime decode; tint1 retains vendor albedo.",
+    "physical_layout_note": "Five original board strips per150cm full tile imply~30cm pitch; no crop or recolor. Photographic pitch remains uncertain."
+  },
+  "idempotence": "Compute each vt from unchanged geometry world position and triangle dominant plane; never multiply existing vt",
+  "scope": "Only typed FloorFinish metadata; guards/planter/Room footprints unchanged",
+  "forest_written": false
+}

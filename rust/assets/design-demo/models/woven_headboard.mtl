@@ -1,0 +1,55 @@
+# Blender 5.2.2 LTS MTL File: 'None'
+# www.blender.org
+
+newmtl detail_ivory_linen
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.830000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/bedroom-ivory-fabric-base.png
+
+Kd 1.0 1.0 1.0
+map_Bump textures/rough-linen-nor-gl-2k.png
+map_Pr textures/rough-linen-rough-2k.png
+
+newmtl walnut_veneer
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.52
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/neutral-oak-base.png
+
+Kd 1.0 1.0 1.0
+map_Bump textures/neutral-oak-normal.png
+map_Pr textures/neutral-oak-roughness.png
+newmtl warm_light
+Kd 1.000000 0.730000 0.410000
+Ks 0.500000 0.500000 0.500000
+Ke 4.000000 2.920000 1.640000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.250000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Ke textures/authored-emission-modulation-white.png

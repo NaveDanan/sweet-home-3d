@@ -279,6 +279,30 @@ pub struct LineVertex {
     pub texture_coordinate: Option<Vec2>,
 }
 
+/// Explicit authoring intent; Ni or legacy glass names alone do not imply it.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum OpticalSurfaceMode {
+    Thin,
+    Solid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpticalSurface {
+    pub mode: OpticalSurfaceMode,
+    pub index_of_refraction: f32,
+}
+
+impl OpticalSurface {
+    #[must_use]
+    pub fn is_valid(self) -> bool {
+        self.index_of_refraction.is_finite() && (1.0..=3.0).contains(&self.index_of_refraction)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material {
     pub name: String,
@@ -289,6 +313,7 @@ pub struct Material {
     pub roughness: f32,
     pub metallic: f32,
     pub optical_density: Option<f32>,
+    pub optical_surface_mode: Option<OpticalSurfaceMode>,
     pub sharpness: Option<f32>,
     pub illumination_model: Option<i32>,
     pub lighting_enabled: bool,
@@ -298,6 +323,9 @@ pub struct Material {
     pub roughness_map: Option<TextureResource>,
     pub metallic_map: Option<TextureResource>,
     pub occlusion_map: Option<TextureResource>,
+    /// Authored linear HDR emission. None retains map-only unit gain and the
+    /// unlit fallback when no emission map exists. Values are not normalized.
+    pub emissive_color_linear: Option<[f32; 3]>,
     pub emissive_map: Option<TextureResource>,
     pub opacity_map: Option<TextureResource>,
 }
@@ -313,6 +341,7 @@ impl Default for Material {
             roughness: 0.0,
             metallic: 0.0,
             optical_density: None,
+            optical_surface_mode: None,
             sharpness: None,
             illumination_model: Some(2),
             lighting_enabled: true,
@@ -322,6 +351,7 @@ impl Default for Material {
             roughness_map: None,
             metallic_map: None,
             occlusion_map: None,
+            emissive_color_linear: None,
             emissive_map: None,
             opacity_map: None,
         }
@@ -339,6 +369,7 @@ impl Material {
             roughness: 1.0 - (64.0_f32 / 128.0).sqrt(),
             metallic: 0.0,
             optical_density: None,
+            optical_surface_mode: None,
             sharpness: None,
             illumination_model: None,
             lighting_enabled: true,
@@ -348,6 +379,7 @@ impl Material {
             roughness_map: None,
             metallic_map: None,
             occlusion_map: None,
+            emissive_color_linear: None,
             emissive_map: None,
             opacity_map: None,
         }
@@ -394,6 +426,17 @@ impl Material {
             } else {
                 hash.byte(0);
             }
+        }
+        // Absent emission keeps the historical semantic bytes unchanged.
+        if let Some(color) = self.emissive_color_linear {
+            hash.text("authored-linear-emission");
+            for value in color {
+                hash.bytes(&value.to_bits().to_le_bytes());
+            }
+        }
+        if let Some(mode) = self.optical_surface_mode {
+            hash.text("authored-optical-surface");
+            hash.byte(mode as u8);
         }
     }
 }

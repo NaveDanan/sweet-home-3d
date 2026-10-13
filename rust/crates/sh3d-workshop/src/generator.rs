@@ -12,11 +12,54 @@ use std::io::Cursor;
 use std::time::Duration;
 use thiserror::Error;
 
+/// Cardinal views condition the trained multiview shape model. Other photos
+/// still guide generated appearance without pretending to be calibrated views.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ViewRole {
+    Front,
+    Right,
+    Back,
+    Left,
+    #[default]
+    Reference,
+}
+
+impl ViewRole {
+    pub const ALL: [Self; 5] = [
+        Self::Front,
+        Self::Right,
+        Self::Back,
+        Self::Left,
+        Self::Reference,
+    ];
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Front => "front",
+            Self::Right => "right",
+            Self::Back => "back",
+            Self::Left => "left",
+            Self::Reference => "reference",
+        }
+    }
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Front => "Front",
+            Self::Right => "Right side",
+            Self::Back => "Back",
+            Self::Left => "Left side",
+            Self::Reference => "Appearance reference",
+        }
+    }
+}
+
 /// A photograph supplied by the user.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SourceImage {
     pub name: String,
     pub bytes: Vec<u8>,
+    /// Normalized left, top, right, bottom. Cropping happens before matting.
+    pub crop: Option<[f32; 4]>,
+    pub view: ViewRole,
 }
 
 impl SourceImage {
@@ -25,6 +68,8 @@ impl SourceImage {
         Self {
             name: name.into(),
             bytes,
+            crop: None,
+            view: ViewRole::Reference,
         }
     }
 
@@ -61,7 +106,46 @@ impl SourceImage {
         Ok(Self {
             name: self.name,
             bytes,
+            crop: self.crop,
+            view: self.view,
         })
+    }
+
+    /// Encode just the selected object, excluding labels and other objects.
+    pub fn inference_png(&self) -> Result<Vec<u8>, GenerationError> {
+        let mut decoded = decode_source_image(&self.bytes)
+            .map_err(|_| GenerationError::UndecodableImage(self.name.clone()))?;
+        if let Some([left, top, right, bottom]) = self.crop {
+            if ![left, top, right, bottom]
+                .iter()
+                .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                || left >= right
+                || top >= bottom
+            {
+                return Err(GenerationError::InvalidRequest(format!(
+                    "invalid crop for {}",
+                    self.name
+                )));
+            }
+            let x = (left * decoded.width() as f32).floor() as u32;
+            let y = (top * decoded.height() as f32).floor() as u32;
+            let w = ((right * decoded.width() as f32).ceil() as u32)
+                .saturating_sub(x)
+                .max(1);
+            let h = ((bottom * decoded.height() as f32).ceil() as u32)
+                .saturating_sub(y)
+                .max(1);
+            decoded = decoded.crop_imm(x, y, w, h);
+        }
+        // Bound upload/encoder cost, retaining enough pixels for 1536 inference.
+        if decoded.width() > 2048 || decoded.height() > 2048 {
+            decoded = decoded.resize(2048, 2048, image::imageops::FilterType::Lanczos3);
+        }
+        let mut bytes = Vec::new();
+        decoded
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .map_err(|error| GenerationError::InvalidRequest(error.to_string()))?;
+        Ok(bytes)
     }
 
     /// Builds a tightly cropped PNG atlas from this source image for the
@@ -190,14 +274,14 @@ impl Default for GenerationRequest {
     fn default() -> Self {
         Self {
             images: Vec::new(),
-            quality: GenerationQuality::default(),
+            quality: GenerationQuality::High,
             seed: None,
-            // The step and guidance defaults match the trellis2cpp server's.
-            geometry_steps: 12,
-            texture_steps: 12,
+            // Tested full-detail TRELLIS profile on an RTX 3080 Ti (12 GB).
+            geometry_steps: 24,
+            texture_steps: 24,
             guidance: 7.5,
-            texture_size: 2048,
-            face_budget: 40_000,
+            texture_size: 4096,
+            face_budget: 100_000,
             remove_background: true,
         }
     }
@@ -211,9 +295,27 @@ impl GenerationRequest {
 
     /// Validates the request before any network work happens.
     pub fn validate(&self) -> Result<(), GenerationError> {
-        let primary = self.primary_image().ok_or(GenerationError::NoImages)?;
-        if !primary.is_decodable() {
-            return Err(GenerationError::UndecodableImage(primary.name.clone()));
+        if self.images.is_empty() {
+            return Err(GenerationError::NoImages);
+        }
+        if self.images.len() > 5 {
+            return Err(GenerationError::InvalidRequest(
+                "use at most five views of the same furniture".to_owned(),
+            ));
+        }
+        for image in &self.images {
+            image.inference_png()?;
+        }
+        if !(1..=50).contains(&self.geometry_steps)
+            || !(1..=50).contains(&self.texture_steps)
+            || !self.guidance.is_finite()
+            || !(0.1..=20.0).contains(&self.guidance)
+            || !(1_000..=1_000_000).contains(&self.face_budget)
+            || ![512, 1024, 2048, 4096].contains(&self.texture_size)
+        {
+            return Err(GenerationError::InvalidRequest(
+                "generation settings are outside the supported range".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -222,6 +324,7 @@ impl GenerationRequest {
 /// The phase a generation is currently in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GenerationStage {
+    Preparing,
     #[default]
     Submitting,
     Queued,
@@ -235,6 +338,7 @@ impl GenerationStage {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Preparing => "Preparing photos",
             Self::Submitting => "Uploading photo",
             Self::Queued => "Waiting for the model server",
             Self::Geometry => "Generating geometry",
@@ -309,6 +413,8 @@ impl GenerationProgress {
 /// A generated asset and the provenance the workshop reports to the user.
 #[derive(Clone, Debug)]
 pub struct GeneratedAsset {
+    /// Original textured GLB, preserved alongside the compatible OBJ bundle.
+    pub glb: Vec<u8>,
     pub asset: WorkshopAsset,
     pub diagnostics: GltfDiagnostics,
     /// Backend that produced the asset.
@@ -323,6 +429,8 @@ pub struct GeneratedAsset {
 /// A failure while generating an asset.
 #[derive(Debug, Error)]
 pub enum GenerationError {
+    #[error("{0}")]
+    InvalidRequest(String),
     #[error("add at least one photo before generating")]
     NoImages,
     #[error("{0:?} isn't a readable image")]
@@ -365,6 +473,30 @@ pub trait AssetGenerator: Send + Sync {
 mod tests {
     use super::*;
     use crate::testing::solid_png;
+
+    #[test]
+    fn every_reference_and_crop_is_checked_before_inference() {
+        let mut request = GenerationRequest::default();
+        request.images.push(SourceImage::new(
+            "front.png",
+            solid_png(12, 20, [10, 20, 30]),
+        ));
+        request
+            .images
+            .push(SourceImage::new("bad-side.png", b"not an image".to_vec()));
+        assert!(
+            matches!(request.validate(), Err(GenerationError::UndecodableImage(name)) if name == "bad-side.png")
+        );
+        request.images.pop();
+        request.images[0].crop = Some([0.25, 0.1, 0.75, 0.9]);
+        let cropped = image::load_from_memory(&request.images[0].inference_png().unwrap()).unwrap();
+        assert_eq!((cropped.width(), cropped.height()), (6, 16));
+        request.images[0].crop = Some([0.8, 0.0, 0.2, 1.0]);
+        assert!(request.validate().is_err());
+        request.images[0].crop = None;
+        request.guidance = f32::NAN;
+        assert!(request.validate().is_err());
+    }
 
     #[test]
     fn a_request_without_a_readable_photo_is_rejected_before_any_network_call() {

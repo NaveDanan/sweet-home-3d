@@ -1,0 +1,35 @@
+{
+  "files": [
+    {
+      "relative_path": "timber_canopy.obj",
+      "sha256": "095f045c0dfd04d2dc378b081ba92b3a48adcab873bed5e22a7295c23926d580",
+      "size_bytes": 1830048
+    },
+    {
+      "relative_path": "timber_canopy.mtl",
+      "sha256": "1611f56c19325095c917480185e3025319eb128d3166d352aef2839287ea11b2",
+      "size_bytes": 646
+    },
+    {
+      "relative_path": "textures/wood-base.png",
+      "sha256": "751355b7a11d463695c650ea05b6814ae0b8e39cbe7e34ee3038a40ca3f2d847",
+      "size_bytes": 5161854
+    },
+    {
+      "relative_path": "textures/wood-normal.png",
+      "sha256": "fbe0b141ed32c6707824779a8cf7a523ec1aae256796f95e2b9f66f2bd645e9a",
+      "size_bytes": 4690411
+    },
+    {
+      "relative_path": "textures/wood-roughness.png",
+      "sha256": "818f6f3b9ac07ca0c07dc0de2da357316fbd0c183c316d0a63e255e8bbbf1f8c",
+      "size_bytes": 1871238
+    }
+  ],
+  "primary_response_sha256": "784c7ad5444ef69c5e1b322ea87a45d67e79c296235f3ffbdb04d897c1a6c054",
+  "primary_url": "https://api.polyhaven.com/info/european_walnut_veneer_04",
+  "physical_tile_cm": [
+    100,
+    100
+  ]
+}

@@ -220,6 +220,8 @@ pub struct CameraStateUpdate {
     pub forward: [f32; 3],
     pub up: [f32; 3],
     pub horizontal_field_of_view_degrees: f32,
+    #[serde(default, skip_serializing_if = "crate::projection_offset_is_zero")]
+    pub projection_offset: [f32; 2],
     pub time_epoch_millis: i64,
     pub sun: Option<CameraSunState>,
 }
@@ -260,6 +262,10 @@ pub struct ViewportStateUpdate {
     pub physical_size: [u32; 2],
     pub internal_size: [u32; 2],
     pub convergence_gate: ModelGeneration,
+    #[serde(default)]
+    pub cut_walls: Vec<String>,
+    #[serde(default)]
+    pub hidden_objects: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -314,7 +320,9 @@ impl VisualAsset {
                 vertex_byte_offset: section.vertex_byte_offset,
                 index_byte_offset: section.index_byte_offset,
                 family: MaterialShaderFamily {
+                    optical_surface: section.material.optical_surface.map(|optical| optical.mode),
                     alpha_mode: section.material.alpha_mode,
+                    thin_translucent: section.material.thin_translucent,
                     two_sided: section.material.two_sided,
                     casts_shadow: section.material.casts_shadow,
                 },
@@ -342,7 +350,11 @@ pub struct SceneObject {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialShaderFamily {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optical_surface: Option<sh3d_scene::OpticalSurfaceMode>,
     pub alpha_mode: UnrealAlphaMode,
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub thin_translucent: bool,
     pub two_sided: bool,
     pub casts_shadow: bool,
 }
@@ -350,6 +362,14 @@ pub struct MaterialShaderFamily {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_of_refraction: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emissive_color_linear: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub technical_texture_asset_ids: BTreeMap<String, Sha256Digest>,
+    #[serde(default)]
+    pub metallic_roughness_packed: bool,
     pub base_color_linear: [f32; 4],
     pub roughness: f32,
     pub specular: f32,
@@ -379,6 +399,8 @@ pub struct MaterialBinding {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialStateUpdate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_format_version: Option<u32>,
     pub material_sequence: MaterialSequence,
     pub publication: PublicationIdentity,
     pub base_publication: PublicationIdentity,
@@ -439,16 +461,46 @@ pub fn project_material_bindings(
         .collect::<BTreeMap<_, _>>();
     for (section_index, section) in sections.iter().enumerate() {
         let material = &section.material;
+        let technical_texture_asset_ids = [
+            ("normal", material.normal_texture_file.as_ref()),
+            ("roughness", material.roughness_texture_file.as_ref()),
+            ("metallic", material.metallic_texture_file.as_ref()),
+            ("ao", material.occlusion_texture_file.as_ref()),
+            ("height", material.height_texture_file.as_ref()),
+            ("emissive", material.emissive_texture_file.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(map, file)| file.map(|file| (map, file)))
+        .map(|(map, file)| {
+            textures
+                .get(file.as_str())
+                .copied()
+                .map(|id| (map.to_owned(), id))
+                .ok_or_else(|| {
+                    LiveIpcError::Invalid(
+                        "material references an unknown technical Texture Visual Asset".into(),
+                    )
+                })
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
         bindings.push(MaterialBinding {
             material_binding_id: material_binding_digest(scene_object_id, section_index as u32),
             scene_object_id: scene_object_id.to_owned(),
             section_index: section_index as u32,
             family: MaterialShaderFamily {
+                optical_surface: material.optical_surface.map(|optical| optical.mode),
                 alpha_mode: material.alpha_mode,
+                thin_translucent: material.thin_translucent,
                 two_sided: material.two_sided,
                 casts_shadow: material.casts_shadow,
             },
             state: MaterialState {
+                index_of_refraction: material
+                    .optical_surface
+                    .map(|optical| optical.index_of_refraction),
+                emissive_color_linear: material.emissive_color_linear,
+                metallic_roughness_packed: material.metallic_roughness_packed,
+                technical_texture_asset_ids,
                 base_color_linear: material.base_color_linear,
                 roughness: material.roughness,
                 specular: material.specular,
@@ -526,6 +578,10 @@ fn default_material_bindings(
                             section_index: index as u32,
                             family: section.family,
                             state: MaterialState {
+                                index_of_refraction: None,
+                                emissive_color_linear: None,
+                                technical_texture_asset_ids: BTreeMap::new(),
+                                metallic_roughness_packed: false,
                                 base_color_linear: [1.0; 4],
                                 roughness: 0.5,
                                 specular: 0.5,
@@ -583,6 +639,8 @@ pub struct SceneObjectStateBatch {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryUpdate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_format_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replacement_scene_object_groups: Option<Vec<SceneObjectGroup>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -849,7 +907,7 @@ impl CompleteScenePublication {
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_materials(
         model_generation: ModelGeneration,
-        scene: UnrealSceneSnapshot,
+        mut scene: UnrealSceneSnapshot,
         visual_assets: Vec<VisualAsset>,
         scene_objects: Vec<SceneObject>,
         scene_object_groups: Vec<SceneObjectGroup>,
@@ -858,6 +916,12 @@ impl CompleteScenePublication {
         material_bindings: Vec<MaterialBinding>,
         payloads: Vec<ImmutablePayload>,
     ) -> Result<Self, LiveIpcError> {
+        if matches!(
+            scene.protocol_version,
+            PROTOCOL_VERSION | crate::OPTICAL_SCENE_FORMAT_VERSION
+        ) {
+            scene.protocol_version = required_scene_format(&scene, &material_bindings);
+        }
         let publication = PublicationIdentity {
             model_generation,
             publication_sha256: publication_digest(
@@ -882,6 +946,45 @@ impl CompleteScenePublication {
             material_bindings,
             payloads,
         })
+    }
+}
+
+fn required_scene_format(scene: &UnrealSceneSnapshot, bindings: &[MaterialBinding]) -> u32 {
+    if bindings
+        .iter()
+        .any(|binding| binding.family.optical_surface.is_some())
+        || scene
+            .groups
+            .iter()
+            .flat_map(|group| &group.sections)
+            .any(|section| section.material.optical_surface.is_some())
+    {
+        crate::OPTICAL_SCENE_FORMAT_VERSION
+    } else {
+        PROTOCOL_VERSION
+    }
+}
+
+fn update_scene_format(version: u32) -> Option<u32> {
+    (version == crate::OPTICAL_SCENE_FORMAT_VERSION).then_some(version)
+}
+
+fn valid_optics(version: u32, family: MaterialShaderFamily, state: &MaterialState) -> bool {
+    match (family.optical_surface, state.index_of_refraction) {
+        (None, None) => true,
+        (Some(mode), Some(index_of_refraction)) => {
+            version == crate::OPTICAL_SCENE_FORMAT_VERSION
+                && sh3d_scene::OpticalSurface {
+                    mode,
+                    index_of_refraction,
+                }
+                .is_valid()
+                && family.alpha_mode == UnrealAlphaMode::Translucent
+                && state.opacity > 0.0
+                && state.opacity < 0.999
+                && family.thin_translucent == (mode == sh3d_scene::OpticalSurfaceMode::Thin)
+        }
+        _ => false,
     }
 }
 
@@ -961,7 +1064,7 @@ fn complete_offer_without_mappings(
 ) -> CompleteSceneOffer {
     CompleteSceneOffer {
         publication: canonical.publication.clone(),
-        scene_format_version: PROTOCOL_VERSION,
+        scene_format_version: canonical.scene.protocol_version,
         scene: canonical.scene.clone(),
         visual_assets: canonical.visual_assets.clone(),
         scene_objects: canonical.scene_objects.clone(),
@@ -1397,7 +1500,7 @@ impl LiveSceneBridge {
         }
         let offer = CompleteSceneOffer {
             publication: publication.publication.clone(),
-            scene_format_version: PROTOCOL_VERSION,
+            scene_format_version: publication.scene.protocol_version,
             scene: publication.scene.clone(),
             visual_assets: publication.visual_assets.clone(),
             scene_objects: publication.scene_objects.clone(),
@@ -1498,6 +1601,8 @@ impl LiveSceneBridge {
         }
         *current = scene_object.clone();
         canonical.scene.sequence = model_generation.0;
+        canonical.scene.protocol_version =
+            required_scene_format(&canonical.scene, &canonical.material_bindings);
         canonical.publication = PublicationIdentity {
             model_generation,
             publication_sha256: publication_digest(
@@ -1521,7 +1626,7 @@ impl LiveSceneBridge {
         };
         self.latest = Some(CompleteSceneOffer {
             publication: canonical.publication.clone(),
-            scene_format_version: PROTOCOL_VERSION,
+            scene_format_version: canonical.scene.protocol_version,
             scene: canonical.scene.clone(),
             visual_assets: canonical.visual_assets.clone(),
             scene_objects: canonical.scene_objects.clone(),
@@ -1644,16 +1749,26 @@ impl LiveSceneBridge {
         }
         let hierarchy_changed = scene_object_groups.len() != latest.scene_object_groups.len()
             || latest.scene_object_groups.iter().any(|current| {
-                incoming_groups.get(current.scene_object_id.as_str()).is_none_or(|next|
-                    current.parent_scene_object_id != next.parent_scene_object_id
-                    || current.child_scene_object_ids != next.child_scene_object_ids)
+                incoming_groups
+                    .get(current.scene_object_id.as_str())
+                    .is_none_or(|next| {
+                        current.parent_scene_object_id != next.parent_scene_object_id
+                            || current.child_scene_object_ids != next.child_scene_object_ids
+                    })
             });
-        let replacement_scene_object_groups = hierarchy_changed.then(|| scene_object_groups.clone());
-        let changed_scene_object_groups = if hierarchy_changed { Vec::new() } else {
-            latest.scene_object_groups.iter().filter_map(|current| {
-                let next = incoming_groups[current.scene_object_id.as_str()];
-                (current != next).then(|| next.clone())
-            }).collect()
+        let replacement_scene_object_groups =
+            hierarchy_changed.then(|| scene_object_groups.clone());
+        let changed_scene_object_groups = if hierarchy_changed {
+            Vec::new()
+        } else {
+            latest
+                .scene_object_groups
+                .iter()
+                .filter_map(|current| {
+                    let next = incoming_groups[current.scene_object_id.as_str()];
+                    (current != next).then(|| next.clone())
+                })
+                .collect()
         };
 
         let mut canonical = latest.clone();
@@ -1669,6 +1784,8 @@ impl LiveSceneBridge {
         canonical.scene_object_groups = scene_object_groups;
         canonical.interaction = interaction.clone();
         canonical.scene.sequence = model_generation.0;
+        canonical.scene.protocol_version =
+            required_scene_format(&canonical.scene, &canonical.material_bindings);
         canonical.publication = PublicationIdentity {
             model_generation,
             publication_sha256: publication_digest(
@@ -1695,7 +1812,7 @@ impl LiveSceneBridge {
         };
         self.latest = Some(CompleteSceneOffer {
             publication: canonical.publication.clone(),
-            scene_format_version: PROTOCOL_VERSION,
+            scene_format_version: canonical.scene.protocol_version,
             scene: canonical.scene.clone(),
             visual_assets: canonical.visual_assets.clone(),
             scene_objects: canonical.scene_objects.clone(),
@@ -1800,6 +1917,16 @@ impl LiveSceneBridge {
             }
             if next
                 .state
+                .technical_texture_asset_ids
+                .values()
+                .any(|id| !cached_textures.contains(id))
+            {
+                return Err(LiveIpcError::Invalid(
+                    "Material State Update references uncached PBR textures".into(),
+                ));
+            }
+            if next
+                .state
                 .texture_asset_id
                 .is_some_and(|id| !cached_textures.contains(&id))
             {
@@ -1815,6 +1942,8 @@ impl LiveSceneBridge {
         let mut canonical = latest.clone();
         canonical.material_bindings = material_bindings;
         canonical.scene.sequence = model_generation.0;
+        canonical.scene.protocol_version =
+            required_scene_format(&canonical.scene, &canonical.material_bindings);
         canonical.publication = PublicationIdentity {
             model_generation,
             publication_sha256: publication_digest(
@@ -1831,6 +1960,7 @@ impl LiveSceneBridge {
         validate_complete_publication(&canonical, &self.limits)?;
         let recovery = write_immutable_snapshot(&self.snapshot_root, &canonical)?;
         let update = MaterialStateUpdate {
+            scene_format_version: update_scene_format(canonical.scene.protocol_version),
             material_sequence,
             publication: canonical.publication.clone(),
             base_publication: base,
@@ -1838,7 +1968,7 @@ impl LiveSceneBridge {
         };
         self.latest = Some(CompleteSceneOffer {
             publication: canonical.publication.clone(),
-            scene_format_version: PROTOCOL_VERSION,
+            scene_format_version: canonical.scene.protocol_version,
             scene: canonical.scene.clone(),
             visual_assets: canonical.visual_assets.clone(),
             scene_objects: canonical.scene_objects.clone(),
@@ -1942,6 +2072,8 @@ impl LiveSceneBridge {
         canonical.scene.lights = lights;
         canonical.scene.lights_revision = digest_json(&canonical.scene.lights)?;
         canonical.scene.sequence = model_generation.0;
+        canonical.scene.protocol_version =
+            required_scene_format(&canonical.scene, &canonical.material_bindings);
         canonical.publication = canonical_publication_identity(model_generation, &canonical)?;
         validate_complete_publication(&canonical, &self.limits)?;
         let recovery = write_immutable_snapshot(&self.snapshot_root, &canonical)?;
@@ -2008,16 +2140,17 @@ impl LiveSceneBridge {
             ));
         }
         let current = &latest.scene.environment;
-        if current.surroundings_preset != environment.surroundings_preset || current.site_boundary != environment.site_boundary {
+        if current.requires_geometry_publication(&environment) {
             return Err(LiveIpcError::Invalid(
-                "Surroundings selection requires a complete geometry publication".to_owned(),
+                "Surroundings or terrain presentation changes require a complete geometry publication".to_owned(),
             ));
         }
         let mut changed_resources = Vec::new();
         if current.ground_color_linear != environment.ground_color_linear {
             changed_resources.push(EnvironmentResource::Ground);
         }
-        if current.sky_color_linear != environment.sky_color_linear {
+        if current.sky_color_linear != environment.sky_color_linear
+            || current.realistic_sky != environment.realistic_sky {
             changed_resources.push(EnvironmentResource::Sky);
         }
         if current.light_color_linear != environment.light_color_linear {
@@ -2039,6 +2172,8 @@ impl LiveSceneBridge {
         canonical.scene.environment = environment.clone();
         canonical.scene.environment_revision = digest_json(&environment)?;
         canonical.scene.sequence = model_generation.0;
+        canonical.scene.protocol_version =
+            required_scene_format(&canonical.scene, &canonical.material_bindings);
         canonical.publication = canonical_publication_identity(model_generation, &canonical)?;
         validate_complete_publication(&canonical, &self.limits)?;
         let recovery = write_immutable_snapshot(&self.snapshot_root, &canonical)?;
@@ -2290,6 +2425,8 @@ impl LiveSceneBridge {
             .filter_map(|(name, payload)| required.contains(name.as_str()).then_some(payload))
             .collect();
         canonical.scene.sequence = model_generation.0;
+        canonical.scene.protocol_version =
+            required_scene_format(&canonical.scene, &canonical.material_bindings);
         canonical.publication = PublicationIdentity {
             model_generation,
             publication_sha256: publication_digest(
@@ -2304,6 +2441,11 @@ impl LiveSceneBridge {
             )?,
         };
         validate_complete_publication(&canonical, &self.limits)?;
+        if canonical.scene.protocol_version != latest.scene.protocol_version {
+            let identity = canonical.publication.clone();
+            self.submit_complete(canonical)?;
+            return Ok(identity);
+        }
         let recovery = write_immutable_snapshot(&self.snapshot_root, &canonical)?;
 
         let mapped_names = canonical
@@ -2379,6 +2521,7 @@ impl LiveSceneBridge {
             .cloned()
             .collect();
         let update = GeometryUpdate {
+            scene_format_version: update_scene_format(canonical.scene.protocol_version),
             replacement_scene_object_groups: projection.replacement_scene_object_groups,
             interaction: projection.interaction,
             geometry_sequence,
@@ -2399,7 +2542,7 @@ impl LiveSceneBridge {
         };
         self.latest = Some(CompleteSceneOffer {
             publication: canonical.publication.clone(),
-            scene_format_version: PROTOCOL_VERSION,
+            scene_format_version: canonical.scene.protocol_version,
             scene: canonical.scene.clone(),
             visual_assets: canonical.visual_assets.clone(),
             scene_objects: canonical.scene_objects.clone(),
@@ -2692,6 +2835,8 @@ impl LiveSceneBridge {
             })
             .collect();
         canonical.scene.sequence = model_generation.0;
+        canonical.scene.protocol_version =
+            required_scene_format(&canonical.scene, &canonical.material_bindings);
         canonical.publication = PublicationIdentity {
             model_generation,
             publication_sha256: publication_digest(
@@ -2706,6 +2851,11 @@ impl LiveSceneBridge {
             )?,
         };
         validate_complete_publication(&canonical, &self.limits)?;
+        if canonical.scene.protocol_version != latest.scene.protocol_version {
+            let identity = canonical.publication.clone();
+            self.submit_complete(canonical)?;
+            return Ok(identity);
+        }
         let recovery = write_immutable_snapshot(&self.snapshot_root, &canonical)?;
 
         let upsert_asset_ids = upserted_scene_objects
@@ -2781,6 +2931,7 @@ impl LiveSceneBridge {
         }
         self.latest_mapping_ids = mapping_ids;
         let update = GeometryUpdate {
+            scene_format_version: update_scene_format(canonical.scene.protocol_version),
             replacement_scene_object_groups: None,
             interaction: None,
             geometry_sequence,
@@ -2801,7 +2952,7 @@ impl LiveSceneBridge {
         };
         self.latest = Some(CompleteSceneOffer {
             publication: canonical.publication.clone(),
-            scene_format_version: PROTOCOL_VERSION,
+            scene_format_version: canonical.scene.protocol_version,
             scene: canonical.scene.clone(),
             visual_assets: canonical.visual_assets.clone(),
             scene_objects: canonical.scene_objects.clone(),
@@ -3296,8 +3447,10 @@ fn validate_complete_publication(
 ) -> Result<(), LiveIpcError> {
     validate_lights(&publication.scene.lights)?;
     validate_environment(&publication.scene.environment)?;
-    if publication.scene.protocol_version != PROTOCOL_VERSION
-        || publication.publication.model_generation == ModelGeneration::ZERO
+    if !matches!(
+        publication.scene.protocol_version,
+        PROTOCOL_VERSION | crate::OPTICAL_SCENE_FORMAT_VERSION
+    ) || publication.publication.model_generation == ModelGeneration::ZERO
         || publication.scene.sequence != publication.publication.model_generation.0
         || publication.scene.base_sequence != 0
         || !publication.scene.retained_groups.is_empty()
@@ -3395,6 +3548,17 @@ fn validate_complete_publication(
                 ]
                 .iter()
                 .all(|value| value.is_finite())
+                || material.emissive_color_linear.is_some_and(|color| {
+                    color.iter().any(|value| !value.is_finite() || *value < 0.0)
+                })
+                || material.optical_surface.is_some_and(|optical| {
+                    publication.scene.protocol_version != crate::OPTICAL_SCENE_FORMAT_VERSION
+                        || !optical.is_valid()
+                        || material.alpha_mode != UnrealAlphaMode::Translucent
+                        || !(material.opacity > 0.0 && material.opacity < 0.999)
+                        || material.thin_translucent
+                            != (optical.mode == sh3d_scene::OpticalSurfaceMode::Thin)
+                })
             {
                 return Err(LiveIpcError::Invalid(
                     "material contains a non-finite value".to_owned(),
@@ -3504,6 +3668,11 @@ fn validate_complete_publication(
         if binding.material_binding_id
             != material_binding_digest(&binding.scene_object_id, binding.section_index)
             || binding.family != section.family
+            || !valid_optics(
+                publication.scene.protocol_version,
+                binding.family,
+                &binding.state,
+            )
             || !binding_ids.insert(binding.material_binding_id)
             || !binding
                 .state
@@ -3520,10 +3689,23 @@ fn validate_complete_publication(
             .all(|value| value.is_finite())
             || binding.state.opacity < 0.0
             || binding.state.opacity > 1.0
+            || binding
+                .state
+                .emissive_color_linear
+                .is_some_and(|color| color.iter().any(|value| !value.is_finite() || *value < 0.0))
+            || (binding.family.thin_translucent
+                && (binding.family.alpha_mode != UnrealAlphaMode::Translucent
+                    || binding.state.opacity <= 0.0
+                    || binding.state.opacity >= 0.999))
             || (matches!(
                 binding.family.alpha_mode,
                 UnrealAlphaMode::Opaque | UnrealAlphaMode::Masked
             ) && binding.state.opacity < 0.999)
+            || binding
+                .state
+                .technical_texture_asset_ids
+                .values()
+                .any(|id| !texture_ids.contains(id))
             || binding
                 .state
                 .texture_asset_id
@@ -3676,6 +3858,13 @@ fn validate_lights(lights: &[crate::UnrealLight]) -> Result<(), LiveIpcError> {
 }
 
 fn validate_environment(environment: &crate::UnrealEnvironment) -> Result<(), LiveIpcError> {
+    if let Some(sky) = &environment.realistic_sky {
+        sky.validate().map_err(LiveIpcError::Invalid)?;
+    }
+    sh3d_core::validate_surroundings_vegetation_instances(
+        &environment.surroundings_vegetation_instances,
+    )
+    .map_err(LiveIpcError::Invalid)?;
     if environment.drawing_mode.is_empty()
         || !environment
             .ground_color_linear
@@ -3752,6 +3941,15 @@ fn validate_scene_object(object: &SceneObject) -> Result<(), LiveIpcError> {
 }
 
 fn validate_camera_state(update: &CameraStateUpdate) -> Result<(), LiveIpcError> {
+    if !update
+        .projection_offset
+        .iter()
+        .all(|value| value.is_finite())
+    {
+        return Err(LiveIpcError::Invalid(
+            "camera projection offset must be finite".to_owned(),
+        ));
+    }
     if update.camera_sequence == CameraSequence::ZERO {
         return Err(LiveIpcError::Invalid(
             "camera sequence zero is invalid".to_owned(),
@@ -3898,7 +4096,7 @@ pub fn write_immutable_snapshot(
     let manifest = ImmutableSnapshotManifest {
         snapshot_format_version: FILE_SNAPSHOT_VERSION,
         publication: publication.publication.clone(),
-        scene_format_version: PROTOCOL_VERSION,
+        scene_format_version: publication.scene.protocol_version,
         scene: publication.scene.clone(),
         visual_assets: publication.visual_assets.clone(),
         scene_objects: publication.scene_objects.clone(),
@@ -3944,7 +4142,11 @@ pub fn read_immutable_snapshot(
     }
     let manifest: ImmutableSnapshotManifest = serde_json::from_slice(&bytes)?;
     if manifest.snapshot_format_version != FILE_SNAPSHOT_VERSION
-        || manifest.scene_format_version != PROTOCOL_VERSION
+        || !matches!(
+            manifest.scene_format_version,
+            PROTOCOL_VERSION | crate::OPTICAL_SCENE_FORMAT_VERSION
+        )
+        || manifest.scene_format_version != manifest.scene.protocol_version
         || manifest.publication != reference.publication
     {
         return Err(LiveIpcError::Invalid(
@@ -4693,6 +4895,323 @@ mod tests {
         }
     }
 
+    #[test]
+    fn live_material_preserves_packed_channels_and_detail_asset_ids() {
+        let mut draft = publication(1);
+        let material = &mut draft.scene.groups[0].sections[0].material;
+        material.normal_texture_file = Some("normal.png".into());
+        material.roughness_texture_file = Some("arm.png".into());
+        material.metallic_texture_file = Some("arm.png".into());
+        material.metallic_roughness_packed = true;
+        let textures = ["normal.png", "arm.png"].map(|name| {
+            let id = Sha256Digest::of(name.as_bytes());
+            TextureVisualAsset {
+                texture_asset_id: id,
+                texture_file: name.into(),
+                texture_revision: id,
+            }
+        });
+        let bindings =
+            project_material_bindings("wall", &draft.scene.groups[0].sections, &textures).unwrap();
+        let state = &bindings[0].state;
+        assert!(state.metallic_roughness_packed);
+        assert_eq!(
+            state.technical_texture_asset_ids["normal"],
+            textures[0].texture_asset_id
+        );
+        assert_eq!(
+            state.technical_texture_asset_ids["roughness"],
+            state.technical_texture_asset_ids["metallic"]
+        );
+        let roundtrip: MaterialState =
+            serde_json::from_slice(&serde_json::to_vec(state).unwrap()).unwrap();
+        assert_eq!(&roundtrip, state);
+        assert!(
+            project_material_bindings("wall", &draft.scene.groups[0].sections, &textures[1..])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn typed_emissive_texture_survives_complete_update_and_recovery() {
+        let mut initial = local_publication(1);
+        let legacy_binding_id = initial.material_bindings[0].material_binding_id;
+        let legacy_visual_id = initial.visual_assets[0].visual_asset_id;
+        let mut sections = initial.scene.groups[0].sections.clone();
+        sections[0].material.emissive_texture_file = Some("warm-light.png".into());
+        sections[0].material.emissive_color_linear = Some([4.0, 2.92, 1.64]);
+        // Two real colour PNGs exercise content-addressed source bytes, rather
+        // than merely asserting that a compatibility JSON filename survived.
+        for (file, pixel) in [
+            ("warm-light.png", [255, 186, 105, 255]),
+            ("cool-light.png", [90, 150, 255, 255]),
+        ] {
+            let mut encoded = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 2, image::Rgba(pixel)))
+                .write_to(&mut encoded, image::ImageFormat::Png)
+                .unwrap();
+            initial.payloads.push(ImmutablePayload {
+                logical_name: file.to_owned(),
+                kind: PayloadKind::TexturePng,
+                format_version: 1,
+                bytes: encoded.into_inner().into(),
+            });
+        }
+        initial.texture_assets = project_texture_assets(&initial.payloads);
+        let emission_id = |file: &str| {
+            initial
+                .texture_assets
+                .iter()
+                .find(|asset| asset.texture_file == file)
+                .unwrap()
+                .texture_asset_id
+        };
+        let warm_id = emission_id("warm-light.png");
+        let cool_id = emission_id("cool-light.png");
+        initial.material_bindings =
+            project_material_bindings("chair", &sections, &initial.texture_assets).unwrap();
+        assert_eq!(
+            initial.material_bindings[0].material_binding_id,
+            legacy_binding_id
+        );
+        assert_eq!(initial.visual_assets[0].visual_asset_id, legacy_visual_id);
+        assert!(
+            initial.material_bindings[0]
+                .state
+                .texture_asset_id
+                .is_none()
+        );
+        assert_eq!(
+            initial.material_bindings[0]
+                .state
+                .technical_texture_asset_ids["emissive"],
+            warm_id
+        );
+        assert!(project_material_bindings("chair", &sections, &[]).is_err());
+        let initial = CompleteScenePublication::new_with_materials(
+            ModelGeneration(1),
+            initial.scene,
+            initial.visual_assets,
+            initial.scene_objects,
+            initial.scene_object_groups,
+            initial.interaction,
+            initial.texture_assets,
+            initial.material_bindings,
+            initial.payloads,
+        )
+        .unwrap();
+        let (temporary, mut bridge, peer) = bridge();
+        bridge.submit_complete(initial).unwrap();
+        negotiate(&mut bridge, &peer);
+        let offer = match peer.receive().unwrap().unwrap().message {
+            HostMessage::CompleteScene(offer) => offer,
+            message => panic!("unexpected message {message:?}"),
+        };
+        assert!(
+            offer.scene.groups[0].sections[0]
+                .material
+                .emissive_texture_file
+                .is_none()
+        );
+        assert_eq!(
+            offer.material_bindings[0].state.technical_texture_asset_ids["emissive"],
+            warm_id
+        );
+        let warm_asset = offer
+            .texture_assets
+            .iter()
+            .find(|asset| asset.texture_asset_id == warm_id)
+            .unwrap();
+        let payload = offer
+            .payloads
+            .iter()
+            .find(|payload| payload.logical_name == warm_asset.texture_file)
+            .unwrap();
+        assert_eq!(payload.payload_sha256, warm_id);
+        let complete_restored = read_immutable_snapshot(temporary.path(), &offer.recovery).unwrap();
+        let pixel = image::load_from_memory(
+            &complete_restored
+                .payloads
+                .iter()
+                .find(|payload| payload.logical_name == "warm-light.png")
+                .unwrap()
+                .bytes,
+        )
+        .unwrap()
+        .to_rgba8();
+        assert_eq!(pixel.get_pixel(0, 0).0, [255, 186, 105, 255]);
+        assert_eq!(complete_restored.material_bindings, offer.material_bindings);
+        assert_eq!(
+            complete_restored.material_bindings[0]
+                .state
+                .emissive_color_linear,
+            Some([4.0, 2.92, 1.64])
+        );
+        peer.send(
+            LIVE_PROTOCOL_VERSION,
+            ModelGeneration(1),
+            ViewerMessage::SceneUsable {
+                publication: offer.publication.clone(),
+                section_count: 1,
+                triangle_count: 1,
+            },
+        )
+        .unwrap();
+        bridge.drain_events();
+        let mut changed = offer.material_bindings.clone();
+        changed[0].state.emissive_color_linear = Some([8.0, 5.84, 3.28]);
+        changed[0]
+            .state
+            .technical_texture_asset_ids
+            .insert("emissive".into(), cool_id);
+        let updated = bridge
+            .submit_materials(ModelGeneration(2), MaterialSequence(1), changed.clone())
+            .unwrap();
+        let update = match peer.receive().unwrap().unwrap().message {
+            HostMessage::MaterialStateUpdate(update) => update,
+            message => panic!("unexpected message {message:?}"),
+        };
+        assert_eq!(update.changed_material_bindings, changed);
+        assert_ne!(
+            update.publication.publication_sha256,
+            offer.publication.publication_sha256
+        );
+        assert_eq!(
+            update.changed_material_bindings[0].material_binding_id,
+            legacy_binding_id
+        );
+        assert_eq!(peer.mapping_count(), 0);
+        peer.send(
+            LIVE_PROTOCOL_VERSION,
+            ModelGeneration(2),
+            ViewerMessage::RecoveryRequested {
+                reason: RecoveryReason::MissingGeneration,
+                applied: None,
+            },
+        )
+        .unwrap();
+        bridge.drain_events();
+        let recovery = match peer.receive().unwrap().unwrap().message {
+            HostMessage::SnapshotAvailable(reference) => reference,
+            message => panic!("unexpected message {message:?}"),
+        };
+        let restored = read_immutable_snapshot(temporary.path(), &recovery).unwrap();
+        assert_eq!(restored.publication, updated);
+        assert_eq!(restored.material_bindings, changed);
+        assert_eq!(restored.visual_assets[0].visual_asset_id, legacy_visual_id);
+        let mut invalid = changed.clone();
+        invalid[0]
+            .state
+            .technical_texture_asset_ids
+            .insert("emissive".into(), Sha256Digest::of(b"uncached-light"));
+        peer.send(
+            LIVE_PROTOCOL_VERSION,
+            ModelGeneration(2),
+            ViewerMessage::SceneUsable {
+                publication: updated,
+                section_count: 1,
+                triangle_count: 1,
+            },
+        )
+        .unwrap();
+        bridge.drain_events();
+        assert!(matches!(
+            bridge.submit_materials(ModelGeneration(3), MaterialSequence(2), invalid),
+            Err(LiveIpcError::Invalid(reason)) if reason.contains("uncached PBR textures")
+        ));
+        for bad in [
+            [-1.0, 0.0, 0.0],
+            [f32::INFINITY, 0.0, 0.0],
+            [f32::NAN, 0.0, 0.0],
+        ] {
+            let mut invalid = changed.clone();
+            invalid[0].state.emissive_color_linear = Some(bad);
+            assert!(
+                bridge
+                    .submit_materials(ModelGeneration(3), MaterialSequence(2), invalid)
+                    .is_err()
+            );
+        }
+        changed[0].state.emissive_color_linear = Some([0.0; 3]);
+        bridge
+            .submit_materials(ModelGeneration(3), MaterialSequence(2), changed.clone())
+            .unwrap();
+        let zero = match peer.receive().unwrap().unwrap().message {
+            HostMessage::MaterialStateUpdate(update) => update,
+            message => panic!("unexpected message {message:?}"),
+        };
+        assert_eq!(zero.changed_material_bindings, changed);
+        assert_eq!(
+            zero.changed_material_bindings[0]
+                .state
+                .emissive_color_linear,
+            Some([0.0; 3])
+        );
+        assert!(
+            zero.changed_material_bindings[0]
+                .state
+                .technical_texture_asset_ids
+                .contains_key("emissive")
+        );
+        assert_eq!(peer.mapping_count(), 0);
+        let default = local_publication(1);
+        let json = serde_json::to_value(&default.material_bindings[0]).unwrap();
+        assert!(json["state"].get("technical_texture_asset_ids").is_none());
+        assert!(json["family"].get("thin_translucent").is_none());
+        assert!(json["state"].get("emissive_color_linear").is_none());
+        let mut explicit_null = json["state"].clone();
+        explicit_null["emissive_color_linear"] = serde_json::Value::Null;
+        let decoded: MaterialState = serde_json::from_value(explicit_null).unwrap();
+        assert_eq!(decoded.emissive_color_linear, None);
+    }
+
+    #[test]
+    fn optical_family_roundtrips_and_invalidates_parent_identity_without_changing_geometry() {
+        let legacy = publication(1);
+        let mut section = legacy.scene.groups[0].sections[0].clone();
+        let json = serde_json::to_value(&section.material).unwrap();
+        assert!(json.get("thin_translucent").is_none());
+        let decoded: UnrealMaterial = serde_json::from_value(json).unwrap();
+        assert!(!decoded.thin_translucent);
+        let legacy_asset = VisualAsset::from_geometry(
+            "optical.bin".into(),
+            vec![section.clone()],
+            &legacy.payloads[0].bytes,
+        )
+        .unwrap();
+        let legacy_family = legacy_asset.sections[0].family;
+        let json = serde_json::to_value(legacy_family).unwrap();
+        assert!(json.get("thin_translucent").is_none());
+        let decoded: MaterialShaderFamily = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded, legacy_family);
+
+        section.material.alpha_mode = UnrealAlphaMode::Translucent;
+        section.material.opacity = 0.5;
+        section.material.base_color_linear[3] = 0.5;
+        section.material.casts_shadow = false;
+        let generic = VisualAsset::from_geometry(
+            "optical.bin".into(),
+            vec![section.clone()],
+            &legacy.payloads[0].bytes,
+        )
+        .unwrap();
+        section.material.thin_translucent = true;
+        let optical = VisualAsset::from_geometry(
+            "optical.bin".into(),
+            vec![section.clone()],
+            &legacy.payloads[0].bytes,
+        )
+        .unwrap();
+        assert_eq!(optical.geometry_revision, generic.geometry_revision);
+        assert_ne!(optical.visual_asset_id, generic.visual_asset_id);
+        assert!(optical.sections[0].family.thin_translucent);
+        let bindings = project_material_bindings("glass", &[section], &[]).unwrap();
+        assert!(bindings[0].family.thin_translucent);
+        let decoded: MaterialBinding =
+            serde_json::from_slice(&serde_json::to_vec(&bindings[0]).unwrap()).unwrap();
+        assert_eq!(decoded, bindings[0]);
+    }
+
     fn publication(generation: u64) -> CompleteScenePublication {
         let geometry = vec![0_u8; 3 * 8 * 4 + 3 * 4];
         let scene = UnrealSceneSnapshot {
@@ -4704,8 +5223,12 @@ mod tests {
             rendering: UnrealRenderingFeatures::default(),
             environment_revision: "1".to_owned(),
             environment: UnrealEnvironment {
+                realistic_sky: None,
                 surroundings_preset: "default".to_owned(),
+                surroundings_vegetation_instances: Vec::new(),
                 site_boundary: None,
+                terrain_presented: false,
+                hide_surroundings: false,
                 ground_color_linear: [0.1; 3],
                 sky_color_linear: [0.2; 3],
                 light_color_linear: [0.3; 3],
@@ -4724,8 +5247,10 @@ mod tests {
                     vertex_byte_offset: 0,
                     index_byte_offset: (3 * 8 * 4) as u64,
                     material: UnrealMaterial {
+                        optical_surface: None,
                         base_color_linear: [1.0; 4],
                         alpha_mode: UnrealAlphaMode::Opaque,
+                        thin_translucent: false,
                         roughness: 0.5,
                         specular: 0.5,
                         metallic: 0.0,
@@ -4739,7 +5264,9 @@ mod tests {
                         metallic_roughness_packed: false,
                         occlusion_texture_file: None,
                         emissive_texture_file: None,
+                        emissive_color_linear: None,
                         opacity_texture_file: None,
+                        height_texture_file: None,
                     },
                 }],
             }],
@@ -4758,6 +5285,191 @@ mod tests {
             }],
         )
         .unwrap()
+    }
+
+    fn authored_optics_publication(
+        generation: u64,
+        mode: Option<sh3d_scene::OpticalSurfaceMode>,
+        ior: f32,
+    ) -> CompleteScenePublication {
+        let mut legacy = local_publication(generation);
+        let mut section = legacy.scene.groups[0].sections[0].clone();
+        section.material.optical_surface = mode.map(|mode| sh3d_scene::OpticalSurface {
+            mode,
+            index_of_refraction: ior,
+        });
+        section.material.thin_translucent = mode == Some(sh3d_scene::OpticalSurfaceMode::Thin);
+        section.material.alpha_mode = UnrealAlphaMode::Translucent;
+        section.material.opacity = 0.24;
+        section.material.base_color_linear[3] = 0.24;
+        section.material.casts_shadow = false;
+        let geometry = legacy
+            .payloads
+            .iter()
+            .find(|p| p.logical_name == "visual-chair.bin")
+            .unwrap();
+        let asset = VisualAsset::from_geometry(
+            geometry.logical_name.clone(),
+            vec![section.clone()],
+            &geometry.bytes,
+        )
+        .unwrap();
+        legacy.scene_objects[0].visual_asset_id = asset.visual_asset_id;
+        legacy.visual_assets = vec![asset];
+        legacy.material_bindings = project_material_bindings("chair", &[section], &[]).unwrap();
+        CompleteScenePublication::new_with_materials(
+            ModelGeneration(generation),
+            legacy.scene,
+            legacy.visual_assets,
+            legacy.scene_objects,
+            legacy.scene_object_groups,
+            legacy.interaction,
+            legacy.texture_assets,
+            legacy.material_bindings,
+            legacy.payloads,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn authored_optics_framed_transitions_scalar_state_and_recovery_use_format_four() {
+        use sh3d_scene::OpticalSurfaceMode;
+        let (temporary, mut host, peer) = bridge();
+        let legacy = authored_optics_publication(1, None, 1.5);
+        let legacy_json = serde_json::to_value(&legacy.material_bindings[0]).unwrap();
+        assert!(legacy_json["family"].get("optical_surface").is_none());
+        assert!(legacy_json["state"].get("index_of_refraction").is_none());
+        host.submit_complete(legacy).unwrap();
+        negotiate(&mut host, &peer);
+        let initial = match peer.receive().unwrap().unwrap().message {
+            HostMessage::CompleteScene(offer) => offer,
+            message => panic!("{message:?}"),
+        };
+        assert_eq!(initial.scene_format_version, 3);
+        let mark_usable = |host: &mut LiveSceneBridge, identity: PublicationIdentity| {
+            peer.send(
+                LIVE_PROTOCOL_VERSION,
+                identity.model_generation,
+                ViewerMessage::SceneUsable {
+                    publication: identity,
+                    section_count: 2,
+                    triangle_count: 2,
+                },
+            )
+            .unwrap();
+            host.drain_events();
+        };
+        mark_usable(&mut host, initial.publication);
+        let explicit = authored_optics_publication(2, Some(OpticalSurfaceMode::Solid), 1.5);
+        let geometry_update =
+            |publication: &CompleteScenePublication| FurnitureGeometryProjection {
+                replacement_scene_object_groups: None,
+                interaction: None,
+                visual_assets: publication.visual_assets.clone(),
+                scene_objects: publication.scene_objects.clone(),
+                texture_assets: publication.texture_assets.clone(),
+                material_bindings: publication.material_bindings.clone(),
+                payloads: publication.payloads.clone(),
+                deleted_scene_object_ids: Vec::new(),
+            };
+        host.submit_furniture_geometry(
+            ModelGeneration(2),
+            GeometrySequence(1),
+            geometry_update(&explicit),
+        )
+        .unwrap();
+        let full = match peer.receive().unwrap().unwrap().message {
+            HostMessage::CompleteScene(offer) => offer,
+            message => panic!("transition must be full: {message:?}"),
+        };
+        assert_eq!(full.scene_format_version, 4);
+        assert_eq!(full.scene.protocol_version, 4);
+        assert_eq!(
+            full.material_bindings[0].family.optical_surface,
+            Some(OpticalSurfaceMode::Solid)
+        );
+        let restored = read_immutable_snapshot(temporary.path(), &full.recovery).unwrap();
+        assert_eq!(restored.scene.protocol_version, 4);
+        let manifest: serde_json::Value = serde_json::from_slice(
+            &fs::read(temporary.path().join(&full.recovery.manifest_name)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["scene_format_version"], 4);
+        // The legacy reader's pre-field gate rejects this before any optics is installed.
+        assert_ne!(manifest["scene_format_version"], PROTOCOL_VERSION);
+        mark_usable(&mut host, full.publication.clone());
+        let mut changed = full.material_bindings.clone();
+        changed[0].state.index_of_refraction = Some(1.33);
+        let scalar = host
+            .submit_materials(ModelGeneration(3), MaterialSequence(1), changed.clone())
+            .unwrap();
+        let update = match peer.receive().unwrap().unwrap().message {
+            HostMessage::MaterialStateUpdate(update) => update,
+            message => panic!("{message:?}"),
+        };
+        assert_eq!(update.scene_format_version, Some(4));
+        assert_eq!(
+            update.changed_material_bindings[0]
+                .state
+                .index_of_refraction,
+            Some(1.33)
+        );
+        assert_eq!(
+            host.latest_publication.as_ref().unwrap().visual_assets,
+            restored.visual_assets
+        );
+        assert_eq!(
+            host.latest_publication.as_ref().unwrap().payloads,
+            restored.payloads
+        );
+        let recovery = host.latest.as_ref().unwrap().recovery.clone();
+        let recovered = read_immutable_snapshot(temporary.path(), &recovery).unwrap();
+        assert_eq!(recovered.material_bindings, changed);
+        mark_usable(&mut host, scalar.clone());
+        for value in [Some(f32::NAN), Some(0.99), Some(3.01), None] {
+            let mut invalid = changed.clone();
+            invalid[0].state.index_of_refraction = value;
+            assert!(
+                host.submit_materials(ModelGeneration(4), MaterialSequence(2), invalid)
+                    .is_err()
+            );
+            assert_eq!(
+                host.latest_publication.as_ref().unwrap().publication,
+                scalar
+            );
+        }
+        let mut downgraded = recovered.clone();
+        downgraded.scene.protocol_version = 3;
+        downgraded.publication =
+            canonical_publication_identity(ModelGeneration(3), &downgraded).unwrap();
+        assert!(validate_complete_publication(&downgraded, &LiveIpcLimits::default()).is_err());
+        // A mode change on an accepted 4 base can be targeted, retaining the format gate.
+        let thin = authored_optics_publication(4, Some(OpticalSurfaceMode::Thin), 1.33);
+        host.submit_furniture_geometry(
+            ModelGeneration(4),
+            GeometrySequence(2),
+            geometry_update(&thin),
+        )
+        .unwrap();
+        let update = match peer.receive().unwrap().unwrap().message {
+            HostMessage::GeometryUpdate(update) => update,
+            message => panic!("{message:?}"),
+        };
+        assert_eq!(update.scene_format_version, Some(4));
+        mark_usable(&mut host, update.publication);
+        let legacy = authored_optics_publication(5, None, 1.5);
+        host.submit_furniture_geometry(
+            ModelGeneration(5),
+            GeometrySequence(3),
+            geometry_update(&legacy),
+        )
+        .unwrap();
+        let returned = match peer.receive().unwrap().unwrap().message {
+            HostMessage::CompleteScene(offer) => offer,
+            message => panic!("return must be full: {message:?}"),
+        };
+        assert_eq!(returned.scene_format_version, 3);
+        assert_eq!(returned.scene.protocol_version, 3);
     }
 
     fn local_publication(generation: u64) -> CompleteScenePublication {
@@ -5351,13 +6063,23 @@ mod tests {
         let frame = encode_frame(&HostMessage::GeometryUpdate(update.clone())).unwrap();
         let mut accumulator = FrameAccumulator::default();
         let mut decoded = Vec::new();
-        for chunk in frame.chunks(8192) { decoded.extend(accumulator.push(chunk).unwrap()); }
+        for chunk in frame.chunks(8192) {
+            decoded.extend(accumulator.push(chunk).unwrap());
+        }
         assert_eq!(decoded.len(), 1);
-        assert_eq!(decode_frame::<HostMessage>(&decoded[0]).unwrap(), HostMessage::GeometryUpdate(update));
-        let native = include_str!("../../../unreal/SweetHome3DUnreal/Source/SweetHome3DUnreal/Public/Sh3dLiveBridge.h");
+        assert_eq!(
+            decode_frame::<HostMessage>(&decoded[0]).unwrap(),
+            HostMessage::GeometryUpdate(update)
+        );
+        let native = include_str!(
+            "../../../unreal/SweetHome3DUnreal/Source/SweetHome3DUnreal/Public/Sh3dLiveBridge.h"
+        );
         assert!(native.contains("MaximumControlJsonBytes = 16 * 1024 * 1024"));
         let oversized = ((MAX_CONTROL_FRAME_BYTES + 1) as u32).to_le_bytes();
-        assert!(matches!(FrameAccumulator::default().push(&oversized), Err(LiveIpcError::FrameTooLarge { .. })));
+        assert!(matches!(
+            FrameAccumulator::default().push(&oversized),
+            Err(LiveIpcError::FrameTooLarge { .. })
+        ));
     }
 
     #[test]
@@ -5623,6 +6345,117 @@ mod tests {
                 offer.scene.lights[1].clone(),
             ]
         );
+    }
+
+    #[test]
+    fn vegetation_survives_typed_environment_update_and_recovery_but_placement_requires_geometry() {
+        let (temporary, mut bridge, peer) = bridge();
+        let mut draft = publication(1);
+        let tree = sh3d_core::SurroundingsVegetationInstance {
+            id: "tree".into(),
+            resource_key: sh3d_core::BROADLEAF_TREE_SMALL_02_RESOURCE_KEY.into(),
+            position_cm: [-420.0, 1040.0, 0.0],
+            yaw_radians: 0.28,
+            scale: 1.0,
+        };
+        draft.scene.environment.surroundings_vegetation_instances = vec![tree.clone()];
+        let initial =
+            CompleteScenePublication::new(ModelGeneration(1), draft.scene, draft.payloads).unwrap();
+        bridge.submit_complete(initial).unwrap();
+        negotiate(&mut bridge, &peer);
+        let offer = match peer.receive().unwrap().unwrap().message {
+            HostMessage::CompleteScene(offer) => offer,
+            message => panic!("unexpected message {message:?}"),
+        };
+        assert_eq!(
+            offer.scene.environment.surroundings_vegetation_instances,
+            vec![tree.clone()]
+        );
+        peer.send(
+            LIVE_PROTOCOL_VERSION,
+            ModelGeneration(1),
+            ViewerMessage::SceneUsable {
+                publication: offer.publication.clone(),
+                section_count: 1,
+                triangle_count: 1,
+            },
+        )
+        .unwrap();
+        bridge.drain_events();
+        let mut changed = offer.scene.environment.clone();
+        changed.surroundings_vegetation_instances[0].position_cm[0] -= 100.0;
+        assert!(
+            matches!(bridge.submit_environment(ModelGeneration(2),EnvironmentSequence(1),changed),
+            Err(LiveIpcError::Invalid(reason)) if reason.contains("complete geometry publication"))
+        );
+        let mut invalid = offer.scene.environment.clone();
+        invalid.surroundings_vegetation_instances[0].scale = 0.0;
+        assert!(
+            bridge
+                .submit_environment(ModelGeneration(2), EnvironmentSequence(1), invalid)
+                .is_err()
+        );
+        let mut relit = offer.scene.environment.clone();
+        relit.sky_color_linear = [0.2, 0.3, 0.4];
+        let identity = bridge
+            .submit_environment(ModelGeneration(2), EnvironmentSequence(1), relit.clone())
+            .unwrap();
+        let update = match peer.receive().unwrap().unwrap().message {
+            HostMessage::EnvironmentStateUpdate(update) => update,
+            message => panic!("unexpected message {message:?}"),
+        };
+        assert_eq!(
+            update.environment.surroundings_vegetation_instances,
+            vec![tree]
+        );
+        assert_eq!(update.changed_resources, vec![EnvironmentResource::Sky]);
+        peer.send(
+            LIVE_PROTOCOL_VERSION,
+            ModelGeneration(2),
+            ViewerMessage::RecoveryRequested {
+                reason: RecoveryReason::MissingGeneration,
+                applied: None,
+            },
+        )
+        .unwrap();
+        bridge.drain_events();
+        let reference = match peer.receive().unwrap().unwrap().message {
+            HostMessage::SnapshotAvailable(reference) => reference,
+            message => panic!("unexpected message {message:?}"),
+        };
+        let restored = read_immutable_snapshot(temporary.path(), &reference).unwrap();
+        assert_eq!(restored.publication, identity);
+        assert_eq!(restored.scene.environment, relit);
+    }
+
+    #[test]
+    fn realistic_sky_only_updates_the_sky_resource_without_geometry_payloads() {
+        let (_temporary, mut bridge, peer) = bridge();
+        bridge.submit_complete(local_publication(1)).unwrap();
+        negotiate(&mut bridge, &peer);
+        let offer = match peer.receive().unwrap().unwrap().message {
+            HostMessage::CompleteScene(offer) => offer,
+            message => panic!("unexpected message {message:?}"),
+        };
+        peer.send(LIVE_PROTOCOL_VERSION, ModelGeneration(1), ViewerMessage::SceneUsable {
+            publication: offer.publication.clone(), section_count: 1, triangle_count: 1,
+        }).unwrap();
+        bridge.drain_events();
+        let mut home = sh3d_core::Home::default();
+        home.environment.set_sky_settings(&sh3d_core::sky::SkySettings {
+            enabled: true, ..Default::default()
+        }).unwrap();
+        let mut environment = offer.scene.environment.clone();
+        environment.realistic_sky = sh3d_core::sky::SkySimulation::from_home(&home);
+        bridge.submit_environment(ModelGeneration(2), EnvironmentSequence(1), environment).unwrap();
+        let update = match peer.receive().unwrap().unwrap().message {
+            HostMessage::EnvironmentStateUpdate(update) => update,
+            message => panic!("unexpected message {message:?}"),
+        };
+        assert_eq!(update.changed_resources, vec![EnvironmentResource::Sky]);
+        assert_eq!(update.retained_resources.len(), 4);
+        assert_eq!(peer.mapping_count(), 0);
+        assert!(update.environment.realistic_sky.is_some());
     }
 
     #[test]
@@ -6229,6 +7062,8 @@ mod tests {
             physical_size: [640, 360],
             internal_size: [1280, 720],
             convergence_gate: ModelGeneration(1),
+            cut_walls: vec!["wall-a".into()],
+            hidden_objects: vec!["window-a".into()],
         };
         bridge
             .submit_viewport(ModelGeneration(1), settled.clone())
@@ -6335,12 +7170,36 @@ mod tests {
             forward: [1.0, 0.0, 0.0],
             up: [0.0, 0.0, 1.0],
             horizontal_field_of_view_degrees: 60.0,
+            projection_offset: [0.0; 2],
             time_epoch_millis: 1_700_000_000_000,
             sun: Some(CameraSunState {
                 direction: [0.0, 0.0, 1.0],
                 color_linear: [1.0, 0.9, 0.8],
                 daylight: true,
             }),
+        }
+    }
+
+    #[test]
+    fn camera_projection_has_legacy_defaults_and_rejects_nonfinite_state() {
+        let centered = camera(1, 0.0);
+        let legacy = serde_json::to_value(&centered).unwrap();
+        assert!(legacy.get("projection_offset").is_none());
+        assert_eq!(
+            serde_json::from_value::<CameraStateUpdate>(legacy).unwrap(),
+            centered
+        );
+        let mut shifted = centered.clone();
+        shifted.projection_offset = [0.125, -0.25];
+        validate_camera_state(&shifted).unwrap();
+        let payload = serde_json::to_vec(&shifted).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<CameraStateUpdate>(&payload).unwrap(),
+            shifted
+        );
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            shifted.projection_offset[1] = invalid;
+            assert!(validate_camera_state(&shifted).is_err());
         }
     }
 
@@ -6355,7 +7214,8 @@ mod tests {
         bridge
             .submit_camera(ModelGeneration(7), camera(1, 100.0))
             .unwrap();
-        let newest = camera(2, 200.0);
+        let mut newest = camera(2, 200.0);
+        newest.projection_offset = [0.125, -0.25];
         bridge
             .submit_camera(ModelGeneration(7), newest.clone())
             .unwrap();
@@ -6363,6 +7223,31 @@ mod tests {
         let envelope = peer.receive().unwrap().unwrap();
         assert_eq!(envelope.model_generation, ModelGeneration(7));
         assert_eq!(envelope.message, HostMessage::CameraStateUpdate(newest));
+        assert!(peer.receive().unwrap().is_none());
+        assert_eq!(peer.mapping_count(), 0);
+    }
+
+    #[test]
+    fn shifted_camera_replays_after_viewer_restart_without_geometry_payloads() {
+        let (_temporary, mut bridge, peer) = bridge();
+        negotiate(&mut bridge, &peer);
+        let mut shifted = camera(9, 250.0);
+        shifted.projection_offset = [0.125, -0.25];
+        bridge
+            .submit_camera(ModelGeneration(7), shifted.clone())
+            .unwrap();
+        bridge.drain_events();
+        assert_eq!(
+            peer.receive().unwrap().unwrap().message,
+            HostMessage::CameraStateUpdate(shifted.clone())
+        );
+        peer.disconnect();
+        assert_eq!(bridge.drain_events(), vec![LiveSceneEvent::Disconnected]);
+        negotiate(&mut bridge, &peer);
+        assert_eq!(
+            peer.receive().unwrap().unwrap().message,
+            HostMessage::CameraStateUpdate(shifted)
+        );
         assert!(peer.receive().unwrap().is_none());
         assert_eq!(peer.mapping_count(), 0);
     }

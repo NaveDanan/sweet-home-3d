@@ -1,5 +1,6 @@
 //! Source-derived furniture grouping, layout, and property edits.
 
+use sh3d_core::finishes::{self, Finish, FinishMaps, Surface};
 use sh3d_core::{
     FurnitureKind, Home, HomeMaterial, HomePieceOfFurniture, HomeTexture, ObjectId, Sash,
     TextAlignment, TextStyle,
@@ -33,6 +34,8 @@ pub enum FurniturePaint {
     Colored(Option<u32>),
     Textured(HomeTexture),
     ModelMaterials(Vec<HomeMaterial>),
+    /// A PBR finish from the Materials & Finishes library.
+    Finished(Finish, FinishMaps),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -835,7 +838,15 @@ fn apply_modification(piece: &mut HomePieceOfFurniture, edit: &FurnitureModifica
         set_y(piece, y);
     }
     if let EditValue::Set(elevation) = edit.elevation {
+        let delta = elevation - piece.elevation;
         set_elevation(piece, elevation);
+        let mut placement = sh3d_core::terrain_placement::TerrainPlacement::read(&piece.properties);
+        if placement.mode == sh3d_core::terrain_placement::TerrainPlacementMode::FollowTerrain
+            && delta != 0.0
+        {
+            placement.offset_cm += delta;
+            placement.write(&mut piece.properties);
+        }
     }
     if let EditValue::Set(angle) = edit.angle {
         set_angle(piece, angle);
@@ -1104,6 +1115,12 @@ fn set_paint(piece: &mut HomePieceOfFurniture, paint: &FurniturePaint) {
         return;
     }
     match paint {
+        FurniturePaint::Finished(finish, maps) => {
+            finishes::write(piece, Surface::Furniture, finish, maps);
+        }
+        _ => finishes::clear(piece, Surface::Furniture),
+    }
+    match paint {
         FurniturePaint::Default => {
             piece.color = None;
             piece.texture = None;
@@ -1123,6 +1140,12 @@ fn set_paint(piece: &mut HomePieceOfFurniture, paint: &FurniturePaint) {
             piece.color = None;
             piece.texture = None;
             piece.materials.clone_from(materials);
+        }
+        FurniturePaint::Finished(finish, maps) => {
+            piece.color = None;
+            piece.texture = maps.get("base").map(|base| finish.texture(base.clone()));
+            piece.materials.clear();
+            piece.shininess = Some(finish.glossiness);
         }
     }
 }

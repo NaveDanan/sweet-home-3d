@@ -273,6 +273,7 @@ pub fn sunflow_camera_ray(
         || !image_x.is_finite()
         || !image_y.is_finite()
         || !lens_sample.is_finite()
+        || !camera.projection_offset.iter().all(|value| value.is_finite())
     {
         return None;
     }
@@ -833,8 +834,10 @@ fn sunflow_camera_ray_internal(
                     1.0
                 };
             let av = au / aspect;
-            let du = -au + 2.0 * au * sample_x / (width - 1.0).max(1.0);
-            let dv = -av + 2.0 * av * sample_y / (height - 1.0).max(1.0);
+            let du = -au + 2.0 * au * sample_x / (width - 1.0).max(1.0)
+                + au * camera.projection_offset[0];
+            let dv = -av + 2.0 * av * sample_y / (height - 1.0).max(1.0)
+                + av * camera.projection_offset[1];
             let z = if camera.lens == PhotoLens::ThinLens {
                 -camera.focus_distance_cm
             } else {
@@ -1068,6 +1071,7 @@ fn validate(
         return Err(PhotoError::Limit("texture bytes"));
     }
     if !camera.camera_to_world.is_finite()
+        || !camera.projection_offset.iter().all(|value| value.is_finite())
         || !camera.horizontal_field_of_view_radians.is_finite()
         || !(0.0..std::f32::consts::PI).contains(&camera.horizontal_field_of_view_radians)
         || !camera.focus_distance_cm.is_finite()

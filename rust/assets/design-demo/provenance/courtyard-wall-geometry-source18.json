@@ -1,0 +1,1032 @@
+{
+  "status": "Scratch physical finish candidate; native appearance pending",
+  "model": "courtyard_north_wall.obj",
+  "role": "courtyard-north-wall",
+  "home_dimensions_cm": [
+    619.9,
+    2.0,
+    302.12256
+  ],
+  "home_xy_cm": [
+    309.95,
+    9
+  ],
+  "home_elevation_cm": 0,
+  "home_angle_radians": 0,
+  "source_front": "+Z; angle0 facesHomeSouth/+Y",
+  "source_units": "metres",
+  "source_up": "Y",
+  "source_bounds": [
+    [
+      -3.0995,
+      0.0,
+      -0.01
+    ],
+    [
+      3.0995,
+      3.0212256,
+      0.01
+    ]
+  ],
+  "physical_bounds_cm": [
+    [
+      0,
+      8,
+      0
+    ],
+    [
+      619.9,
+      10,
+      302.12256
+    ]
+  ],
+  "triangles": 2300,
+  "closed_parts": 53,
+  "material_sections": 1,
+  "part_checks": [
+    {
+      "name": "continuous_matte_wall_back",
+      "bounds_cm": [
+        [
+          0.0,
+          8.0,
+          0.0
+        ],
+        [
+          619.9,
+          8.6,
+          302.12256
+        ]
+      ],
+      "triangles": 12,
+      "closed": true,
+      "signed_volume_cm3": 112371.46496639983
+    },
+    {
+      "name": "vertical_dark_rib_00",
+      "bounds_cm": [
+        [
+          0.375,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          11.546153846153846,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544814
+    },
+    {
+      "name": "vertical_dark_rib_01",
+      "bounds_cm": [
+        [
+          12.296153846153848,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          23.467307692307692,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544815
+    },
+    {
+      "name": "vertical_dark_rib_02",
+      "bounds_cm": [
+        [
+          24.217307692307692,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          35.38846153846154,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544824
+    },
+    {
+      "name": "vertical_dark_rib_03",
+      "bounds_cm": [
+        [
+          36.13846153846154,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          47.309615384615384,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544793
+    },
+    {
+      "name": "vertical_dark_rib_04",
+      "bounds_cm": [
+        [
+          48.059615384615384,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          59.230769230769226,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544833
+    },
+    {
+      "name": "vertical_dark_rib_05",
+      "bounds_cm": [
+        [
+          59.980769230769226,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          71.15192307692308,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544813
+    },
+    {
+      "name": "vertical_dark_rib_06",
+      "bounds_cm": [
+        [
+          71.90192307692308,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          83.07307692307694,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544841
+    },
+    {
+      "name": "vertical_dark_rib_07",
+      "bounds_cm": [
+        [
+          83.82307692307691,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          94.99423076923077,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.0552885448315
+    },
+    {
+      "name": "vertical_dark_rib_08",
+      "bounds_cm": [
+        [
+          95.74423076923077,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          106.91538461538462,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.0552885447905
+    },
+    {
+      "name": "vertical_dark_rib_09",
+      "bounds_cm": [
+        [
+          107.6653846153846,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          118.83653846153845,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544796
+    },
+    {
+      "name": "vertical_dark_rib_10",
+      "bounds_cm": [
+        [
+          119.58653846153845,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          130.7576923076923,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.05528854479
+    },
+    {
+      "name": "vertical_dark_rib_11",
+      "bounds_cm": [
+        [
+          131.5076923076923,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          142.67884615384617,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544792
+    },
+    {
+      "name": "vertical_dark_rib_12",
+      "bounds_cm": [
+        [
+          143.42884615384617,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          154.60000000000002,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544882
+    },
+    {
+      "name": "vertical_dark_rib_13",
+      "bounds_cm": [
+        [
+          155.35,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          166.52115384615385,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.05528854481
+    },
+    {
+      "name": "vertical_dark_rib_14",
+      "bounds_cm": [
+        [
+          167.27115384615382,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          178.44230769230768,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544866
+    },
+    {
+      "name": "vertical_dark_rib_15",
+      "bounds_cm": [
+        [
+          179.19230769230768,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          190.36346153846154,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544801
+    },
+    {
+      "name": "vertical_dark_rib_16",
+      "bounds_cm": [
+        [
+          191.11346153846154,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          202.2846153846154,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544793
+    },
+    {
+      "name": "vertical_dark_rib_17",
+      "bounds_cm": [
+        [
+          203.0346153846154,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          214.20576923076925,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544852
+    },
+    {
+      "name": "vertical_dark_rib_18",
+      "bounds_cm": [
+        [
+          214.95576923076922,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          226.12692307692308,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544845
+    },
+    {
+      "name": "vertical_dark_rib_19",
+      "bounds_cm": [
+        [
+          226.87692307692305,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          238.0480769230769,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544788
+    },
+    {
+      "name": "vertical_dark_rib_20",
+      "bounds_cm": [
+        [
+          238.7980769230769,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          249.96923076923076,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.0552885448005
+    },
+    {
+      "name": "vertical_dark_rib_21",
+      "bounds_cm": [
+        [
+          250.71923076923076,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          261.8903846153846,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544917
+    },
+    {
+      "name": "vertical_dark_rib_22",
+      "bounds_cm": [
+        [
+          262.6403846153846,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          273.8115384615385,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544831
+    },
+    {
+      "name": "vertical_dark_rib_23",
+      "bounds_cm": [
+        [
+          274.5615384615385,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          285.73269230769233,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544826
+    },
+    {
+      "name": "vertical_dark_rib_24",
+      "bounds_cm": [
+        [
+          286.48269230769233,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          297.6538461538462,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544837
+    },
+    {
+      "name": "vertical_dark_rib_25",
+      "bounds_cm": [
+        [
+          298.40384615384613,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          309.575,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544714
+    },
+    {
+      "name": "vertical_dark_rib_26",
+      "bounds_cm": [
+        [
+          310.325,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          321.49615384615385,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544777
+    },
+    {
+      "name": "vertical_dark_rib_27",
+      "bounds_cm": [
+        [
+          322.24615384615385,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          333.4173076923077,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544829
+    },
+    {
+      "name": "vertical_dark_rib_28",
+      "bounds_cm": [
+        [
+          334.1673076923077,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          345.33846153846156,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544882
+    },
+    {
+      "name": "vertical_dark_rib_29",
+      "bounds_cm": [
+        [
+          346.0884615384615,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          357.25961538461536,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544731
+    },
+    {
+      "name": "vertical_dark_rib_30",
+      "bounds_cm": [
+        [
+          358.00961538461536,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          369.1807692307692,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.05528854488
+    },
+    {
+      "name": "vertical_dark_rib_31",
+      "bounds_cm": [
+        [
+          369.9307692307692,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          381.1019230769231,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544828
+    },
+    {
+      "name": "vertical_dark_rib_32",
+      "bounds_cm": [
+        [
+          381.8519230769231,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          393.0230769230769,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544785
+    },
+    {
+      "name": "vertical_dark_rib_33",
+      "bounds_cm": [
+        [
+          393.7730769230769,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          404.9442307692308,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544839
+    },
+    {
+      "name": "vertical_dark_rib_34",
+      "bounds_cm": [
+        [
+          405.6942307692308,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          416.86538461538464,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544833
+    },
+    {
+      "name": "vertical_dark_rib_35",
+      "bounds_cm": [
+        [
+          417.6153846153846,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          428.78653846153844,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.0552885449
+    },
+    {
+      "name": "vertical_dark_rib_36",
+      "bounds_cm": [
+        [
+          429.53653846153844,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          440.7076923076923,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544906
+    },
+    {
+      "name": "vertical_dark_rib_37",
+      "bounds_cm": [
+        [
+          441.4576923076923,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          452.62884615384615,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544584
+    },
+    {
+      "name": "vertical_dark_rib_38",
+      "bounds_cm": [
+        [
+          453.37884615384615,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          464.55,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288545081
+    },
+    {
+      "name": "vertical_dark_rib_39",
+      "bounds_cm": [
+        [
+          465.29999999999995,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          476.4711538461538,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544604
+    },
+    {
+      "name": "vertical_dark_rib_40",
+      "bounds_cm": [
+        [
+          477.2211538461538,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          488.39230769230767,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544797
+    },
+    {
+      "name": "vertical_dark_rib_41",
+      "bounds_cm": [
+        [
+          489.14230769230767,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          500.3134615384615,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544864
+    },
+    {
+      "name": "vertical_dark_rib_42",
+      "bounds_cm": [
+        [
+          501.0634615384615,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          512.2346153846154,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544779
+    },
+    {
+      "name": "vertical_dark_rib_43",
+      "bounds_cm": [
+        [
+          512.9846153846154,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          524.1557692307692,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544755
+    },
+    {
+      "name": "vertical_dark_rib_44",
+      "bounds_cm": [
+        [
+          524.9057692307692,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          536.0769230769231,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.05528854496
+    },
+    {
+      "name": "vertical_dark_rib_45",
+      "bounds_cm": [
+        [
+          536.8269230769231,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          547.998076923077,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544814
+    },
+    {
+      "name": "vertical_dark_rib_46",
+      "bounds_cm": [
+        [
+          548.748076923077,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          559.9192307692308,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544791
+    },
+    {
+      "name": "vertical_dark_rib_47",
+      "bounds_cm": [
+        [
+          560.6692307692308,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          571.8403846153847,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288545005
+    },
+    {
+      "name": "vertical_dark_rib_48",
+      "bounds_cm": [
+        [
+          572.5903846153847,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          583.7615384615383,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.05528854471
+    },
+    {
+      "name": "vertical_dark_rib_49",
+      "bounds_cm": [
+        [
+          584.5115384615384,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          595.6826923076923,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544923
+    },
+    {
+      "name": "vertical_dark_rib_50",
+      "bounds_cm": [
+        [
+          596.4326923076923,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          607.6038461538461,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544686
+    },
+    {
+      "name": "vertical_dark_rib_51",
+      "bounds_cm": [
+        [
+          608.3538461538461,
+          8.600000000000001,
+          0.0
+        ],
+        [
+          619.525,
+          10.0,
+          302.12256
+        ]
+      ],
+      "triangles": 44,
+      "closed": true,
+      "signed_volume_cm3": 4721.055288544749
+    }
+  ],
+  "source_signed_volume_m3": 0.3578663399707306,
+  "rib_count": 52,
+  "rib_pitch_cm": 11.921153846153846,
+  "recess_width_cm": 0.75,
+  "recess_depth_cm": 1.4,
+  "rib_bevel_cm": 0.08,
+  "structural_wall_inner_face_y_cm": 7.5,
+  "physical_gap_from_wall_cm": 0.5,
+  "timber_underside_cm": 302.22256,
+  "vertical_clearance_cm": 0.1,
+  "material": {
+    "name": "courtyard_matte_dark",
+    "diffuse_linear": [
+      0.020288563,
+      0.020288563,
+      0.020288563
+    ],
+    "corresponding_wall_srgb": "0x272727",
+    "roughness": 0.82,
+    "metallic": 0,
+    "opacity": 1
+  },
+  "obj_sha256": "e64e9b94655802bb47ddeb44d557720152b34d3186768a9a29abd363082451f2",
+  "mtl_sha256": "dcb85028a2d44e7001f0294dd7385b8a5d857e0afab8c0b19bba5aae2a7daa44",
+  "limits": [
+    "Vertical pitch/reveal depth are inferred candidates, not printed dimensions.",
+    "Matte dark material lacks the reference microplaster bump; this is recorded rather than simulated by a shadow texture.",
+    "Keep the actual editable330cm structural North wall; this model is an inner removable finish.",
+    "Root owns fixture/catalog/Home adoption; no production, Cargo, native or GPU write."
+  ]
+}

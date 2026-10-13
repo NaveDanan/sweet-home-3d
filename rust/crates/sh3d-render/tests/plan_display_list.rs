@@ -5,9 +5,9 @@ use sh3d_core::{
     TextStyle as ModelTextStyle, Wall,
 };
 use sh3d_render::{
-    Color, CompassDisplay, GridSpec, LengthUnitSystem, LineCap, LineJoin, ModelRect,
-    PlanDisplayList, PlanDisplayOptions, PlanFontLineMetrics, PlanFontMetricsProvider,
-    PlanFontRequest, PlanLayer, PlanViewport, PrimitiveGeometry, StyleRole,
+    Color, CompassDisplay, GridSpec, ImageInterpolation, LengthUnitSystem, LineCap, LineJoin,
+    ModelRect, PlanDisplayList, PlanDisplayOptions, PlanFontLineMetrics, PlanFontMetricsProvider,
+    PlanFontRequest, PlanLayer, PlanViewport, PrimitiveGeometry, RasterRepeat, StyleRole,
 };
 use std::collections::BTreeMap;
 
@@ -16,13 +16,90 @@ fn viewport() -> PlanViewport {
 }
 
 #[test]
+fn plan_text_uses_preference_font_and_preserves_explicit_model_font() {
+    let mut home = Home::default();
+    home.compass.visible = false;
+    for (id, font_name) in [("default-font", None), ("custom-font", Some("Mono"))] {
+        home.labels.push(Label {
+            id: id.into(),
+            properties: BTreeMap::new(),
+            text: id.to_owned(),
+            x: 100.0,
+            y: 100.0,
+            angle: 0.0,
+            elevation: 0.0,
+            pitch: None,
+            color: None,
+            outline_color: None,
+            level_id: None,
+            style: font_name.map(|name| ModelTextStyle {
+                font_name: Some(name.to_owned()),
+                font_size: 18.0,
+                bold: false,
+                italic: false,
+                alignment: TextAlignment::Center,
+            }),
+        });
+    }
+    let display = PlanDisplayList::from_home(
+        &home,
+        viewport(),
+        &PlanDisplayOptions {
+            grid_visible: false,
+            default_font_name: Some("Arial".to_owned()),
+            ..Default::default()
+        },
+    );
+    let fonts = display
+        .primitives()
+        .iter()
+        .filter_map(|primitive| {
+            primitive
+                .style
+                .text
+                .as_ref()
+                .map(|text| text.font_name.as_deref())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(fonts, vec![Some("Arial"), Some("Mono")]);
+}
+
+#[test]
+fn plan_measurements_follow_all_preference_units() {
+    use sh3d_render::PlanMeasurementFormat as Format;
+    for (unit, expected) in [
+        (Format::Millimeters, "1,234"),
+        (Format::Centimeters, "123.4"),
+        (Format::Meters, "1.234"),
+        (Format::FeetAndInches, "4'0⅝\""),
+        (Format::InchFractions, "48⅝\""),
+        (Format::DecimalInches, "48.583"),
+        (Format::DecimalFeet, "4.049"),
+    ] {
+        assert_eq!(unit.format_length_cm(123.4), expected);
+    }
+    assert_eq!(Format::Meters.format_length_cm(100.0), "1.00");
+}
+
+#[test]
 fn new_level_shows_only_adjacent_structure_as_unselectable_underlay() {
     let mut home = Home::default();
-    home.levels = [0.0, 262.0].into_iter().enumerate().map(|(index, elevation)| sh3d_core::Level {
-        id: format!("level-{index}").into(), properties: BTreeMap::new(), name: format!("Level {index}"),
-        elevation, floor_thickness: 12.0, height: 250.0, elevation_index: 0,
-        background_image: None, visible: true, viewable: true,
-    }).collect();
+    home.levels = [0.0, 262.0]
+        .into_iter()
+        .enumerate()
+        .map(|(index, elevation)| sh3d_core::Level {
+            id: format!("level-{index}").into(),
+            properties: BTreeMap::new(),
+            name: format!("Level {index}"),
+            elevation,
+            floor_thickness: 12.0,
+            height: 250.0,
+            elevation_index: 0,
+            background_image: None,
+            visible: true,
+            viewable: true,
+        })
+        .collect();
     home.selected_level_id = Some(home.levels[1].id.clone());
     let mut lower_wall = wall("lower-wall", Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0);
     lower_wall.level_id = Some(home.levels[0].id.clone());
@@ -30,22 +107,54 @@ fn new_level_shows_only_adjacent_structure_as_unselectable_underlay() {
     let mut piece = HomePieceOfFurniture::new("chair", "Chair", 40.0, 40.0, 90.0);
     piece.level_id = Some(home.levels[0].id.clone());
     home.furniture.push(piece);
-    let options = PlanDisplayOptions { other_levels_opacity: Some(0.1), ..options_without_background() };
+    let options = PlanDisplayOptions {
+        other_levels_opacity: Some(0.1),
+        ..options_without_background()
+    };
     let display = PlanDisplayList::from_home(&home, viewport(), &options);
-    assert!(display.primitives().iter().any(|primitive| primitive.style.role == StyleRole::Wall && primitive.source.is_none()),
-        "Java leaves an adjacent-floor wall underlay after Add Level");
-    assert!(display.primitives().iter().all(|primitive| primitive.source.is_none()));
-    let with_compass = PlanDisplayList::from_home(&home, viewport(), &PlanDisplayOptions {
-        compass: CompassDisplay::default(), ..options.clone()
-    });
-    assert!(with_compass.primitives().windows(2).all(|pair| pair[0].layer <= pair[1].layer));
+    assert!(
+        display
+            .primitives()
+            .iter()
+            .any(|primitive| primitive.style.role == StyleRole::Wall && primitive.source.is_none()),
+        "Java leaves an adjacent-floor wall underlay after Add Level"
+    );
+    assert!(
+        display
+            .primitives()
+            .iter()
+            .all(|primitive| primitive.source.is_none())
+    );
+    let with_compass = PlanDisplayList::from_home(
+        &home,
+        viewport(),
+        &PlanDisplayOptions {
+            compass: CompassDisplay::default(),
+            ..options.clone()
+        },
+    );
+    assert!(
+        with_compass
+            .primitives()
+            .windows(2)
+            .all(|pair| pair[0].layer <= pair[1].layer)
+    );
     home.furniture[0].height = 262.0;
     home.furniture[0].staircase_cut_out_shape = Some("M0,0 v1 h1 v-1 z".into());
     let stairs = PlanDisplayList::from_home(&home, viewport(), &options);
-    assert!(stairs.primitives().iter().any(|primitive| primitive.source.as_ref().is_some_and(|source| source.id == "chair")),
-        "stairs that end exactly at the new floor are visible in Java");
+    assert!(
+        stairs.primitives().iter().any(|primitive| primitive
+            .source
+            .as_ref()
+            .is_some_and(|source| source.id == "chair")),
+        "stairs that end exactly at the new floor are visible in Java"
+    );
     home.levels[0].viewable = false;
-    assert!(PlanDisplayList::from_home(&home, viewport(), &options).primitives().is_empty());
+    assert!(
+        PlanDisplayList::from_home(&home, viewport(), &options)
+            .primitives()
+            .is_empty()
+    );
 }
 
 fn options_without_background() -> PlanDisplayOptions {
@@ -119,6 +228,42 @@ fn room(id: &str) -> Room {
         ceiling_flat: false,
         level_id: None,
     }
+}
+
+#[test]
+fn room_creation_feedback_uses_live_room_fill_outline_and_area_style() {
+    let mut preview_room = room("room-creation-preview");
+    preview_room.area_visible = true;
+    let selection_color = Color::from_rgb(0x38_75D6);
+
+    let display = PlanDisplayList::from_room_creation_feedback(
+        &preview_room,
+        viewport(),
+        &options_without_background(),
+        selection_color,
+    );
+    let room_shape = &display.primitives()[0];
+    assert_eq!(room_shape.layer, PlanLayer::Rooms);
+    assert_eq!(room_shape.style.fill, Some(Color(0xC080_8080)));
+    assert_eq!(room_shape.style.stroke, None);
+
+    let area = &display.primitives()[1];
+    assert_eq!(area.layer, PlanLayer::RoomText);
+    let PrimitiveGeometry::Text { value, .. } = &area.geometry else {
+        panic!("room area should be text");
+    };
+    assert_eq!(value, "0.5 m²");
+    assert_eq!(area.style.text.as_ref().unwrap().size_cm, 24.0);
+
+    let outline = &display.primitives()[2];
+    assert_eq!(outline.layer, PlanLayer::RoomSelection);
+    assert_eq!(outline.style.fill, None);
+    assert_eq!(
+        outline.style.stroke.as_ref().unwrap().color,
+        selection_color
+    );
+    assert_eq!(outline.style.stroke.as_ref().unwrap().width_cm, 3.0);
+    assert_eq!(outline.geometry, room_shape.geometry);
 }
 
 fn polyline(id: &str) -> Polyline {
@@ -276,6 +421,208 @@ fn straight_wall_polygon_preserves_java_corner_order_and_thickness() {
         assert_vec2_close(*actual, expected);
     }
     assert!((points_cm[0].distance(points_cm[3]) - 20.0).abs() < 0.0001);
+}
+
+#[test]
+fn walls_are_filled_with_a_screen_anchored_pattern_tile() {
+    let mut home = Home::default();
+    home.walls
+        .push(wall("wall", Vec2::ZERO, Vec2::new(100.0, 0.0), 20.0));
+    let display = PlanDisplayList::from_home(&home, viewport(), &options_without_background());
+    let primitive = &display.primitives()[0];
+    assert_eq!(primitive.style.role, StyleRole::Wall);
+    assert_eq!(primitive.style.fill, Some(Color::WALL));
+    assert!(
+        primitive.style.stroke.is_none(),
+        "outline comes from the wall area union"
+    );
+    let fill = primitive
+        .style
+        .raster_fill
+        .as_ref()
+        .expect("Java paints walls with a TexturePaint");
+    assert_eq!(fill.image.content_key, "sh3d:wall-pattern/hatchUp");
+    assert_eq!(fill.repeat, RasterRepeat::Repeat);
+    assert_eq!(fill.interpolation, ImageInterpolation::Nearest);
+    assert_eq!(fill.tint, Some(Color::BLACK));
+    assert_eq!(fill.origin_cm, Vec2::ZERO);
+    // 10 pixels at 0.5 px/cm is a 20 cm tile.
+    assert_vec2_close(fill.x_axis_cm, Vec2::new(20.0, 0.0));
+    assert_vec2_close(fill.y_axis_cm, Vec2::new(0.0, 20.0));
+    assert_eq!(
+        fill.tinted_rgba8()
+            .chunks_exact(4)
+            .filter(|pixel| pixel[3] == 255)
+            .count(),
+        10
+    );
+    assert!(
+        fill.tinted_rgba8()
+            .chunks_exact(4)
+            .all(|pixel| pixel[..3] == [0, 0, 0])
+    );
+
+    home.walls[0].pattern = Some("crossHatch".to_owned());
+    let display = PlanDisplayList::from_home(&home, viewport(), &options_without_background());
+    let fill = display.primitives()[0].style.raster_fill.as_ref().unwrap();
+    assert_eq!(fill.image.content_key, "sh3d:wall-pattern/crossHatch");
+
+    home.walls[0].pattern = Some("not-a-catalog-pattern".to_owned());
+    let options = PlanDisplayOptions {
+        wall_pattern: "hatchDown".to_owned(),
+        ..options_without_background()
+    };
+    let display = PlanDisplayList::from_home(&home, viewport(), &options);
+    let fill = display.primitives()[0].style.raster_fill.as_ref().unwrap();
+    assert_eq!(
+        fill.image.content_key, "sh3d:wall-pattern/hatchDown",
+        "preferences pattern is the fallback"
+    );
+}
+
+#[test]
+fn joined_walls_share_one_outline_without_a_seam() {
+    let mut home = Home::default();
+    let mut first = wall("first", Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0);
+    let mut second = wall(
+        "second",
+        Vec2::new(100.0, 0.0),
+        Vec2::new(100.0, 100.0),
+        10.0,
+    );
+    first.wall_at_end_id = Some(second.id.clone());
+    second.wall_at_start_id = Some(first.id.clone());
+    home.walls.push(first);
+    home.walls.push(second);
+    let display = PlanDisplayList::from_home(&home, viewport(), &options_without_background());
+    let walls = display
+        .primitives()
+        .iter()
+        .filter(|primitive| primitive.layer == PlanLayer::Walls)
+        .collect::<Vec<_>>();
+    let polygons = walls
+        .iter()
+        .filter(|primitive| matches!(primitive.geometry, PrimitiveGeometry::Polygon { .. }))
+        .collect::<Vec<_>>();
+    assert_eq!(polygons.len(), 2);
+    assert!(polygons.iter().all(|primitive| primitive.source.is_some()));
+    let outlines = walls
+        .iter()
+        .filter(|primitive| {
+            matches!(
+                primitive.geometry,
+                PrimitiveGeometry::Polyline { closed: true, .. }
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outlines.len(),
+        1,
+        "one Area outline for walls sharing a pattern"
+    );
+    assert!(outlines[0].source.is_none());
+    let stroke = outlines[0].style.stroke.as_ref().unwrap();
+    assert_eq!(stroke.color, Color::BLACK);
+    let PrimitiveGeometry::Polyline { points_cm, .. } = &outlines[0].geometry else {
+        unreachable!()
+    };
+    // The L-shaped union is a hexagon: the interior join edge is gone.
+    assert_eq!(points_cm.len(), 6, "{points_cm:?}");
+    assert!(
+        polygons
+            .iter()
+            .all(|primitive| primitive.style.stroke.is_none())
+    );
+    assert!(display.is_layer_ordered());
+
+    home.walls[1].pattern = Some("crossHatch".to_owned());
+    let display = PlanDisplayList::from_home(&home, viewport(), &options_without_background());
+    let outlines = display
+        .primitives()
+        .iter()
+        .filter(|primitive| {
+            primitive.layer == PlanLayer::Walls
+                && matches!(primitive.geometry, PrimitiveGeometry::Polyline { .. })
+        })
+        .count();
+    assert_eq!(
+        outlines, 2,
+        "different patterns keep their own Area, like Java's per-pattern map"
+    );
+}
+
+#[test]
+fn closed_wall_loop_outlines_both_the_outer_and_inner_contour() {
+    let mut home = Home::default();
+    let corners = [
+        Vec2::ZERO,
+        Vec2::new(200.0, 0.0),
+        Vec2::new(200.0, 200.0),
+        Vec2::new(0.0, 200.0),
+    ];
+    for index in 0..4 {
+        home.walls.push(wall(
+            &format!("wall-{index}"),
+            corners[index],
+            corners[(index + 1) % 4],
+            10.0,
+        ));
+    }
+    for index in 0..4 {
+        home.walls[index].wall_at_end_id = Some(format!("wall-{}", (index + 1) % 4).into());
+        home.walls[index].wall_at_start_id = Some(format!("wall-{}", (index + 3) % 4).into());
+    }
+    let display = PlanDisplayList::from_home(&home, viewport(), &options_without_background());
+    let outlines = display
+        .primitives()
+        .iter()
+        .filter(|primitive| {
+            primitive.layer == PlanLayer::Walls
+                && matches!(primitive.geometry, PrimitiveGeometry::Polyline { .. })
+        })
+        .count();
+    assert_eq!(
+        outlines, 2,
+        "a room ring has an outer and an inner boundary"
+    );
+}
+
+#[test]
+fn pending_walls_preview_paints_only_joined_patterned_walls() {
+    let mut first = wall("first", Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0);
+    let mut second = wall(
+        "second",
+        Vec2::new(100.0, 0.0),
+        Vec2::new(100.0, 100.0),
+        10.0,
+    );
+    first.wall_at_end_id = Some(second.id.clone());
+    second.wall_at_start_id = Some(first.id.clone());
+    let display =
+        PlanDisplayList::from_walls(&[first, second], viewport(), &PlanDisplayOptions::default());
+    assert!(display.background_image().is_none());
+    assert!(
+        display
+            .primitives()
+            .iter()
+            .all(|primitive| primitive.layer == PlanLayer::Walls)
+    );
+    assert_eq!(
+        display
+            .primitives()
+            .iter()
+            .filter(|primitive| primitive.style.raster_fill.is_some())
+            .count(),
+        2
+    );
+    assert_eq!(
+        display
+            .primitives()
+            .iter()
+            .filter(|primitive| matches!(primitive.geometry, PrimitiveGeometry::Polyline { .. }))
+            .count(),
+        1
+    );
 }
 
 #[test]

@@ -1,4 +1,9 @@
-use sh3d_core::Home;
+use sh3d_core::drawing::{DrawingSet, DrawingView, DrawingViewKind};
+use sh3d_core::terrain::{
+    Contour, ElevatedPoint, GradeSurface, GradingControl, GradingKind, PlanPath, PlanPoint,
+    Profile, RetainingWall, Side, SurveyFormat, SurveyImportRecord, SurveyPoint, Terrain,
+};
+use sh3d_core::{Home, Site};
 use sh3d_io::{Sh3dError, Sh3dWriteOptions, read_home, save_sh3d};
 use sh3d_recovery::{
     AtomicXmlFirstRecoveryWriter, AutoRecoveryManager, FsRecoveryLockProvider, RecoveryClock,
@@ -425,6 +430,113 @@ fn production_file_lock_is_held_until_guard_drop() {
     assert!(provider.is_locked_or_inaccessible(&path));
     drop(guard);
     assert!(!provider.is_locked_or_inaccessible(&path));
+}
+
+#[test]
+fn recovery_snapshot_round_trip_preserves_terrain_and_drawing_set() {
+    let temporary = TempDir::new().unwrap();
+    let clock = Arc::new(ManualClock::default());
+    let paths = Arc::new(TestPaths::new(
+        temporary.path().join("recovery"),
+        ["terrain"],
+    ));
+    let locks = Arc::new(TestLocks::default());
+    let (mut manager, _) = AutoRecoveryManager::with_dependencies(
+        Duration::from_secs(1),
+        dependencies(
+            Arc::clone(&clock),
+            paths,
+            locks,
+            Arc::new(AtomicXmlFirstRecoveryWriter),
+        ),
+    )
+    .unwrap();
+    let id = manager.register_home();
+    let mut home = Home::default();
+    home.modified = true;
+    home.site = Some(Site::default());
+    let mut terrain = Terrain::default();
+    terrain.existing.points.push(SurveyPoint {
+        id: "point-1".into(),
+        position: ElevatedPoint::new(10.0, 20.0, 30.0),
+        code: "BM<&\"".into(),
+        enabled: true,
+        source: None,
+    });
+    terrain.existing.contours.push(Contour {
+        id: "contour-1".into(),
+        elevation: 25.0,
+        path: PlanPath::polyline(vec![
+            PlanPoint::new(0.0, 0.0),
+            PlanPoint::new(1000.0, 100.0),
+        ]),
+        enabled: true,
+        source: None,
+    });
+    terrain.grading.push(GradingControl {
+        id: "pad-1".into(),
+        name: "Pad".into(),
+        enabled: true,
+        kind: GradingKind::Pad {
+            boundary: vec![
+                PlanPoint::new(0.0, 0.0),
+                PlanPoint::new(500.0, 0.0),
+                PlanPoint::new(500.0, 500.0),
+            ],
+            surface: GradeSurface::Flat { elevation: 40.0 },
+            excavate: true,
+        },
+    });
+    terrain.grading.push(GradingControl {
+        id: "retaining-wall-1".into(),
+        name: "Wall".into(),
+        enabled: true,
+        kind: GradingKind::RetainingWall(RetainingWall {
+            path: PlanPath::polyline(vec![
+                PlanPoint::new(0.0, 600.0),
+                PlanPoint::new(1000.0, 600.0),
+            ]),
+            thickness: 20.0,
+            retained_side: Side::Left,
+            top: Profile::constant(120.0),
+            base: Profile::constant(-20.0),
+            high_ground: Profile::constant(80.0),
+            low_ground: Profile::constant(10.0),
+            color: Some(0xff80_6040),
+            cap: None,
+        }),
+    });
+    terrain.imports.push(SurveyImportRecord {
+        id: "import-1".into(),
+        file_name: "survey \"<&.csv".into(),
+        format: SurveyFormat::Csv,
+        settings: Default::default(),
+        content: "code,x,y,z\n\"<&\",1,2,3\n\"quoted\",4,5,6\n".into(),
+    });
+    home.terrain = Some(terrain.clone());
+    let mut drawings = DrawingSet::default();
+    drawings.title_block.project = "Grading <&\n\"Issue\"".into();
+    drawings
+        .views
+        .push(DrawingView::new("Site plan", DrawingViewKind::SitePlan));
+    home.drawing_set = Some(drawings.clone());
+
+    clock.set_seconds(1);
+    manager
+        .tick([(id, &home, Sh3dWriteOptions::default())])
+        .unwrap();
+    let recovery_path = manager
+        .flush()
+        .unwrap()
+        .into_iter()
+        .find_map(|event| match event {
+            RecoveryEvent::Saved { path, .. } => Some(path),
+            _ => None,
+        })
+        .unwrap();
+    let recovered = read_home(File::open(recovery_path).unwrap()).unwrap().home;
+    assert_eq!(recovered.terrain, Some(terrain));
+    assert_eq!(recovered.drawing_set, Some(drawings));
 }
 
 #[test]

@@ -48,6 +48,7 @@ pub struct SceneSurfaceTextureIssue {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneSurfaceTextures {
+    pub finishes: Vec<crate::SceneFinishBinding>,
     pub textures: Vec<SceneModelTexture>,
     pub bindings: Vec<SceneSurfaceTextureBinding>,
     pub issues: Vec<SceneSurfaceTextureIssue>,
@@ -57,6 +58,11 @@ impl SceneSurfaceTextures {
     #[must_use]
     pub fn semantic_hash64(&self) -> u64 {
         let mut hash = SurfaceHash::default();
+        // An absent Finish must keep the established v1 texture identity.
+        // Retain the existing finish-aware prefix for nonempty bindings.
+        if !self.finishes.is_empty() {
+            hash.text(&format!("{:?}", self.finishes));
+        }
         hash.text("SH3D-SURFACE-TEXTURES-v1");
         hash.usize(self.textures.len());
         for texture in &self.textures {
@@ -144,17 +150,18 @@ pub fn project_surface_textures(
             Err(message) => push_issue(&mut result, mesh, locator, message),
         }
     }
+    crate::finishes::project(home, resolver, options, &mut result);
     result
 }
 
 fn texture_for_mesh<'a>(home: &'a Home, mesh: &SceneMesh) -> Option<&'a HomeTexture> {
     match mesh.part {
-        SceneMeshPart::RoomFloor
-        | SceneMeshPart::RoomFloorBottom
-        | SceneMeshPart::RoomFloorBorder => {
+        SceneMeshPart::RoomFloor | SceneMeshPart::RoomFloorBorder => {
             find_room(home, &mesh.source_id)?.floor_texture.as_ref()
         }
-        SceneMeshPart::RoomCeiling => find_room(home, &mesh.source_id)?.ceiling_texture.as_ref(),
+        SceneMeshPart::RoomCeiling | SceneMeshPart::RoomFloorBottom => {
+            find_room(home, &mesh.source_id)?.ceiling_texture.as_ref()
+        }
         SceneMeshPart::WallLeftSide => find_wall(home, &mesh.source_id)?.left_side_texture.as_ref(),
         SceneMeshPart::WallRightSide => find_wall(home, &mesh.source_id)?
             .right_side_texture
@@ -214,7 +221,10 @@ fn texture_transform(
         if !size.is_finite() || size.x <= 0.0 || size.y <= 0.0 {
             return scaled_transform(texture);
         }
-        let floor = mesh.part != SceneMeshPart::RoomCeiling;
+        let floor = matches!(
+            mesh.part,
+            SceneMeshPart::RoomFloor | SceneMeshPart::RoomFloorBorder
+        );
         let translation = Vec2::new(-minimum.x, if floor { minimum.y } else { -minimum.y });
         return Ok(SceneTextureTransform {
             matrix: Mat3::from_scale(size.recip()) * Mat3::from_translation(translation),

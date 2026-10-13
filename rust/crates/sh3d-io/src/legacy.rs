@@ -181,6 +181,7 @@ pub(crate) fn project_legacy_home(
                 });
         }
     }
+    crate::xml::migrate_embedded_properties(&mut home, &mut report);
     home.modified = false;
     Ok((home, report))
 }
@@ -350,12 +351,18 @@ impl Graph<'_> {
     }
 
     fn properties(&self, object: usize) -> Result<BTreeMap<String, PropertyValue>, Sh3dError> {
-        let mut report = CompatibilityReport::default();
-        Ok(self
-            .string_map_field(object, "properties", &mut report)?
-            .into_iter()
-            .map(|(name, value)| (name, PropertyValue::String(value)))
-            .collect())
+        let mut properties = BTreeMap::new();
+        for (name, value) in self.value_map_field(object, "properties")? {
+            if let Some(text) = self.string(&value) {
+                properties.insert(name, PropertyValue::String(text.to_owned()));
+            } else if let Some(handle) = self.optional_handle(&value)?
+                && self.is_instance_of(handle, "com.eteks.sweethome3d.tools.URLContent")?
+                && let Some(content) = self.content(&value)?
+            {
+                properties.insert(name, PropertyValue::Content(content));
+            }
+        }
+        Ok(properties)
     }
 
     fn list_field(&self, object: usize, name: &str) -> Result<Vec<JavaValue>, Sh3dError> {
@@ -400,6 +407,11 @@ impl Graph<'_> {
             return Ok(Vec::new());
         }
         let map = self.object_handle(value)?;
+        if self.class_name(map)? == "java.util.Collections$SingletonMap" {
+            let key = self.string(self.required_field(map, "k")?)
+                .ok_or_else(|| self.error("SingletonMap key isn't a string"))?;
+            return Ok(vec![(key.to_owned(), self.required_field(map, "v")?.clone())]);
+        }
         self.expect_class(map, "java.util.HashMap")?;
         let data = self.class_data(map, "java.util.HashMap")?;
         let values = data
@@ -1046,7 +1058,11 @@ impl Graph<'_> {
                 .transpose()?
                 .flatten()
                 .map(|value| value as u32),
-            left_side_texture: None,
+            left_side_texture: self
+                .field(object, "leftSideTexture")?
+                .map(|value| self.texture(value))
+                .transpose()?
+                .flatten(),
             left_side_shininess: self.float_field(object, "leftSideShininess", 0.0)?,
             left_side_baseboard: None,
             right_side_color: self
@@ -1056,7 +1072,11 @@ impl Graph<'_> {
                 .transpose()?
                 .flatten()
                 .map(|value| value as u32),
-            right_side_texture: None,
+            right_side_texture: self
+                .field(object, "rightSideTexture")?
+                .map(|value| self.texture(value))
+                .transpose()?
+                .flatten(),
             right_side_shininess: self.float_field(object, "rightSideShininess", 0.0)?,
             right_side_baseboard: None,
             symmetric: self.bool_field(object, "symmetric", true)?,
@@ -1111,7 +1131,11 @@ impl Graph<'_> {
                 .transpose()?
                 .flatten()
                 .map(|value| value as u32),
-            floor_texture: None,
+            floor_texture: self
+                .field(object, "floorTexture")?
+                .map(|value| self.texture(value))
+                .transpose()?
+                .flatten(),
             floor_shininess: self.float_field(object, "floorShininess", 0.0)?,
             ceiling_visible: self.bool_field(object, "ceilingVisible", true)?,
             ceiling_color: self
@@ -1121,7 +1145,11 @@ impl Graph<'_> {
                 .transpose()?
                 .flatten()
                 .map(|value| value as u32),
-            ceiling_texture: None,
+            ceiling_texture: self
+                .field(object, "ceilingTexture")?
+                .map(|value| self.texture(value))
+                .transpose()?
+                .flatten(),
             ceiling_shininess: self.float_field(object, "ceilingShininess", 0.0)?,
             ceiling_flat: self.bool_field(object, "ceilingFlat", false)?,
             level_id: self.object_id_field(object, "level")?,

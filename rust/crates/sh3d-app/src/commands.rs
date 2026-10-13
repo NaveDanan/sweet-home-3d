@@ -824,11 +824,11 @@ pub struct ActionIconStore {
     bytes: HashMap<&'static str, Arc<[u8]>>,
     /// The same icons re-lit for the dark themes.
     ///
-    /// Half of Sweet Home 3D's action icons are black line art on a
-    /// transparent background, which disappears entirely on a `#262626`
-    /// button. Mirroring each pixel's lightness about the mid-point turns that
-    /// ink white while leaving hue and saturation alone, so the coloured icons
-    /// keep their identity instead of being inverted into strange hues.
+    /// Most of Sweet Home 3D's action icons are black outlines around white
+    /// fills, which disappear on a `#262626` button. Inverting the lightness of
+    /// the grey pixels turns them into white outlines around dark fills, which
+    /// keeps the contrast inside each icon, while coloured pixels only get
+    /// lifted so they keep their hue.
     lit_bytes: HashMap<&'static str, Arc<[u8]>>,
 }
 
@@ -850,7 +850,15 @@ impl ActionIconStore {
             if bytes.contains_key(path) {
                 continue;
             }
-            if let Ok(contents) = std::fs::read(swing_root.join(path)) {
+            // The ribbon paints icons larger than 16 px and HiDPI screens
+            // double that, so the `@2x` artwork keeps them sharp.
+            let hidpi = path
+                .strip_suffix(".png")
+                .map(|stem| swing_root.join(format!("{stem}@2x.png")));
+            if let Ok(contents) = hidpi
+                .and_then(|hidpi| std::fs::read(hidpi).ok())
+                .map_or_else(|| std::fs::read(swing_root.join(path)), Ok)
+            {
                 if let Some(lit) = lighten_ink(&contents) {
                     lit_bytes.insert(path, Arc::<[u8]>::from(lit));
                 }
@@ -888,10 +896,9 @@ impl ActionIconStore {
     }
 }
 
-/// Re-encodes one icon with every pixel's lightness mirrored about the
-/// mid-point, keeping hue, saturation and alpha. Black ink becomes white ink,
-/// a dark blue becomes a light blue, and an already-light icon is left roughly
-/// where it was.
+/// Re-encodes one icon for a dark background, keeping hue, saturation and
+/// alpha. Black ink becomes white and white fills become black, and coloured
+/// pixels are only lifted to a readable lightness.
 fn lighten_ink(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut icon = image::load_from_memory(bytes).ok()?.to_rgba8();
     for pixel in icon.pixels_mut() {
@@ -899,8 +906,7 @@ fn lighten_ink(bytes: &[u8]) -> Option<Vec<u8>> {
         if alpha == 0 {
             continue;
         }
-        let (hue, saturation, lightness) = to_hsl(red, green, blue);
-        let [red, green, blue] = from_hsl(hue, saturation, lightness.max(1.0 - lightness));
+        let [red, green, blue] = dark_theme_ink([red, green, blue]);
         pixel.0 = [red, green, blue, alpha];
     }
     let mut encoded = Vec::new();
@@ -909,7 +915,16 @@ fn lighten_ink(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(encoded)
 }
 
-fn to_hsl(red: u8, green: u8, blue: u8) -> (f32, f32, f32) {
+fn dark_theme_ink([red, green, blue]: [u8; 3]) -> [u8; 3] {
+    let (hue, saturation, lightness) = to_hsl(red, green, blue);
+    // Blend between inverting greys and lifting colours so that anti-aliased
+    // edges between the two don't band.
+    let colour = ((saturation - 0.15) / 0.35).clamp(0.0, 1.0);
+    let lightness = (1.0 - lightness) * (1.0 - colour) + lightness.max(0.45) * colour;
+    from_hsl(hue, saturation, lightness)
+}
+
+pub(crate) fn to_hsl(red: u8, green: u8, blue: u8) -> (f32, f32, f32) {
     let (red, green, blue) = (
         f32::from(red) / 255.0,
         f32::from(green) / 255.0,
@@ -933,7 +948,7 @@ fn to_hsl(red: u8, green: u8, blue: u8) -> (f32, f32, f32) {
     (hue.rem_euclid(360.0), saturation, lightness)
 }
 
-fn from_hsl(hue: f32, saturation: f32, lightness: f32) -> [u8; 3] {
+pub(crate) fn from_hsl(hue: f32, saturation: f32, lightness: f32) -> [u8; 3] {
     let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
     let sector = hue / 60.0;
     let second = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
@@ -1112,6 +1127,15 @@ mod tests {
                 .iter()
                 .all(|action| action.id.metadata().small_icon.is_some())
         );
+    }
+
+    #[test]
+    fn dark_theme_icons_invert_grey_ink_and_keep_colours_readable() {
+        assert_eq!(dark_theme_ink([0, 0, 0]), [255, 255, 255]);
+        assert_eq!(dark_theme_ink([255, 255, 255]), [0, 0, 0]);
+        let [red, green, blue] = dark_theme_ink([20, 40, 160]);
+        assert!(blue > red && blue > green, "hue kept: {red} {green} {blue}");
+        assert!(u16::from(red) + u16::from(green) + u16::from(blue) > 200);
     }
 
     #[test]

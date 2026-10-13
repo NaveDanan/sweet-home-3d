@@ -1,0 +1,223 @@
+{
+  "marble_island": {
+    "dimensions_cm": [
+      279.9999952316284,
+      132.2499930858612,
+      128.14126014709473
+    ],
+    "objects": 36,
+    "exported_meshes": 1,
+    "material_sections": 4,
+    "model": "models/marble_island.obj"
+  },
+  "dining_chair": {
+    "dimensions_cm": [
+      64.15059566497803,
+      55.09999990463257,
+      76.99999809265137
+    ],
+    "objects": 4,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/dining_chair.obj"
+  },
+  "counter_stool": {
+    "dimensions_cm": [
+      64.1506,
+      55.092200000000005,
+      98.0
+    ],
+    "objects": 3,
+    "exported_meshes": 1,
+    "material_sections": 3,
+    "model": "models/counter_stool.obj",
+    "triangles": 16844,
+    "exported_material_sections": 3,
+    "source17_physical_geometry": {
+      "source_obj_sha256": "2f74d0c8b79ad5c5ff3195b8b82c949b8a55bd8cab673c5f413b6ee1bb50a759",
+      "output_obj_sha256": "6735f001297857900b92fb5c572874b3c9df7b56636fb1bf945f10338cbcad73",
+      "Home_envelope_cm": [
+        55.0,
+        55.0,
+        100.0
+      ],
+      "retained_upper_camel_triangles": 9332,
+      "retained_seat_triangles": 6240,
+      "lower_body_cut_height_cm": 65.0,
+      "clear_channel_depth_cm": 27.0,
+      "foot_bar_height_cm": 27.0,
+      "physical_depth_centre_cm": -3.3482870533396714,
+      "original_body_seat_PBR_contracts_retained": true,
+      "triangles": 16844,
+      "raw_dimensions_cm": [
+        64.1506,
+        98.0,
+        55.092200000000005
+      ]
+    }
+  },
+  "round_dining_table": {
+    "dimensions_cm": [
+      139.9999976158142,
+      139.9999976158142,
+      120.59385776519775
+    ],
+    "objects": 173,
+    "exported_meshes": 1,
+    "material_sections": 4,
+    "model": "models/round_dining_table.obj"
+  },
+  "necklace_chandelier": {
+    "dimensions_cm": [
+      190.0,
+      190.0,
+      459.99999999999994
+    ],
+    "objects": 132,
+    "exported_meshes": 1,
+    "material_sections": 2,
+    "model": "models/necklace_chandelier.obj",
+    "triangles": 37880,
+    "exported_material_sections": 2,
+    "source17_physical_geometry": {
+      "control": "a",
+      "source_obj_sha256": "bd34720ea5a3f613cbc9c464769482e8d99098e142fd4aa9dc58087716652805",
+      "output_obj_sha256": "aca025746cc77a01f8ae1dc80eeab784da4eb08b7fab0f83c2b1c8b7d7a6b27c",
+      "Home_envelope_cm": [
+        190.0,
+        190.0,
+        460.0
+      ],
+      "elevation_cm": 200.0,
+      "ceiling_fixing_triangles_retained": 360,
+      "fixing_depth_scale_to_exact_footprint": 1.0020495780590717,
+      "materials_exact": true,
+      "glass_bronze_contracts_retained": true,
+      "paths": [
+        {
+          "label": "original-three-path-control",
+          "length_cm": 931.1273513255535,
+          "beads": 181,
+          "uniform_arc_pitch_cm": 5.017374174030852,
+          "bead_axial_length_cm": 4.5,
+          "bead_transverse_diameter_cm": 6.5,
+          "fixing_clearance_cm": 14.0
+        },
+        {
+          "label": "original-three-path-control",
+          "length_cm": 813.0455035633208,
+          "beads": 157,
+          "uniform_arc_pitch_cm": 5.03234297155975,
+          "bead_axial_length_cm": 4.5,
+          "bead_transverse_diameter_cm": 6.5,
+          "fixing_clearance_cm": 14.0
+        },
+        {
+          "label": "original-three-path-control",
+          "length_cm": 685.8483247060843,
+          "beads": 131,
+          "uniform_arc_pitch_cm": 5.06037172850834,
+          "bead_axial_length_cm": 4.5,
+          "bead_transverse_diameter_cm": 6.5,
+          "fixing_clearance_cm": 14.0
+        }
+      ],
+      "triangles": 37880,
+      "inferred_B_core_diameter_cm": null,
+      "inferred_B_core_emission_linear": null,
+      "raw_dimensions_cm": [
+        190.0,
+        459.99999999999994,
+        190.0
+      ]
+    }
+  },
+  "crystal_chandelier": {
+    "dimensions_cm": [
+      170.00000476837158,
+      170.00000476837158,
+      116.63255989551544
+    ],
+    "objects": 547,
+    "exported_meshes": 1,
+    "material_sections": 2,
+    "model": "models/crystal_chandelier.obj"
+  },
+  "wall_panelling": {
+    "dimensions_cm": [
+      300.0,
+      8.249999769032001,
+      300.0
+    ],
+    "objects": 54,
+    "exported_meshes": 1,
+    "material_sections": 2,
+    "model": "models/wall_panelling.obj"
+  },
+  "louver_sconce": {
+    "dimensions_cm": [
+      81.99999928474426,
+      33.30000042915344,
+      300.0
+    ],
+    "objects": 66,
+    "exported_meshes": 1,
+    "material_sections": 5,
+    "model": "models/louver_sconce.obj"
+  },
+  "wine_partition": {
+    "dimensions_cm": [
+      361.8000030517578,
+      40.19999951124191,
+      300.0
+    ],
+    "objects": 306,
+    "exported_meshes": 1,
+    "material_sections": 4,
+    "model": "models/wine_partition.obj"
+  },
+  "dining_storage": {
+    "dimensions_cm": [
+      266.00000858306885,
+      65.20000100135803,
+      300.0
+    ],
+    "objects": 30,
+    "exported_meshes": 1,
+    "material_sections": 6,
+    "model": "models/dining_storage.obj"
+  },
+  "framed_opening": {
+    "dimensions_cm": [
+      200.0,
+      11.999999731779099,
+      300.09999638423324
+    ],
+    "objects": 8,
+    "exported_meshes": 1,
+    "material_sections": 2,
+    "model": "models/framed_opening.obj"
+  },
+  "curtain": {
+    "dimensions_cm": [
+      100.18459558486938,
+      6.643780320882797,
+      300.0
+    ],
+    "objects": 1,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/curtain.obj"
+  },
+  "wall_panelling_upper": {
+    "dimensions_cm": [
+      299.8000144958496,
+      7.699999772012234,
+      300.0
+    ],
+    "objects": 53,
+    "exported_meshes": 1,
+    "material_sections": 1,
+    "model": "models/wall_panelling_upper.obj"
+  }
+}

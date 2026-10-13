@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+chrono = { version = "0.4.42", default-features = false, features = ["std"] }
+chrono-tz = "0.10.4"
 glam.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 uuid = { version = "1.18.1", features = ["serde", "v4"] }

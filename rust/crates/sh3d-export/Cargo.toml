@@ -7,15 +7,18 @@ rust-version.workspace = true
 
 [dependencies]
 base64 = "0.22.1"
+flate2 = "1.1.9"
 glam.workspace = true
 image.workspace = true
 pdf-writer = "0.15.0"
 sh3d-core = { path = "../sh3d-core" }
 sh3d-render = { path = "../sh3d-render" }
 sh3d-scene = { path = "../sh3d-scene" }
+sh3d-terrain = { path = "../sh3d-terrain" }
 skrifa = "0.44.0"
 thiserror.workspace = true
 
 [dev-dependencies]
 sh3d-io = { path = "../sh3d-io" }
+sh3d-viewport-fixture = { path = "../sh3d-viewport-fixture" }
 tempfile = "3.23.0"

@@ -28,6 +28,7 @@ pub struct CompassModification {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Home3DAttributesModification {
+    pub realistic_sky: EditValue<sh3d_core::sky::SkySettings>,
     pub ground_color: EditValue<u32>,
     /// `Set(None)` is Java's colored ground branch.
     pub ground_texture: EditValue<Option<HomeTexture>>,
@@ -60,7 +61,7 @@ pub type CompassEditController = CompassController;
 pub struct Home3DAttributesController;
 
 impl Home3DAttributesController {
-    /// Changes only the shipped preset and its reserved area, as one undo step.
+    /// Changes the surroundings preset and its reserved area as one undo step.
     pub fn select_surroundings(
         home: &mut Home,
         history: &mut ContextUndoHistory<Home>,
@@ -77,6 +78,12 @@ impl Home3DAttributesController {
                 sh3d_core::SURROUNDINGS_AREA_PROPERTY.into(),
                 clear_area.map(|v| v.to_string()).join(",").into(),
             );
+        } else if preset == "authored" {
+            home.environment.properties.insert(
+                sh3d_core::SURROUNDINGS_PRESET_PROPERTY.into(),
+                "authored".into(),
+            );
+            home.environment.properties.remove(sh3d_core::SURROUNDINGS_AREA_PROPERTY);
         } else {
             home.environment
                 .properties
@@ -95,6 +102,9 @@ impl Home3DAttributesController {
         history: &mut ContextUndoHistory<Home>,
         modification: &Home3DAttributesModification,
     ) {
+        if let EditValue::Set(settings) = &modification.realistic_sky {
+            if settings.validate().is_err() { return; }
+        }
         let before = EnvironmentState::capture(home);
         apply_environment_modification(&mut home.environment, modification);
         home.modified = true;
@@ -155,6 +165,9 @@ fn apply_environment_modification(
     environment: &mut HomeEnvironment,
     edit: &Home3DAttributesModification,
 ) {
+    if let EditValue::Set(settings) = &edit.realistic_sky {
+        environment.set_sky_settings(settings).expect("validated sky authoring");
+    }
     if let EditValue::Set(value) = edit.ground_color {
         environment.ground_color = value;
     }
@@ -411,6 +424,7 @@ mod tests {
             &mut history,
             &Home3DAttributesModification {
                 ground_color: EditValue::Set(0xFF_11_22_33),
+                realistic_sky: EditValue::Keep,
                 ground_texture: EditValue::Set(None),
                 background_image_visible_on_ground_3d: EditValue::Set(true),
                 sky_color: EditValue::Set(0xFF_44_55_66),
@@ -477,6 +491,38 @@ mod tests {
         assert_eq!(home.environment.surroundings_preset(), "default");
         history.undo(&mut home).unwrap();
         assert_eq!(home.environment.surroundings_preset(), "subron");
+    }
+
+    #[test]
+    fn authored_surroundings_roundtrips_and_preserves_placed_vegetation_on_undo() {
+        let mut home = Home::default();
+        let vegetation = vec![sh3d_core::SurroundingsVegetationInstance {
+            id: "garden-tree".into(),
+            resource_key: "broadleaf-tree-small-02".into(),
+            position_cm: [-260.0, 950.0, 0.0],
+            yaw_radians: 0.35,
+            scale: 0.46,
+        }];
+        home.environment.set_surroundings_vegetation_instances(&vegetation).unwrap();
+        let original = home.environment.clone();
+        let mut history = ContextUndoHistory::new();
+        Home3DAttributesController::select_surroundings(
+            &mut home, &mut history, "authored", [0.0; 4],
+        );
+        let saved = sh3d_io::write_home_xml(&home).unwrap();
+        let loaded = sh3d_io::read_home_xml(std::io::Cursor::new(saved)).unwrap().home;
+        assert_eq!(loaded.environment.surroundings_preset(), "authored");
+        assert_eq!(loaded.environment.surroundings_vegetation_instances().unwrap(), vegetation);
+        history.undo(&mut home).unwrap();
+        assert_eq!(home.environment, original);
+        history.redo(&mut home).unwrap();
+        assert_eq!(home.environment.surroundings_preset(), "authored");
+        Home3DAttributesController::select_surroundings(
+            &mut home, &mut history, "default", [0.0; 4],
+        );
+        assert_eq!(home.environment.surroundings_vegetation_instances().unwrap(), vegetation);
+        history.undo(&mut home).unwrap();
+        assert_eq!(home.environment.surroundings_preset(), "authored");
     }
 
     #[test]

@@ -366,7 +366,7 @@ impl AssetLicenceReview {
                                 .map(|entry| format!("Embedded preview: {entry}"))
                                 .as_deref()
                                 .unwrap_or("Preview unavailable"),
-                            theme::LABEL_TEXT,
+                            theme::palette().label_text,
                         );
                         ui.add_space(8.0);
                         match item.provenance_state {

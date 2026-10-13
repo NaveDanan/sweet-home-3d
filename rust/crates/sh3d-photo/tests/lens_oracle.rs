@@ -4,6 +4,25 @@ use glam::{Mat4, Vec2, Vec3};
 use sh3d_photo::{PhotoCamera, PhotoLens, sunflow_camera_ray};
 
 #[test]
+fn perspective_shift_selects_the_same_world_ray_at_translated_image_coordinates() {
+    for lens in [PhotoLens::Pinhole, PhotoLens::ThinLens] {
+        let mut camera = PhotoCamera {
+            camera_to_world: Mat4::IDENTITY,
+            horizontal_field_of_view_radians: std::f32::consts::FRAC_PI_2,
+            projection_offset: [0.0; 2],
+            lens,
+            focus_distance_cm: 250.0,
+            lens_radius_cm: 1.0,
+        };
+        let baseline = sunflow_camera_ray(&camera, 201, 101, 100.0, 50.0, Vec2::splat(0.5)).unwrap();
+        camera.projection_offset = [0.2, -0.4];
+        let shifted = sunflow_camera_ray(&camera, 201, 101, 80.0, 70.0, Vec2::splat(0.5)).unwrap();
+        assert!(baseline.direction_world.distance(shifted.direction_world) < 1e-6);
+        assert_eq!(baseline.origin_world_cm, shifted.origin_world_cm);
+    }
+}
+
+#[test]
 fn bundled_sunflow_lens_vectors_match_oracle_with_tight_tolerance() {
     let fixture = include_str!("fixtures/sunflow-camera-rays.tsv");
     for line in fixture.lines().filter(|line| !line.starts_with('#')) {
@@ -19,6 +38,7 @@ fn bundled_sunflow_lens_vectors_match_oracle_with_tight_tolerance() {
         let camera = PhotoCamera {
             camera_to_world: Mat4::IDENTITY,
             horizontal_field_of_view_radians: std::f32::consts::FRAC_PI_2,
+            projection_offset: [0.0; 2],
             lens,
             focus_distance_cm: 250.0,
             lens_radius_cm: 1.0,
@@ -52,6 +72,7 @@ fn java_lens_output_ratios_are_exact() {
     let mut camera = PhotoCamera {
         camera_to_world: Mat4::IDENTITY,
         horizontal_field_of_view_radians: 1.0,
+        projection_offset: [0.0; 2],
         lens: PhotoLens::Pinhole,
         focus_distance_cm: 250.0,
         lens_radius_cm: 1.0,

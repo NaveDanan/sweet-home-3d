@@ -175,6 +175,73 @@ fn mtl_semantics_and_zip_relative_resources_are_deterministic() {
 }
 
 #[test]
+fn authored_hdr_emission_preserves_rgb_and_only_zero_without_a_map_is_canonical() {
+    let obj = b"mtllib emission.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl lamp\nf 1 2 3\n";
+    let load = |mtl: &str| {
+        let mut resources = ResourceMap::default();
+        resources
+            .insert("emission.mtl", mtl.as_bytes().to_vec())
+            .unwrap();
+        resources
+            .insert("emission.png", b"bounded emission image bytes".to_vec())
+            .unwrap();
+        import_obj_bytes(obj, "lamp.obj", &resources, &ImportOptions::default()).unwrap()
+    };
+    let ordinary = load("newmtl lamp\nKd .8 .7 .6\n");
+    let zero = load("newmtl lamp\nKd .8 .7 .6\nKe -0 0 0\n");
+    assert_eq!(ordinary.canonical_hash(), zero.canonical_hash());
+    assert_eq!(zero.materials.last().unwrap().emissive_color_linear, None);
+    let warm = load("newmtl lamp\nKe 4 2.92 1.64\nmap_Ke emission.png\n");
+    assert_eq!(
+        warm.materials.last().unwrap().emissive_color_linear,
+        Some([4., 2.92, 1.64])
+    );
+    assert!(warm.materials.last().unwrap().emissive_map.is_some());
+    let stronger = load("newmtl lamp\nKe 8 5.84 3.28\nmap_Ke emission.png\n");
+    assert_ne!(warm.canonical_hash(), stronger.canonical_hash());
+    let map_only = load("newmtl lamp\nmap_Ke emission.png\n");
+    assert_eq!(
+        map_only.materials.last().unwrap().emissive_color_linear,
+        None
+    );
+    let mapped_zero = load("newmtl lamp\nmap_Ke emission.png\nKe 0 0 0\n");
+    assert_eq!(
+        mapped_zero.materials.last().unwrap().emissive_color_linear,
+        Some([0.; 3])
+    );
+    assert_ne!(map_only.canonical_hash(), mapped_zero.canonical_hash());
+    let constant = load("newmtl lamp\nKe 4 2.92 1.64\n");
+    assert_eq!(
+        constant.materials.last().unwrap().emissive_color_linear,
+        Some([4., 2.92, 1.64])
+    );
+    assert!(constant.materials.last().unwrap().emissive_map.is_none());
+}
+
+#[test]
+fn malformed_authored_emission_is_rejected_before_projection() {
+    let obj = b"mtllib emission.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl lamp\nf 1 2 3\n";
+    for value in [
+        "-1 0 0", "0 -0.1 0", "0 0 -4", "NaN 0 0", "inf 0 0", "1e40 0 0", "1 2", "1 2 3 4",
+    ] {
+        let mut resources = ResourceMap::default();
+        resources
+            .insert(
+                "emission.mtl",
+                format!("newmtl lamp\nKe {value}\n").into_bytes(),
+            )
+            .unwrap();
+        assert!(
+            matches!(
+                import_obj_bytes(obj, "lamp.obj", &resources, &ImportOptions::default()),
+                Err(ImportError::Format { .. })
+            ),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn malformed_indices_and_limits_fail_without_panics() {
     let resources = ResourceMap::default();
     let error = import_obj_bytes(
@@ -270,4 +337,57 @@ fn official_fixture_is_stable_when_read_as_bytes() {
     )
     .unwrap();
     assert_eq!(model.triangle_count(), 24);
+}
+
+#[test]
+fn authored_optics_requires_explicit_valid_intent_ior_and_fractional_alpha() {
+    use sh3d_import::OpticalSurfaceMode;
+    let obj = b"mtllib optic.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl prism\nf 1 2 3\n";
+    let load = |mtl: &str| {
+        let mut resources = ResourceMap::default();
+        resources
+            .insert("optic.mtl", mtl.as_bytes().to_vec())
+            .unwrap();
+        import_obj_bytes(obj, "optic.obj", &resources, &ImportOptions::default())
+    };
+    let legacy = load("newmtl prism\nNi 1.5\nd .24\nillum 9\n").unwrap();
+    assert_eq!(legacy.materials[1].optical_surface_mode, None);
+    assert_eq!(legacy.materials[1].optical_density, Some(1.5));
+    for (token, mode) in [
+        ("thin", OpticalSurfaceMode::Thin),
+        ("solid", OpticalSurfaceMode::Solid),
+    ] {
+        let explicit = load(&format!(
+            "newmtl prism\nsh3d_optics {token}\nNi 1.5\nd .24\nillum 9\n"
+        ))
+        .unwrap();
+        assert_eq!(explicit.materials[1].optical_surface_mode, Some(mode));
+        assert_ne!(explicit.canonical_hash(), legacy.canonical_hash());
+        assert_eq!(explicit.groups, legacy.groups);
+    }
+    for body in [
+        "sh3d_optics unknown\nNi 1.5\nd .24",
+        "sh3d_optics solid\nd .24",
+        "sh3d_optics thin\nNi .99\nd .24",
+        "sh3d_optics solid\nNi 3.01\nd .24",
+        "sh3d_optics solid\nNi NaN\nd .24",
+        "sh3d_optics solid\nNi inf\nd .24",
+        "sh3d_optics solid\nNi 1e99\nd .24",
+        "sh3d_optics solid\nNi 1.5\nd 0",
+        "sh3d_optics thin\nNi 1.5\nd .999",
+        "sh3d_optics solid\nNi 1.5\nd 1",
+    ] {
+        let error = load(&format!("newmtl prism\n{body}\n")).unwrap_err();
+        assert!(
+            matches!(&error, ImportError::Format { line, message } if *line >= 2 && message.contains("prism")),
+            "{error}"
+        );
+    }
+    for value in [1.0, 3.0] {
+        let model = load(&format!(
+            "newmtl prism\nNi {value}\nd .24\nsh3d_optics solid\n"
+        ))
+        .unwrap();
+        assert_eq!(model.materials[1].optical_density, Some(value));
+    }
 }

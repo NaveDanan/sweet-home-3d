@@ -13,10 +13,10 @@
 //!
 //! # Backends and licensing
 //!
-//! The desktop app downloads and manages a local Hunyuan3D mini runtime after
-//! explicit first-run consent. Its community licence excludes the EU, the UK
-//! and South Korea and is surfaced before download and in the workshop window.
-//! The `trellis2cpp` adapter remains available for compatible future servers.
+//! The desktop app manages full TRELLIS.2 for one photo and full Hunyuan3D 2mv
+//! plus Paint for labeled views. Checkpoints are verified during installation,
+//! and their licenses appear in the workshop. Legacy HTTP adapters remain for
+//! existing integrations. Native stages exit after each job to release the GPU.
 //!
 //! # Pipeline
 //!
@@ -29,6 +29,10 @@ pub mod backends;
 pub mod generator;
 pub mod gltf;
 pub mod http;
+pub mod hunyuan;
+pub mod library;
+pub mod local_job;
+pub mod native;
 pub mod obj;
 pub mod preview;
 pub mod testing;
@@ -40,7 +44,7 @@ pub use asset::{
 pub use backends::{BackendConfig, BackendKind, Hunyuan3dBackend, Trellis2Backend};
 pub use generator::{
     AssetGenerator, GeneratedAsset, GenerationError, GenerationProgress, GenerationQuality,
-    GenerationRequest, GenerationStage, SourceImage,
+    GenerationRequest, GenerationStage, SourceImage, ViewRole,
 };
 pub use gltf::{
     DecodedGltf, GltfDiagnostics, GltfError, GltfExternalFiles, GltfLimits, GltfTextureBinding,

@@ -19,7 +19,7 @@ use sh3d_workshop::{
     GenerationQuality, GenerationRequest, GenerationStage, PreviewOptions, SourceImage,
     WorkshopAsset, WorkshopMaterial, render_preview, write_bundle,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{
     Arc,
@@ -43,8 +43,8 @@ const LAUNCH_ARGUMENTS_KEY: &str = "workshopServerArguments";
 const LAUNCH_DIRECTORY_KEY: &str = "workshopServerDirectory";
 const LAUNCH_URL_KEY: &str = "workshopServerUrl";
 
-/// One source image creates one independent asset.
-pub const MAX_PHOTOS: usize = 1;
+/// Views of the same furniture are fused into one asset.
+pub const MAX_PHOTOS: usize = 5;
 
 /// Largest single photo the workshop will upload.
 pub const MAX_PHOTO_BYTES: usize = 32 * 1024 * 1024;
@@ -63,7 +63,7 @@ pub enum WorkshopError {
     Busy,
     #[error("add a name before adding the piece to the catalog")]
     MissingName,
-    #[error("one image creates one asset; remove it before choosing another image")]
+    #[error("use up to five views of the same furniture")]
     TooManyPhotos,
     #[error("{0} is larger than the {MAX_PHOTO_BYTES} byte photo limit")]
     PhotoTooLarge(String),
@@ -97,11 +97,176 @@ pub struct GenerationSummary {
     pub notes: Vec<String>,
 }
 
+/// The steps a photo goes through on its way into the Furniture Catalog, in
+/// the order the user meets them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PipelineStep {
+    /// The local image-to-3D model is installed and able to run.
+    Runtime,
+    /// One to five photos of the same piece.
+    Photos,
+    /// Background removal, reviewed before the expensive generation.
+    Cutouts,
+    /// The neural generation that produces the textured GLB.
+    Model,
+    /// Conversion to OBJ/MTL/PNG and the portable `.sh3f` library.
+    Library,
+    /// The piece is available in the Furniture Catalog.
+    Catalog,
+}
+
+impl PipelineStep {
+    pub const ALL: [Self; 6] = [
+        Self::Runtime,
+        Self::Photos,
+        Self::Cutouts,
+        Self::Model,
+        Self::Library,
+        Self::Catalog,
+    ];
+
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Runtime => "AI model",
+            Self::Photos => "Photos",
+            Self::Cutouts => "Cutouts",
+            Self::Model => "3D model",
+            Self::Library => "SH3F library",
+            Self::Catalog => "Catalog",
+        }
+    }
+}
+
+/// Where one [`PipelineStep`] currently stands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StepState {
+    /// Blocked until an earlier step completes.
+    Waiting,
+    /// The user has to do something to move forward.
+    ActionNeeded,
+    /// Work is running now, with a completion fraction when it is measurable.
+    Running {
+        fraction: Option<f32>,
+    },
+    Done,
+    /// Not part of this configuration, such as disabled background removal.
+    Skipped,
+    /// Completed earlier, but edited since, so it no longer matches.
+    Stale,
+    Failed,
+}
+
+impl StepState {
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
+}
+
+/// The state of one pipeline step together with a one-line explanation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PipelineStatus {
+    pub step: PipelineStep,
+    pub state: StepState,
+    pub detail: String,
+}
+
+/// How an [`ActivityEntry`] should be presented.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityKind {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+/// One line of the workshop's activity history.
+#[derive(Clone, Debug)]
+pub struct ActivityEntry {
+    pub at: Instant,
+    pub kind: ActivityKind,
+    pub message: String,
+}
+
+/// Longest activity history kept in memory.
+const MAX_ACTIVITY_ENTRIES: usize = 200;
+
+/// The phases of turning a generated model into a catalog piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportStage {
+    /// GLB to OBJ/MTL/PNG, then icon rendering and catalog packaging.
+    Converting,
+    /// Writing the portable `.sh3f` furniture library.
+    WritingLibrary,
+    /// The application is adding the packaged piece to its catalog.
+    Importing,
+}
+
+impl ExportStage {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Converting => "Converting the GLB to OBJ/MTL/PNG and rendering the catalog icon",
+            Self::WritingLibrary => "Writing the portable .sh3f furniture library",
+            Self::Importing => "Adding the piece to the Furniture Catalog",
+        }
+    }
+}
+
+/// What the last successful export produced.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportRecord {
+    pub library: PathBuf,
+    pub name: String,
+    pub category: String,
+    pub elapsed: Duration,
+    /// Set once the application accepted the piece into its catalog.
+    pub imported: bool,
+    revision: u64,
+}
+
+/// Everything the export worker needs, detached from the controller.
+struct ExportInput {
+    asset: WorkshopAsset,
+    name: String,
+    creator: String,
+    category: String,
+    dimensions: AssetDimensions,
+    generator: Option<String>,
+    glb: Vec<u8>,
+    library_folder: PathBuf,
+}
+
+enum ExportEvent {
+    Stage(ExportStage),
+    Finished(Result<Box<(FurnitureImportResult, PathBuf)>, String>),
+}
+
+struct ExportJob {
+    receiver: Receiver<ExportEvent>,
+    stage: ExportStage,
+    started: Instant,
+    revision: u64,
+    name: String,
+    category: String,
+}
+
 /// Events published by the background generation worker.
 enum WorkerEvent {
     Progress(GenerationProgress),
+    Prepared(Vec<SourceImage>, Vec<SourceImage>),
     Finished(Box<sh3d_workshop::GeneratedAsset>),
     Failed(String),
+}
+
+/// What a background job is producing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobKind {
+    /// Background-removed cutouts for review.
+    Cutouts,
+    /// The neural 3D generation itself.
+    Generation,
 }
 
 struct GenerationJob {
@@ -109,6 +274,7 @@ struct GenerationJob {
     cancellation: Arc<AtomicBool>,
     progress: GenerationProgress,
     started: Instant,
+    kind: JobKind,
 }
 
 impl GenerationJob {
@@ -135,6 +301,8 @@ pub struct FurnitureWorkshopController {
     pub dimensions: AssetDimensions,
     /// Keeps width, depth, and height locked to the generated proportions.
     pub proportional: bool,
+    /// Apply measured dimensions after generation instead of inferring scale.
+    pub use_measurements: bool,
     pub preview: PreviewOptions,
     pub selected_material: usize,
     pub status: String,
@@ -142,6 +310,10 @@ pub struct FurnitureWorkshopController {
     /// How the configured backend's server is launched.
     pub launch: ServerLaunchSettings,
     runtime: WorkshopRuntime,
+    native_runtime: sh3d_workshop::native::NativeRuntime,
+    native_ready: bool,
+    original_glb: Vec<u8>,
+    prepared_photos: Option<(Vec<SourceImage>, Vec<SourceImage>)>,
     installer: Option<RuntimeInstaller>,
     server: Option<ManagedServer>,
     asset: Option<WorkshopAsset>,
@@ -149,6 +321,19 @@ pub struct FurnitureWorkshopController {
     job: Option<GenerationJob>,
     preview_image: Option<RgbaImage>,
     preview_dirty: bool,
+    activity: Vec<ActivityEntry>,
+    /// Bumped by every edit that changes what an export would contain.
+    revision: u64,
+    export_job: Option<ExportJob>,
+    exported: Option<ExportRecord>,
+    runtime_failure: Option<String>,
+    cutout_failure: Option<String>,
+    generation_failure: Option<String>,
+    export_failure: Option<String>,
+    last_install_message: Option<String>,
+    last_server_message: Option<String>,
+    last_logged_stage: Option<GenerationStage>,
+    generated_glb_bytes: usize,
 }
 
 impl Default for FurnitureWorkshopController {
@@ -160,7 +345,7 @@ impl Default for FurnitureWorkshopController {
 impl FurnitureWorkshopController {
     #[must_use]
     pub fn new(user_category: impl Into<String>) -> Self {
-        let backend = BackendKind::Hunyuan3d;
+        let backend = BackendKind::NativeTrellis2;
         Self {
             backend,
             server_url: backend.default_url().to_owned(),
@@ -174,12 +359,17 @@ impl FurnitureWorkshopController {
                 height: DEFAULT_LARGEST_DIMENSION_CM,
             },
             proportional: true,
+            use_measurements: false,
             preview: PreviewOptions::default(),
             selected_material: 0,
             status: "Add a photo of the furniture to begin.".to_owned(),
             error: None,
             launch: ServerLaunchSettings::default(),
             runtime: WorkshopRuntime::default(),
+            native_runtime: sh3d_workshop::native::NativeRuntime::discover(),
+            native_ready: false,
+            original_glb: Vec::new(),
+            prepared_photos: None,
             installer: None,
             server: None,
             asset: None,
@@ -187,6 +377,18 @@ impl FurnitureWorkshopController {
             job: None,
             preview_image: None,
             preview_dirty: false,
+            activity: Vec::new(),
+            revision: 0,
+            export_job: None,
+            exported: None,
+            runtime_failure: None,
+            cutout_failure: None,
+            generation_failure: None,
+            export_failure: None,
+            last_install_message: None,
+            last_server_message: None,
+            last_logged_stage: None,
+            generated_glb_bytes: 0,
         }
     }
 
@@ -200,6 +402,85 @@ impl FurnitureWorkshopController {
             self.server_url = backend.default_url().to_owned();
         }
         self.backend = backend;
+        self.apply_model_profile();
+        self.native_ready = false;
+        self.prepared_photos = None;
+        self.cutout_failure = None;
+        self.runtime_failure = None;
+        self.log(
+            ActivityKind::Info,
+            format!("Switched the AI model to {}.", backend.label()),
+        );
+    }
+
+    // -- activity --------------------------------------------------------
+
+    /// Restores the tested generation profile of the selected model, keeping
+    /// the photos and the background-removal choice.
+    pub fn apply_backend_defaults(&mut self) {
+        let defaults = GenerationRequest::default();
+        self.request.geometry_steps = defaults.geometry_steps;
+        self.request.texture_steps = defaults.texture_steps;
+        self.request.guidance = defaults.guidance;
+        self.request.quality = defaults.quality;
+        self.request.texture_size = defaults.texture_size;
+        self.request.face_budget = defaults.face_budget;
+        self.request.seed = defaults.seed;
+        self.apply_model_profile();
+    }
+
+    /// The tested step, guidance and detail profile of each local model.
+    fn apply_model_profile(&mut self) {
+        match self.backend {
+            BackendKind::NativeHunyuan3d => {
+                self.request.geometry_steps = 50;
+                self.request.texture_steps = 30;
+                self.request.guidance = 5.0;
+                self.request.quality = GenerationQuality::High;
+            }
+            BackendKind::NativeTrellis2 => {
+                self.request.geometry_steps = 24;
+                self.request.texture_steps = 24;
+                self.request.guidance = 7.5;
+                self.request.quality = GenerationQuality::High;
+            }
+            BackendKind::Trellis2 | BackendKind::Hunyuan3d => {}
+        }
+    }
+
+    // -- activity (history) ----------------------------------------------
+
+    /// The workshop's history, oldest first.
+    #[must_use]
+    pub fn activity(&self) -> &[ActivityEntry] {
+        &self.activity
+    }
+
+    fn log(&mut self, kind: ActivityKind, message: impl Into<String>) {
+        let message = message.into();
+        if self
+            .activity
+            .last()
+            .is_some_and(|last| last.message == message && last.kind == kind)
+        {
+            return;
+        }
+        if self.activity.len() >= MAX_ACTIVITY_ENTRIES {
+            self.activity.remove(0);
+        }
+        self.activity.push(ActivityEntry {
+            at: Instant::now(),
+            kind,
+            message,
+        });
+    }
+
+    /// Reports an error raised by the window, such as a failed file chooser,
+    /// both on the error line and in the history.
+    pub fn report_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.log(ActivityKind::Error, message.clone());
+        self.error = Some(message);
     }
 
     // -- photos ----------------------------------------------------------
@@ -236,20 +517,80 @@ impl FurnitureWorkshopController {
         if bytes.len() > MAX_PHOTO_BYTES {
             return Err(WorkshopError::PhotoTooLarge(name));
         }
-        let image = SourceImage::new(name.clone(), bytes)
+        let mut image = SourceImage::new(name.clone(), bytes)
             .normalized_for_inference()
             .map_err(|_| WorkshopError::UnreadablePhoto(name.clone()))?;
         if self.name.trim().is_empty() {
             self.name = presentation_name(&image.name);
         }
+        if self.request.images.is_empty() {
+            image.view = sh3d_workshop::ViewRole::Front;
+        }
         self.request.images.push(image);
-        self.status = "Image ready. Generate it as a separate furniture asset.".to_owned();
+        self.log(ActivityKind::Info, format!("Added photo {name}."));
+        if self.request.images.len() > 1 && self.backend == BackendKind::NativeTrellis2 {
+            self.set_backend(BackendKind::NativeHunyuan3d);
+            self.status = "Using the full multiview model. Label the front and side views; use appearance reference for other angles.".to_owned();
+        } else {
+            self.status =
+                "Photo ready. Crop out labels and dimension arrows before generation.".to_owned();
+        }
         Ok(())
     }
 
     pub fn remove_photo(&mut self, index: usize) {
         if index < self.request.images.len() {
-            self.request.images.remove(index);
+            let removed = self.request.images.remove(index);
+            self.log(
+                ActivityKind::Info,
+                format!("Removed photo {}.", removed.name),
+            );
+        }
+    }
+
+    /// Why the current photos can't be generated from, if they can't.
+    #[must_use]
+    pub fn photo_issue(&self) -> Option<String> {
+        let photos = self.request.images.len();
+        if photos == 0 {
+            return Some("Add a photo of the furniture.".to_owned());
+        }
+        if self.backend == BackendKind::NativeTrellis2 && photos > 1 {
+            return Some(
+                "TRELLIS.2 uses one photo. Remove the extra photos or choose Hunyuan3D for multiple views."
+                    .to_owned(),
+            );
+        }
+        if self.backend == BackendKind::NativeHunyuan3d
+            && let Err(error) = sh3d_workshop::hunyuan::validate_views(&self.request)
+        {
+            return Some(error.to_string());
+        }
+        None
+    }
+
+    /// Why the primary action can't run now, in words the user can act on.
+    #[must_use]
+    pub fn generation_blocker(&self) -> Option<String> {
+        if self.installer.is_some() {
+            return Some("Wait for the AI model to finish installing.".to_owned());
+        }
+        if !self.models_installed() {
+            return Some("Install the AI model first.".to_owned());
+        }
+        if self.is_exporting() {
+            return Some("Wait for the furniture export to finish.".to_owned());
+        }
+        if !self.backend.is_native() && !self.server_state().is_some_and(|state| state.is_ready()) {
+            return Some("Start the model server first.".to_owned());
+        }
+        self.photo_issue()
+    }
+
+    /// Records a crop change so the reviewed cutouts are known to be stale.
+    pub fn set_crop(&mut self, index: usize, crop: Option<[f32; 4]>) {
+        if let Some(image) = self.request.images.get_mut(index) {
+            image.crop = crop.and_then(normalized_crop);
         }
     }
 
@@ -272,6 +613,11 @@ impl FurnitureWorkshopController {
 
     /// Builds a generator for the configured backend and address.
     pub fn generator(&self) -> Result<Box<dyn AssetGenerator>, WorkshopError> {
+        if self.backend == BackendKind::NativeHunyuan3d {
+            return Ok(Box::new(sh3d_workshop::hunyuan::FullHunyuan3d::new(
+                self.full_runtime(),
+            )));
+        }
         let config = BackendConfig::from_url(self.server_url.trim())
             .map_err(|error| WorkshopError::InvalidServer(error.to_string()))?;
         Ok(self.backend.generator(config))
@@ -281,21 +627,47 @@ impl FurnitureWorkshopController {
 
     #[must_use]
     pub fn models_installed(&self) -> bool {
-        self.runtime.models_ready()
+        if self.backend == BackendKind::NativeTrellis2 {
+            self.native_runtime.ready()
+        } else if self.backend == BackendKind::NativeHunyuan3d {
+            self.full_runtime().ready()
+        } else {
+            self.runtime.models_ready()
+        }
+    }
+
+    fn full_runtime(&self) -> sh3d_workshop::hunyuan::HunyuanRuntime {
+        sh3d_workshop::hunyuan::HunyuanRuntime::at_root(self.runtime.root())
     }
 
     #[must_use]
     pub fn runtime_root(&self) -> &Path {
-        self.runtime.root()
+        if self.backend == BackendKind::NativeTrellis2 {
+            &self.native_runtime.root
+        } else {
+            self.runtime.root()
+        }
     }
 
     pub fn install_models(&mut self) {
         if self.models_installed() || self.installer.is_some() {
             return;
         }
-        self.installer = Some(RuntimeInstaller::start(self.runtime.clone()));
+        self.installer = Some(if self.backend == BackendKind::NativeTrellis2 {
+            RuntimeInstaller::start_trellis(self.native_runtime.clone())
+        } else if self.backend == BackendKind::NativeHunyuan3d {
+            RuntimeInstaller::start_full_hunyuan(self.runtime.clone())
+        } else {
+            RuntimeInstaller::start(self.runtime.clone())
+        });
         self.error = None;
+        self.runtime_failure = None;
+        self.last_install_message = None;
         self.status = "Downloading the local inference runtime…".to_owned();
+        self.log(
+            ActivityKind::Info,
+            format!("Started installing {}.", self.backend.label()),
+        );
     }
 
     #[must_use]
@@ -315,16 +687,31 @@ impl FurnitureWorkshopController {
             return false;
         };
         self.status = state.message();
+        if self.last_install_message.as_deref() != Some(self.status.as_str()) {
+            self.last_install_message = Some(self.status.clone());
+            if !matches!(state, RuntimeInstallState::Failed(_)) {
+                self.log(ActivityKind::Info, self.status.clone());
+            }
+        }
         match &state {
             RuntimeInstallState::Ready => {
                 self.installer = None;
                 self.error = None;
+                self.runtime_failure = None;
+                self.log(
+                    ActivityKind::Success,
+                    format!("{} installed.", self.backend.label()),
+                );
                 if let Err(error) = self.start_server() {
-                    self.error = Some(error.to_string());
+                    self.runtime_failure = Some(error.to_string());
+                    self.report_error(error.to_string());
                 }
                 return true;
             }
-            RuntimeInstallState::Failed(error) => self.error = Some(error.clone()),
+            RuntimeInstallState::Failed(error) => {
+                self.runtime_failure = Some(error.clone());
+                self.report_error(state.message());
+            }
             _ => {}
         }
         if state.is_finished() {
@@ -371,6 +758,12 @@ impl FurnitureWorkshopController {
 
     #[must_use]
     pub fn server_state(&self) -> Option<ServerState> {
+        if self.backend.is_native() && self.native_ready {
+            return Some(ServerState::Ready(format!(
+                "{}; GPU released when idle",
+                self.backend.label()
+            )));
+        }
         self.server.as_ref().map(ManagedServer::state)
     }
 
@@ -394,6 +787,24 @@ impl FurnitureWorkshopController {
 
     /// Launches the configured model server and waits for it to answer.
     pub fn start_server(&mut self) -> Result<(), WorkshopError> {
+        if self.backend.is_native() {
+            if !self.models_installed() {
+                return Err(WorkshopError::ModelsNotInstalled);
+            }
+            let detail = self
+                .generator()?
+                .probe()
+                .map_err(|e| WorkshopError::ServerLaunch(e.to_string()))?;
+            self.native_ready = true;
+            self.status = detail;
+            self.error = None;
+            self.runtime_failure = None;
+            self.log(
+                ActivityKind::Success,
+                format!("{} is ready: {}", self.backend.label(), self.status),
+            );
+            return Ok(());
+        }
         if self
             .server_state()
             .is_some_and(|state| state.is_busy() || state.is_ready())
@@ -434,7 +845,10 @@ impl FurnitureWorkshopController {
         .map_err(WorkshopError::ServerLaunch)?;
         self.server = Some(server);
         self.error = None;
+        self.runtime_failure = None;
+        self.last_server_message = None;
         self.status = "Starting the model server…".to_owned();
+        self.log(ActivityKind::Info, "Starting the model server.");
         Ok(())
     }
 
@@ -443,17 +857,26 @@ impl FurnitureWorkshopController {
         if let Some(server) = self.server.take() {
             server.stop();
             self.status = "Model server stopped.".to_owned();
+            self.log(ActivityKind::Info, "Model server stopped.");
         }
     }
 
     /// Folds the supervised server's state into the status and error lines.
     pub fn poll_server(&mut self) -> bool {
+        if self.backend.is_native() {
+            return false;
+        }
         let Some(state) = self.server_state() else {
             return false;
         };
+        let message = state.message();
+        let changed = self.last_server_message.as_deref() != Some(message.as_str());
         match state {
             ServerState::Ready(_) => {
-                self.status = state.message();
+                self.status = message.clone();
+                if changed {
+                    self.log(ActivityKind::Success, message.clone());
+                }
             }
             ServerState::Starting => {
                 self.status = self
@@ -461,9 +884,13 @@ impl FurnitureWorkshopController {
                     .unwrap_or_else(|| state.message());
             }
             ServerState::Failed(_) | ServerState::Exited(_) => {
-                self.error = Some(state.message());
+                self.error = Some(message.clone());
+                if changed {
+                    self.log(ActivityKind::Error, message.clone());
+                }
             }
         }
+        self.last_server_message = Some(message);
         true
     }
 
@@ -502,8 +929,18 @@ impl FurnitureWorkshopController {
             GenerationError::NoImages => WorkshopError::UnreadablePhoto("no photo".to_owned()),
             other => WorkshopError::UnreadablePhoto(other.to_string()),
         })?;
+        if self.backend == BackendKind::NativeHunyuan3d {
+            sh3d_workshop::hunyuan::validate_views(&self.request)
+                .map_err(|e| WorkshopError::UnreadablePhoto(e.to_string()))?;
+        }
+        if self.needs_photo_preparation() {
+            return self.start_photo_preparation();
+        }
         let generator = self.generator()?;
-        let request = self.request.clone();
+        let mut request = self.request.clone();
+        if let Some(prepared) = self.prepared_photos() {
+            request.images = prepared.to_vec();
+        }
         let cancellation = Arc::new(AtomicBool::new(false));
         let worker_cancellation = Arc::clone(&cancellation);
         let (sender, receiver) = mpsc::channel();
@@ -528,12 +965,82 @@ impl FurnitureWorkshopController {
             .map_err(WorkshopError::Io)?;
 
         self.error = None;
+        self.generation_failure = None;
+        self.last_logged_stage = None;
         self.status = GenerationStage::Submitting.label().to_owned();
+        self.log(
+            ActivityKind::Info,
+            format!(
+                "Started generating a 3D model from {} photo(s) with {}.",
+                self.request.images.len(),
+                self.backend.label()
+            ),
+        );
         self.job = Some(GenerationJob {
             receiver,
             cancellation,
             progress: GenerationProgress::stage(GenerationStage::Submitting),
             started: Instant::now(),
+            kind: JobKind::Generation,
+        });
+        Ok(())
+    }
+
+    pub fn prepared_photos(&self) -> Option<&[SourceImage]> {
+        self.prepared_photos
+            .as_ref()
+            .filter(|(original, _)| {
+                self.request.remove_background && *original == self.request.images
+            })
+            .map(|(_, prepared)| prepared.as_slice())
+    }
+
+    pub fn needs_photo_preparation(&self) -> bool {
+        self.backend.is_native()
+            && self.request.remove_background
+            && self.prepared_photos().is_none()
+    }
+
+    fn start_photo_preparation(&mut self) -> Result<(), WorkshopError> {
+        let runtime = sh3d_workshop::native::NativeTrellis2::new(self.native_runtime.clone());
+        let full = sh3d_workshop::hunyuan::FullHunyuan3d::new(self.full_runtime());
+        let backend = self.backend;
+        let request = self.request.clone();
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let worker_cancellation = Arc::clone(&cancellation);
+        let (sender, receiver) = mpsc::channel();
+        thread::Builder::new()
+            .name("sh3d-workshop-cutouts".to_owned())
+            .spawn(move || {
+                let progress_sender = sender.clone();
+                let mut progress = |value| {
+                    let _ = progress_sender.send(WorkerEvent::Progress(value));
+                };
+                let cancelled = || worker_cancellation.load(Ordering::Acquire);
+                let result = if backend == BackendKind::NativeHunyuan3d {
+                    full.prepare_images(&request, &mut progress, &cancelled)
+                } else {
+                    runtime.prepare_images(&request, &mut progress, &cancelled)
+                };
+                let event = match result {
+                    Ok(prepared) => WorkerEvent::Prepared(request.images, prepared),
+                    Err(error) => WorkerEvent::Failed(error.to_string()),
+                };
+                let _ = sender.send(event);
+            })?;
+        self.error = None;
+        self.cutout_failure = None;
+        self.status = "Preparing photo cutouts for review.".to_owned();
+        self.log(
+            ActivityKind::Info,
+            "Removing the photo backgrounds so the cutouts can be reviewed.",
+        );
+        self.job = Some(GenerationJob {
+            receiver,
+            cancellation,
+            progress: GenerationProgress::stage(GenerationStage::Preparing),
+            started: Instant::now(),
+            kind: JobKind::Cutouts,
         });
         Ok(())
     }
@@ -542,7 +1049,14 @@ impl FurnitureWorkshopController {
         if let Some(job) = &self.job {
             job.cancel();
             self.status = "Cancelling…".to_owned();
+            self.log(ActivityKind::Warning, "Cancel requested.");
         }
+    }
+
+    /// What the running background job is producing, if one is running.
+    #[must_use]
+    pub fn job_kind(&self) -> Option<JobKind> {
+        self.job.as_ref().map(|job| job.kind)
     }
 
     /// Drains worker events. Returns true when the state changed.
@@ -552,12 +1066,18 @@ impl FurnitureWorkshopController {
         };
         let mut changed = false;
         let mut finished = None;
+        let mut prepared = None;
         let mut failure = None;
         loop {
             match job.receiver.try_recv() {
                 Ok(WorkerEvent::Progress(progress)) => {
                     job.progress = progress;
                     changed = true;
+                }
+                Ok(WorkerEvent::Prepared(original, cutouts)) => {
+                    prepared = Some((original, cutouts));
+                    changed = true;
+                    break;
                 }
                 Ok(WorkerEvent::Finished(generated)) => {
                     finished = Some(generated);
@@ -579,7 +1099,30 @@ impl FurnitureWorkshopController {
                 }
             }
         }
-        if let Some(generated) = finished {
+        let kind = job.kind;
+        let elapsed = job.started.elapsed();
+        let cancelled = job.cancellation.load(Ordering::Acquire);
+        let stage = job.progress.stage;
+        if prepared.is_none() && finished.is_none() && failure.is_none() && changed {
+            self.status = job.progress.message();
+            if self.last_logged_stage != Some(stage) {
+                self.last_logged_stage = Some(stage);
+                self.log(ActivityKind::Info, format!("{}…", stage.label()));
+            }
+            return true;
+        }
+        if let Some(prepared) = prepared {
+            self.job = None;
+            self.prepared_photos = Some(prepared);
+            self.status = "Check the cutouts. If any furniture part is missing, turn off background removal. Then generate the model.".to_owned();
+            self.log(
+                ActivityKind::Success,
+                format!(
+                    "Cutouts ready in {}. Review them before generating.",
+                    format_duration(elapsed)
+                ),
+            );
+        } else if let Some(generated) = finished {
             self.job = None;
             // A result is only accepted if it came from real inference. A
             // server that reports itself as a stub or mock is refused here as
@@ -591,21 +1134,37 @@ impl FurnitureWorkshopController {
                 .unwrap_or_else(|| generated.backend.clone());
             if describes_placeholder(&source) || describes_placeholder(&generated.backend) {
                 self.status = "Generation rejected.".to_owned();
-                self.error = Some(placeholder_refusal(&source));
+                let refusal = placeholder_refusal(&source);
+                self.generation_failure = Some(refusal.clone());
+                self.report_error(refusal);
             } else {
                 self.apply_generated(*generated);
             }
         } else if let Some(message) = failure {
             self.job = None;
-            self.status = "Generation stopped.".to_owned();
-            self.error = Some(message);
-        } else if changed {
-            self.status = job.progress.message();
+            if cancelled {
+                self.status = match kind {
+                    JobKind::Cutouts => "Cutout preparation cancelled.",
+                    JobKind::Generation => "Generation cancelled.",
+                }
+                .to_owned();
+                self.error = None;
+                self.log(ActivityKind::Warning, self.status.clone());
+            } else {
+                self.status = "Generation stopped.".to_owned();
+                match kind {
+                    JobKind::Cutouts => self.cutout_failure = Some(message.clone()),
+                    JobKind::Generation => self.generation_failure = Some(message.clone()),
+                }
+                self.report_error(message);
+            }
         }
         changed
     }
 
     fn apply_generated(&mut self, generated: sh3d_workshop::GeneratedAsset) {
+        self.generated_glb_bytes = generated.glb.len().max(generated.source_bytes);
+        self.original_glb = generated.glb;
         let mut asset = generated.asset;
         let mut notes = Vec::new();
         let source_triangles = asset.triangle_count();
@@ -615,6 +1174,10 @@ impl FurnitureWorkshopController {
                 "The generated mesh was reduced from {source_triangles} to {} triangles for catalog use.",
                 asset.triangle_count()
             ));
+        } else if source_triangles > self.request.face_budget as usize
+            && asset.has_textured_geometry()
+        {
+            notes.push(format!("Preserved all {source_triangles} textured triangles to keep the generated surface detail."));
         }
         let diagnostics = &generated.diagnostics;
         if diagnostics.dropped_images > 0 {
@@ -635,7 +1198,8 @@ impl FurnitureWorkshopController {
                 diagnostics.ignored_texture_channels.join(", ")
             ));
         }
-        if asset.referenced_textures().is_empty()
+        if !self.backend.is_native()
+            && asset.referenced_textures().is_empty()
             && let Some(source) = self.request.primary_image()
         {
             match source.projection_texture(self.request.texture_size) {
@@ -661,13 +1225,29 @@ impl FurnitureWorkshopController {
             textures: asset.textures.len(),
             notes,
         });
-        self.dimensions = asset.proportional_dimensions(DEFAULT_LARGEST_DIMENSION_CM);
+        if !self.use_measurements {
+            self.dimensions = asset.proportional_dimensions(DEFAULT_LARGEST_DIMENSION_CM);
+        }
         self.selected_material = 0;
         self.asset = Some(asset);
         self.preview_dirty = true;
         self.error = None;
+        self.generation_failure = None;
+        self.export_failure = None;
+        self.exported = None;
+        self.revision += 1;
         self.status =
             "Model ready. Set its size and materials, then add it to the catalog.".to_owned();
+        if let Some(summary) = &self.summary {
+            let message = format!(
+                "3D model created in {}: {} triangles, {} material(s), {} texture(s).",
+                format_duration(summary.elapsed),
+                summary.triangles,
+                summary.materials,
+                summary.textures
+            );
+            self.log(ActivityKind::Success, message);
+        }
     }
 
     // -- editing ---------------------------------------------------------
@@ -696,6 +1276,7 @@ impl FurnitureWorkshopController {
         {
             edit(material);
             self.preview_dirty = true;
+            self.revision += 1;
         }
     }
 
@@ -720,6 +1301,7 @@ impl FurnitureWorkshopController {
             Some(sh3d_workshop::WorkshopTexture::new(name, bytes)),
         );
         self.preview_dirty = true;
+        self.revision += 1;
         Ok(())
     }
 
@@ -727,6 +1309,7 @@ impl FurnitureWorkshopController {
         if let Some(asset) = self.asset.as_mut() {
             asset.set_material_texture(index, None);
             self.preview_dirty = true;
+            self.revision += 1;
         }
     }
 
@@ -747,6 +1330,8 @@ impl FurnitureWorkshopController {
             return;
         }
         let value = value.max(MIN_DIMENSION_CM);
+        self.preview_dirty = true;
+        self.revision += 1;
         let current = [
             self.dimensions.width,
             self.dimensions.depth,
@@ -776,6 +1361,8 @@ impl FurnitureWorkshopController {
 
     /// Restores the proportions the generator produced.
     pub fn reset_dimensions(&mut self) {
+        self.preview_dirty = true;
+        self.revision += 1;
         if let Some(asset) = &self.asset {
             let largest = self
                 .dimensions
@@ -802,7 +1389,10 @@ impl FurnitureWorkshopController {
         if let Some(asset) = &self.asset
             && (self.preview_dirty || self.preview_image.is_none())
         {
-            self.preview_image = Some(render_preview(asset, &self.preview));
+            self.preview_image = Some(render_preview(
+                &asset.with_dimensions(self.dimensions),
+                &self.preview,
+            ));
             self.preview_dirty = false;
         }
         self.preview_image.as_ref()
@@ -829,11 +1419,242 @@ impl FurnitureWorkshopController {
         }
     }
 
+    /// Resizes the rendered preview, re-rendering only when it changes.
+    pub fn set_preview_size(&mut self, width: u32, height: u32) {
+        let width = width.clamp(64, 2048);
+        let height = height.clamp(64, 2048);
+        if (self.preview.width, self.preview.height) != (width, height) {
+            self.preview.width = width;
+            self.preview.height = height;
+            self.preview_dirty = true;
+        }
+    }
+
+    /// Returns the camera to the default three-quarter view.
+    pub fn reset_view(&mut self) {
+        let defaults = PreviewOptions::default();
+        self.preview.yaw = defaults.yaw;
+        self.preview.pitch = defaults.pitch;
+        self.preview.zoom = defaults.zoom;
+        self.preview_dirty = true;
+    }
+
     // -- catalog hand-off ------------------------------------------------
+
+    /// The single Add to furniture operation. Return catalog content only after
+    /// its portable library has also been written successfully.
+    pub fn finish_with_library(
+        &self,
+        home_piece_id: impl Into<ObjectId>,
+        catalog_index: usize,
+    ) -> Result<(FurnitureImportResult, PathBuf), WorkshopError> {
+        let input = self.export_input()?;
+        export_furniture(&input, home_piece_id.into(), catalog_index, &mut |_| {})
+    }
+
+    /// Save a portable library as part of the single Add to furniture action.
+    pub fn save_furniture_library(&self) -> Result<PathBuf, WorkshopError> {
+        write_furniture_library(&self.export_input()?)
+    }
+
+    /// Snapshots everything an export needs so it can run on a worker.
+    fn export_input(&self) -> Result<ExportInput, WorkshopError> {
+        let asset = self.asset.as_ref().ok_or(WorkshopError::NoAsset)?;
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err(WorkshopError::MissingName);
+        }
+        Ok(ExportInput {
+            asset: asset.clone(),
+            name: name.to_owned(),
+            creator: self.creator.trim().to_owned(),
+            category: self.category.trim().to_owned(),
+            dimensions: self.dimensions,
+            generator: self.summary.as_ref().map(|summary| summary.backend.clone()),
+            glb: self.original_glb.clone(),
+            library_folder: self.library_folder(),
+        })
+    }
+
+    /// Where generated `.sh3f` libraries are written.
+    #[must_use]
+    pub fn library_folder(&self) -> PathBuf {
+        self.native_runtime.outputs().join("furniture")
+    }
 
     #[must_use]
     pub fn can_add_to_catalog(&self) -> bool {
-        self.asset.is_some() && !self.name.trim().is_empty() && self.job.is_none()
+        self.asset.is_some()
+            && !self.name.trim().is_empty()
+            && self.job.is_none()
+            && self.export_job.is_none()
+    }
+
+    #[must_use]
+    pub fn is_exporting(&self) -> bool {
+        self.export_job.is_some()
+    }
+
+    /// The running export's stage and how long it has been running.
+    #[must_use]
+    pub fn export_progress(&self) -> Option<(ExportStage, Duration)> {
+        self.export_job
+            .as_ref()
+            .map(|job| (job.stage, job.started.elapsed()))
+    }
+
+    /// The last successful export, if the current model has one.
+    #[must_use]
+    pub fn exported(&self) -> Option<&ExportRecord> {
+        self.exported.as_ref()
+    }
+
+    /// True when the model, its size, materials, name or category changed
+    /// after the last export, so the catalog copy no longer matches.
+    #[must_use]
+    pub fn export_is_stale(&self) -> bool {
+        self.exported.as_ref().is_some_and(|record| {
+            record.revision != self.revision
+                || record.name != self.name.trim()
+                || record.category != self.category.trim()
+        })
+    }
+
+    /// Size of the GLB the model produced, in bytes.
+    #[must_use]
+    pub fn generated_glb_bytes(&self) -> usize {
+        self.generated_glb_bytes
+    }
+
+    /// The original generated GLB, preserved unmodified.
+    #[must_use]
+    pub fn original_glb(&self) -> &[u8] {
+        &self.original_glb
+    }
+
+    /// Starts converting and packaging the model on a worker thread.
+    ///
+    /// Conversion renders an icon and compresses textures, which can take
+    /// several seconds, so the window stays responsive and reports each stage.
+    pub fn start_export(
+        &mut self,
+        home_piece_id: impl Into<ObjectId>,
+        catalog_index: usize,
+    ) -> Result<(), WorkshopError> {
+        if self.job.is_some() || self.export_job.is_some() {
+            return Err(WorkshopError::Busy);
+        }
+        let input = self.export_input()?;
+        let home_piece_id = home_piece_id.into();
+        let (sender, receiver) = mpsc::channel();
+        let name = input.name.clone();
+        let category = input.category.clone();
+        thread::Builder::new()
+            .name("sh3d-workshop-export".to_owned())
+            .spawn(move || {
+                let stage_sender = sender.clone();
+                let mut report = |stage| {
+                    let _ = stage_sender.send(ExportEvent::Stage(stage));
+                };
+                let result = export_furniture(&input, home_piece_id, catalog_index, &mut report)
+                    .map(Box::new)
+                    .map_err(|error| error.to_string());
+                let _ = sender.send(ExportEvent::Finished(result));
+            })?;
+        self.error = None;
+        self.export_failure = None;
+        self.status = ExportStage::Converting.label().to_owned();
+        self.log(
+            ActivityKind::Info,
+            format!("Started exporting {name} to the Furniture Catalog."),
+        );
+        self.export_job = Some(ExportJob {
+            receiver,
+            stage: ExportStage::Converting,
+            started: Instant::now(),
+            revision: self.revision,
+            name,
+            category,
+        });
+        Ok(())
+    }
+
+    /// Drains export events. Returns the packaged piece once it is ready for
+    /// the application to add; call [`Self::mark_imported`] afterwards.
+    pub fn poll_export(&mut self) -> Option<FurnitureImportResult> {
+        let job = self.export_job.as_mut()?;
+        let mut finished = None;
+        loop {
+            match job.receiver.try_recv() {
+                Ok(ExportEvent::Stage(stage)) => {
+                    job.stage = stage;
+                    self.status = stage.label().to_owned();
+                }
+                Ok(ExportEvent::Finished(result)) => {
+                    finished = Some(result);
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    finished = Some(Err("the export worker stopped unexpectedly".to_owned()));
+                    break;
+                }
+            }
+        }
+        let result = finished?;
+        match result {
+            Ok(finished) => {
+                let (result, library) = *finished;
+                job.stage = ExportStage::Importing;
+                let elapsed = job.started.elapsed();
+                let record = ExportRecord {
+                    library: library.clone(),
+                    name: job.name.clone(),
+                    category: job.category.clone(),
+                    elapsed,
+                    imported: false,
+                    revision: job.revision,
+                };
+                self.exported = Some(record);
+                self.status = ExportStage::Importing.label().to_owned();
+                self.log(
+                    ActivityKind::Success,
+                    format!("Converted to OBJ/MTL/PNG and wrote {}.", library.display()),
+                );
+                Some(result)
+            }
+            Err(message) => {
+                self.export_job = None;
+                self.export_failure = Some(message.clone());
+                self.status = "Export failed.".to_owned();
+                self.report_error(format!("Couldn't add the piece to furniture: {message}"));
+                None
+            }
+        }
+    }
+
+    /// Records whether the application accepted the exported piece.
+    pub fn mark_imported(&mut self, imported: bool) {
+        self.export_job = None;
+        let Some(record) = self.exported.as_mut() else {
+            return;
+        };
+        if imported {
+            record.imported = true;
+            let message = format!(
+                "{} added to the {} category of the Furniture Catalog.",
+                record.name, record.category
+            );
+            self.status = message.clone();
+            self.error = None;
+            self.log(ActivityKind::Success, message);
+        } else {
+            let message =
+                "The .sh3f library was written, but the catalog refused the piece.".to_owned();
+            self.export_failure = Some(message.clone());
+            self.status = "Import failed.".to_owned();
+            self.report_error(message);
+        }
     }
 
     /// Writes the asset as an OBJ bundle and produces a catalog entry.
@@ -846,54 +1667,435 @@ impl FurnitureWorkshopController {
         home_piece_id: impl Into<ObjectId>,
         catalog_index: usize,
     ) -> Result<FurnitureImportResult, WorkshopError> {
-        let asset = self.asset.as_ref().ok_or(WorkshopError::NoAsset)?;
-        let name = self.name.trim();
-        if name.is_empty() {
+        package_catalog_entry(&self.export_input()?, home_piece_id.into(), catalog_index)
+    }
+
+    // -- pipeline --------------------------------------------------------
+
+    /// Where every step of the pipeline stands right now.
+    #[must_use]
+    pub fn pipeline(&self) -> Vec<PipelineStatus> {
+        PipelineStep::ALL
+            .into_iter()
+            .map(|step| {
+                let (state, detail) = self.step_state(step);
+                PipelineStatus {
+                    step,
+                    state,
+                    detail,
+                }
+            })
+            .collect()
+    }
+
+    fn step_state(&self, step: PipelineStep) -> (StepState, String) {
+        match step {
+            PipelineStep::Runtime => self.runtime_step(),
+            PipelineStep::Photos => self.photos_step(),
+            PipelineStep::Cutouts => self.cutouts_step(),
+            PipelineStep::Model => self.model_step(),
+            PipelineStep::Library => self.library_step(),
+            PipelineStep::Catalog => self.catalog_step(),
+        }
+    }
+
+    fn runtime_step(&self) -> (StepState, String) {
+        if let Some(state) = self.installation_state() {
+            return (
+                StepState::Running {
+                    fraction: self.installation_progress(),
+                },
+                state.message(),
+            );
+        }
+        if let Some(failure) = &self.runtime_failure {
+            return (StepState::Failed, failure.clone());
+        }
+        if self.backend.is_native() {
+            if !self.models_installed() {
+                return (
+                    StepState::ActionNeeded,
+                    format!("{} isn't installed yet.", self.backend.label()),
+                );
+            }
+            if self
+                .job
+                .as_ref()
+                .is_some_and(|job| job.kind == JobKind::Generation)
+            {
+                return (
+                    StepState::Running { fraction: None },
+                    format!("{} is running on the GPU.", self.backend.label()),
+                );
+            }
+            return (
+                StepState::Done,
+                format!(
+                    "{} installed. The GPU is only used while generating.",
+                    self.backend.label()
+                ),
+            );
+        }
+        match self.server_state() {
+            Some(ServerState::Ready(_)) => (
+                StepState::Done,
+                format!("{} server is running.", self.backend.label()),
+            ),
+            Some(state @ ServerState::Starting) => (
+                StepState::Running { fraction: None },
+                self.server_status_message()
+                    .unwrap_or_else(|| state.message()),
+            ),
+            Some(state) => (StepState::Failed, state.message()),
+            None if self.models_installed() => (
+                StepState::ActionNeeded,
+                "Start the model server.".to_owned(),
+            ),
+            None => (
+                StepState::ActionNeeded,
+                format!("{} isn't installed yet.", self.backend.label()),
+            ),
+        }
+    }
+
+    fn photos_step(&self) -> (StepState, String) {
+        let count = self.request.images.len();
+        if let Some(issue) = self.photo_issue() {
+            return (StepState::ActionNeeded, issue);
+        }
+        let cropped = self
+            .request
+            .images
+            .iter()
+            .filter(|image| image.crop.is_some())
+            .count();
+        let mut detail = format!("{count} of {MAX_PHOTOS} photo(s)");
+        if cropped > 0 {
+            detail.push_str(&format!(", {cropped} cropped"));
+        }
+        detail.push('.');
+        (StepState::Done, detail)
+    }
+
+    fn cutouts_step(&self) -> (StepState, String) {
+        if !self.backend.is_native() {
+            return (
+                StepState::Skipped,
+                "The model server removes the background itself.".to_owned(),
+            );
+        }
+        if !self.request.remove_background {
+            return (
+                StepState::Skipped,
+                "Background removal is off; photos are used as they are.".to_owned(),
+            );
+        }
+        if let Some(job) = self.job.as_ref().filter(|job| job.kind == JobKind::Cutouts) {
+            return (
+                StepState::Running {
+                    fraction: job.progress.fraction(),
+                },
+                job.progress.message(),
+            );
+        }
+        if self.prepared_photos().is_some() {
+            return (
+                StepState::Done,
+                "Cutouts ready. Check that no furniture part is missing.".to_owned(),
+            );
+        }
+        if let Some(failure) = &self.cutout_failure {
+            return (StepState::Failed, failure.clone());
+        }
+        if self.photo_issue().is_some() {
+            return (StepState::Waiting, "Waiting for photos.".to_owned());
+        }
+        if self.prepared_photos.is_some() {
+            return (
+                StepState::Stale,
+                "Photos or crops changed. Prepare the cutouts again.".to_owned(),
+            );
+        }
+        (
+            StepState::ActionNeeded,
+            "Prepare cutouts to review the background removal.".to_owned(),
+        )
+    }
+
+    fn model_step(&self) -> (StepState, String) {
+        if let Some(job) = self
+            .job
+            .as_ref()
+            .filter(|job| job.kind == JobKind::Generation)
+        {
+            return (
+                StepState::Running {
+                    fraction: job.progress.fraction(),
+                },
+                format!(
+                    "{} · {}",
+                    job.progress.message(),
+                    format_duration(job.started.elapsed())
+                ),
+            );
+        }
+        if let (Some(_), Some(summary)) = (&self.asset, &self.summary) {
+            let mut detail = format!(
+                "{} triangles, {} texture(s)",
+                summary.triangles, summary.textures
+            );
+            if self.generated_glb_bytes > 0 {
+                detail.push_str(&format!(
+                    ", GLB {}",
+                    format_bytes(self.generated_glb_bytes as u64)
+                ));
+            }
+            detail.push_str(&format!(" · {}.", format_duration(summary.elapsed)));
+            return (StepState::Done, detail);
+        }
+        if let Some(failure) = &self.generation_failure {
+            return (StepState::Failed, failure.clone());
+        }
+        if self.photo_issue().is_some() || self.needs_photo_preparation() {
+            return (
+                StepState::Waiting,
+                "Waiting for photos and cutouts.".to_owned(),
+            );
+        }
+        (
+            StepState::ActionNeeded,
+            "Ready to generate the 3D model.".to_owned(),
+        )
+    }
+
+    fn library_step(&self) -> (StepState, String) {
+        if let Some((stage, elapsed)) = self.export_progress()
+            && stage != ExportStage::Importing
+        {
+            return (
+                StepState::Running { fraction: None },
+                format!("{} · {}", stage.label(), format_duration(elapsed)),
+            );
+        }
+        if let Some(record) = &self.exported {
+            let file = record
+                .library
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            if self.export_is_stale() {
+                return (
+                    StepState::Stale,
+                    format!("{file} was written before your latest edits."),
+                );
+            }
+            return (StepState::Done, format!("{file} written."));
+        }
+        if let Some(failure) = &self.export_failure {
+            return (StepState::Failed, failure.clone());
+        }
+        if self.asset.is_none() {
+            return (StepState::Waiting, "Waiting for the 3D model.".to_owned());
+        }
+        if self.name.trim().is_empty() {
+            return (StepState::ActionNeeded, "Name the piece.".to_owned());
+        }
+        (
+            StepState::ActionNeeded,
+            "Add to furniture converts the GLB and writes the .sh3f.".to_owned(),
+        )
+    }
+
+    fn catalog_step(&self) -> (StepState, String) {
+        if self
+            .export_progress()
+            .is_some_and(|(stage, _)| stage == ExportStage::Importing)
+        {
+            return (
+                StepState::Running { fraction: None },
+                ExportStage::Importing.label().to_owned(),
+            );
+        }
+        match &self.exported {
+            Some(record) if record.imported && self.export_is_stale() => (
+                StepState::Stale,
+                format!(
+                    "The catalog copy of {} predates your latest edits.",
+                    record.name
+                ),
+            ),
+            Some(record) if record.imported => (
+                StepState::Done,
+                format!("In the Furniture Catalog under {}.", record.category),
+            ),
+            _ if self.export_failure.is_some() && self.exported.is_some() => (
+                StepState::Failed,
+                self.export_failure.clone().unwrap_or_default(),
+            ),
+            _ => (
+                StepState::Waiting,
+                "Waiting for the .sh3f library.".to_owned(),
+            ),
+        }
+    }
+}
+
+/// Converts, packages and writes the portable library, reporting each stage.
+fn export_furniture(
+    input: &ExportInput,
+    home_piece_id: ObjectId,
+    catalog_index: usize,
+    report: &mut dyn FnMut(ExportStage),
+) -> Result<(FurnitureImportResult, PathBuf), WorkshopError> {
+    report(ExportStage::Converting);
+    let result = package_catalog_entry(input, home_piece_id, catalog_index)?;
+    report(ExportStage::WritingLibrary);
+    let path = write_furniture_library(input)?;
+    Ok((result, path))
+}
+
+/// Writes the asset as an OBJ bundle and runs it through the import wizard.
+fn package_catalog_entry(
+    input: &ExportInput,
+    home_piece_id: ObjectId,
+    catalog_index: usize,
+) -> Result<FurnitureImportResult, WorkshopError> {
+    let bundle = write_bundle(
+        &input.asset,
+        &BundleOptions {
+            name: input.name.clone(),
+            header: format!(
+                "Generated by the Sweet Home 3D Furniture Workshop using {}",
+                input.generator.as_deref().unwrap_or("a local model server")
+            ),
+            include_normals: true,
+        },
+    )
+    .map_err(|error| WorkshopError::Bundle(error.to_string()))?;
+
+    let staging = tempfile::Builder::new()
+        .prefix("sh3d-workshop-")
+        .tempdir()?;
+    for (file, bytes) in &bundle.files {
+        std::fs::write(staging.path().join(file), bytes)?;
+    }
+
+    let mut importer =
+        FurnitureImportController::new(FurnitureImportTarget::Catalog, input.category.as_str());
+    importer.load_model(staging.path().join(&bundle.model_name))?;
+    importer.name = input.name.clone();
+    importer.creator = input.creator.clone();
+    importer.add_to_catalog = true;
+    // All three dimensions are already resolved. Applying them while the
+    // importer's proportional lock is active changes earlier axes again.
+    importer.proportional = false;
+    // The generated mesh is normalized, so the declared centimeter box is
+    // what actually gives the piece its real-world size.
+    importer.set_width(input.dimensions.width);
+    importer.set_depth(input.dimensions.depth);
+    importer.set_height(input.dimensions.height);
+
+    // Advance through the wizard's model, rotation, and attribute steps.
+    while !importer.is_last_step() {
+        if !importer.go_next() {
             return Err(WorkshopError::MissingName);
         }
+    }
+    Ok(importer.finish(home_piece_id, catalog_index)?)
+}
 
-        let bundle = write_bundle(
-            asset,
-            &BundleOptions {
-                name: name.to_owned(),
-                header: format!(
-                    "Generated by the Sweet Home 3D Furniture Workshop using {}",
-                    self.summary
-                        .as_ref()
-                        .map_or("a local model server", |summary| summary.backend.as_str())
-                ),
-                include_normals: true,
-            },
-        )
-        .map_err(|error| WorkshopError::Bundle(error.to_string()))?;
-
-        let staging = tempfile::Builder::new()
-            .prefix("sh3d-workshop-")
-            .tempdir()?;
-        for (file, bytes) in &bundle.files {
-            std::fs::write(staging.path().join(file), bytes)?;
-        }
-
-        let mut importer =
-            FurnitureImportController::new(FurnitureImportTarget::Catalog, self.category.trim());
-        importer.load_model(staging.path().join(&bundle.model_name))?;
-        importer.name = name.to_owned();
-        importer.creator = self.creator.trim().to_owned();
-        importer.add_to_catalog = true;
-        importer.proportional = self.proportional;
-        // The generated mesh is normalized, so the declared centimeter box is
-        // what actually gives the piece its real-world size.
-        importer.set_width(self.dimensions.width);
-        importer.set_depth(self.dimensions.depth);
-        importer.set_height(self.dimensions.height);
-
-        // Advance through the wizard's model, rotation, and attribute steps.
-        while !importer.is_last_step() {
-            if !importer.go_next() {
-                return Err(WorkshopError::MissingName);
+/// Writes the portable `.sh3f` library holding OBJ/MTL/PNG and the source GLB.
+fn write_furniture_library(input: &ExportInput) -> Result<PathBuf, WorkshopError> {
+    let bytes = sh3d_workshop::library::furniture_library(
+        &input.asset,
+        &sh3d_workshop::library::LibraryMetadata {
+            name: &input.name,
+            category: &input.category,
+            creator: &input.creator,
+            dimensions: input.dimensions,
+            generator: input.generator.as_deref().unwrap_or("local model"),
+        },
+        &input.glb,
+    )
+    .map_err(|e| WorkshopError::Bundle(e.to_string()))?;
+    let folder = &input.library_folder;
+    std::fs::create_dir_all(folder)?;
+    let safe_name: String = input
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
             }
-        }
-        Ok(importer.finish(home_piece_id, catalog_index)?)
+        })
+        .take(80)
+        .collect();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let path = folder.join(format!("{safe_name}-{stamp}.sh3f"));
+    let mut temp = tempfile::NamedTempFile::new_in(folder)?;
+    use std::io::Write;
+    temp.write_all(&bytes)?;
+    temp.persist(&path).map_err(|e| e.error)?;
+    Ok(path)
+}
+
+/// Orders, clamps and validates a normalized crop. A crop covering the whole
+/// photo, or one too small to hold anything, is no crop at all.
+#[must_use]
+pub fn normalized_crop([left, top, right, bottom]: [f32; 4]) -> Option<[f32; 4]> {
+    const MIN_EXTENT: f32 = 0.01;
+    if ![left, top, right, bottom]
+        .iter()
+        .all(|value| value.is_finite())
+    {
+        return None;
+    }
+    let (left, right) = (
+        left.min(right).clamp(0.0, 1.0),
+        left.max(right).clamp(0.0, 1.0),
+    );
+    let (top, bottom) = (
+        top.min(bottom).clamp(0.0, 1.0),
+        top.max(bottom).clamp(0.0, 1.0),
+    );
+    if right - left < MIN_EXTENT || bottom - top < MIN_EXTENT {
+        return None;
+    }
+    let whole = left <= 0.001 && top <= 0.001 && right >= 0.999 && bottom >= 0.999;
+    (!whole).then_some([left, top, right, bottom])
+}
+
+/// A compact human duration such as `42 s` or `3 min 05 s`.
+#[must_use]
+pub fn format_duration(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else if seconds < 3600 {
+        format!("{} min {:02} s", seconds / 60, seconds % 60)
+    } else {
+        format!("{} h {:02} min", seconds / 3600, (seconds % 3600) / 60)
+    }
+}
+
+/// A compact human byte count such as `12.4 MB`.
+#[must_use]
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["bytes", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} bytes")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 
@@ -941,8 +2143,30 @@ mod tests {
     use super::*;
     use sh3d_workshop::testing::solid_png;
 
+    #[test]
+    fn reviewed_cutouts_are_invalidated_when_photos_or_crops_change() {
+        let mut controller = FurnitureWorkshopController::new("Workshop");
+        controller
+            .add_photo("chair.png", solid_png(8, 8, [160, 140, 120]))
+            .unwrap();
+        assert!(controller.needs_photo_preparation());
+        controller.prepared_photos = Some((
+            controller.request.images.clone(),
+            vec![SourceImage::new("chair.png", solid_png(8, 8, [0, 0, 0]))],
+        ));
+        assert!(!controller.needs_photo_preparation());
+        controller.request.images[0].crop = Some([0.0, 0.0, 0.8, 1.0]);
+        assert!(controller.needs_photo_preparation());
+        assert!(controller.prepared_photos().is_none());
+        controller.request.remove_background = false;
+        assert!(!controller.needs_photo_preparation());
+        assert!(controller.prepared_photos().is_none());
+    }
+
     fn controller_with_photo() -> FurnitureWorkshopController {
         let mut controller = FurnitureWorkshopController::new("Workshop");
+        // Legacy HTTP tests use a loopback server, never the installed GPU.
+        controller.set_backend(BackendKind::Hunyuan3d);
         controller
             .add_photo("oak_chair.png", solid_png(8, 8, [120, 90, 60]))
             .expect("photo accepted");
@@ -971,6 +2195,7 @@ mod tests {
         };
         asset.generate_missing_normals();
         sh3d_workshop::GeneratedAsset {
+            glb: Vec::new(),
             asset,
             diagnostics: sh3d_workshop::GltfDiagnostics::default(),
             backend: "TRELLIS.2 (trellis2cpp)".to_owned(),
@@ -978,6 +2203,81 @@ mod tests {
             elapsed: Duration::from_secs(42),
             source_bytes: 2048,
         }
+    }
+
+    #[test]
+    fn measured_size_survives_generation_and_catalog_packaging() {
+        let mut controller = controller_with_photo();
+        controller.use_measurements = true;
+        controller.dimensions = AssetDimensions {
+            width: 80.0,
+            depth: 66.0,
+            height: 270.0,
+        };
+        controller.apply_generated(generated_asset());
+        assert_eq!(
+            controller.dimensions,
+            AssetDimensions {
+                width: 80.0,
+                depth: 66.0,
+                height: 270.0
+            }
+        );
+        let result = controller.finish("measured-cabinet", 12).expect("packaged");
+        assert_eq!(result.catalog_item.as_ref().unwrap().width, 80.0);
+        assert_eq!(result.catalog_item.as_ref().unwrap().depth, 66.0);
+        assert_eq!(result.catalog_item.as_ref().unwrap().height, 270.0);
+    }
+
+    #[test]
+    #[ignore = "requires SH3D_WORKSHOP_TEST_GLB pointing to a real local generation"]
+    fn real_generated_asset_completes_the_add_to_furniture_operation() {
+        let input = std::env::var_os("SH3D_WORKSHOP_TEST_GLB").expect("generated GLB path");
+        let glb = std::fs::read(input).expect("generated model");
+        let decoded =
+            sh3d_workshop::decode_gltf(&glb, &sh3d_workshop::GltfLimits::default()).unwrap();
+        assert!(!decoded.asset.referenced_textures().is_empty());
+        let folder = tempfile::tempdir().unwrap();
+        let mut controller = FurnitureWorkshopController::new("Workshop");
+        controller.native_runtime.root = folder.path().to_path_buf();
+        controller.use_measurements = true;
+        controller.dimensions = AssetDimensions {
+            width: 80.0,
+            depth: 66.0,
+            height: 270.0,
+        };
+        controller.name = "Display cabinet".to_owned();
+        controller.apply_generated(sh3d_workshop::GeneratedAsset {
+            source_bytes: glb.len(),
+            glb,
+            asset: decoded.asset,
+            diagnostics: decoded.diagnostics,
+            generator: decoded.generator,
+            backend: "local full model".to_owned(),
+            elapsed: Duration::ZERO,
+        });
+        let (result, library) = controller
+            .finish_with_library("verified-cabinet", 8)
+            .unwrap();
+        let item = result.catalog_item.unwrap();
+        assert_eq!((item.width, item.depth, item.height), (80.0, 66.0, 270.0));
+        assert!(result.home_piece.is_none());
+        assert!(result.contents.iter().all(|c| c.backing_path().is_file()));
+        let catalog =
+            sh3d_catalog::load_furniture_library(&library, &sh3d_catalog::CatalogLocale::en_us())
+                .unwrap();
+        assert_eq!(catalog.items.len(), 1);
+        assert_eq!(
+            (
+                catalog.items[0].width,
+                catalog.items[0].depth,
+                catalog.items[0].height
+            ),
+            (80.0, 66.0, 270.0)
+        );
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(library).unwrap()).unwrap();
+        assert!(zip.by_name("source/model.glb").is_ok());
+        assert!((0..zip.len()).any(|i| zip.by_index(i).unwrap().name().ends_with(".png")));
     }
 
     #[test]
@@ -1005,23 +2305,38 @@ mod tests {
     }
 
     #[test]
-    fn one_photo_creates_one_asset() {
+    fn multiple_views_select_the_full_trained_model_with_a_five_photo_limit() {
         let mut controller = FurnitureWorkshopController::new("Workshop");
-        controller
-            .add_photo("photo-0.png", solid_png(2, 2, [0, 0, 0]))
-            .expect("accepted");
+        for index in 0..MAX_PHOTOS {
+            controller
+                .add_photo(format!("view-{index}.png"), solid_png(2, 2, [0, 0, 0]))
+                .expect("accepted");
+        }
+        assert_eq!(controller.backend, BackendKind::NativeHunyuan3d);
+        assert_eq!(controller.photos()[0].view, sh3d_workshop::ViewRole::Front);
+        assert_eq!(
+            controller.photos()[1].view,
+            sh3d_workshop::ViewRole::Reference
+        );
+        assert_eq!(
+            (
+                controller.request.geometry_steps,
+                controller.request.texture_steps
+            ),
+            (50, 30)
+        );
         assert!(matches!(
             controller.add_photo("extra.png", solid_png(2, 2, [0, 0, 0])),
             Err(WorkshopError::TooManyPhotos)
         ));
         controller.remove_photo(0);
-        assert!(controller.photos().is_empty());
+        assert_eq!(controller.photos().len(), MAX_PHOTOS - 1);
     }
 
     #[test]
     fn switching_backends_moves_an_untouched_address_but_keeps_a_custom_one() {
         let mut controller = FurnitureWorkshopController::new("Workshop");
-        assert_eq!(controller.backend, BackendKind::Hunyuan3d);
+        assert_eq!(controller.backend, BackendKind::NativeTrellis2);
 
         controller.set_backend(BackendKind::Trellis2);
         assert_eq!(controller.server_url, BackendKind::Trellis2.default_url());
@@ -1195,6 +2510,148 @@ mod tests {
         assert!(names.iter().any(|name| name.ends_with(".mtl")));
     }
 
+    fn step(controller: &FurnitureWorkshopController, step: PipelineStep) -> StepState {
+        controller
+            .pipeline()
+            .into_iter()
+            .find(|status| status.step == step)
+            .expect("every step is reported")
+            .state
+    }
+
+    #[test]
+    fn crops_are_ordered_clamped_and_dropped_when_meaningless() {
+        assert_eq!(
+            normalized_crop([0.8, 0.9, 0.2, 0.1]),
+            Some([0.2, 0.1, 0.8, 0.9])
+        );
+        assert_eq!(
+            normalized_crop([-0.5, 0.2, 0.5, 1.5]),
+            Some([0.0, 0.2, 0.5, 1.0])
+        );
+        assert_eq!(normalized_crop([0.0, 0.0, 1.0, 1.0]), None);
+        assert_eq!(normalized_crop([0.3, 0.3, 0.3, 0.8]), None);
+        assert_eq!(normalized_crop([f32::NAN, 0.0, 0.5, 0.5]), None);
+
+        let mut controller = controller_with_photo();
+        controller.set_crop(0, Some([0.6, 0.6, 0.1, 0.1]));
+        assert_eq!(controller.photos()[0].crop, Some([0.1, 0.1, 0.6, 0.6]));
+        controller.set_crop(0, Some([0.0, 0.0, 1.0, 1.0]));
+        assert_eq!(controller.photos()[0].crop, None);
+        controller.set_crop(7, Some([0.1, 0.1, 0.6, 0.6]));
+    }
+
+    #[test]
+    fn the_pipeline_moves_from_photos_to_a_model_awaiting_export() {
+        let mut controller = FurnitureWorkshopController::new("Workshop");
+        controller.set_backend(BackendKind::Hunyuan3d);
+        assert_eq!(
+            step(&controller, PipelineStep::Photos),
+            StepState::ActionNeeded
+        );
+        assert_eq!(step(&controller, PipelineStep::Library), StepState::Waiting);
+        assert_eq!(step(&controller, PipelineStep::Catalog), StepState::Waiting);
+
+        controller
+            .add_photo("oak_chair.png", solid_png(8, 8, [120, 90, 60]))
+            .expect("photo accepted");
+        assert_eq!(step(&controller, PipelineStep::Photos), StepState::Done);
+
+        controller.apply_generated(generated_asset());
+        assert_eq!(step(&controller, PipelineStep::Model), StepState::Done);
+        controller.name.clear();
+        assert_eq!(
+            step(&controller, PipelineStep::Library),
+            StepState::ActionNeeded
+        );
+        assert!(!controller.can_add_to_catalog());
+        controller.name = "Oak chair".to_owned();
+        assert!(controller.can_add_to_catalog());
+    }
+
+    fn finish_export(controller: &mut FurnitureWorkshopController) -> FurnitureImportResult {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(result) = controller.poll_export() {
+                return result;
+            }
+            assert!(controller.error.is_none(), "{:?}", controller.error);
+            assert!(Instant::now() < deadline, "the export never finished");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn exporting_runs_in_the_background_and_reports_each_step() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let mut controller = controller_with_photo();
+        controller.native_runtime.root = folder.path().to_path_buf();
+        controller.apply_generated(generated_asset());
+        controller.name = "Oak chair".to_owned();
+
+        controller
+            .start_export("piece-9", 4)
+            .expect("export started");
+        assert!(controller.is_exporting());
+        assert!(!controller.can_add_to_catalog(), "one export at a time");
+        assert!(matches!(
+            controller.start_export("piece-10", 5),
+            Err(WorkshopError::Busy)
+        ));
+        assert!(step(&controller, PipelineStep::Library).is_running());
+
+        let result = finish_export(&mut controller);
+        assert_eq!(result.catalog_item.as_ref().expect("catalog item").index, 4);
+        assert!(step(&controller, PipelineStep::Catalog).is_running());
+        let library = controller
+            .exported()
+            .expect("export record")
+            .library
+            .clone();
+        assert!(library.starts_with(controller.library_folder()));
+        assert!(library.is_file(), "{} was written", library.display());
+        assert_eq!(step(&controller, PipelineStep::Library), StepState::Done);
+
+        controller.mark_imported(true);
+        assert!(!controller.is_exporting());
+        assert!(controller.exported().expect("record").imported);
+        assert_eq!(step(&controller, PipelineStep::Catalog), StepState::Done);
+        assert!(!controller.export_is_stale());
+
+        controller.set_height(120.0);
+        assert!(controller.export_is_stale());
+        assert_eq!(step(&controller, PipelineStep::Library), StepState::Stale);
+        assert_eq!(step(&controller, PipelineStep::Catalog), StepState::Stale);
+        assert!(
+            controller.can_add_to_catalog(),
+            "an updated copy can be added"
+        );
+    }
+
+    #[test]
+    fn a_refused_import_is_reported_as_a_failed_catalog_step() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let mut controller = controller_with_photo();
+        controller.native_runtime.root = folder.path().to_path_buf();
+        controller.apply_generated(generated_asset());
+        controller.name = "Oak chair".to_owned();
+        controller
+            .start_export("piece-9", 4)
+            .expect("export started");
+        let _ = finish_export(&mut controller);
+
+        controller.mark_imported(false);
+        assert!(!controller.is_exporting());
+        assert_eq!(step(&controller, PipelineStep::Catalog), StepState::Failed);
+        assert!(controller.error.is_some());
+        assert!(
+            controller
+                .activity()
+                .iter()
+                .any(|entry| entry.kind == ActivityKind::Error)
+        );
+    }
+
     #[test]
     fn finishing_is_refused_without_a_model_or_a_name() {
         let controller = FurnitureWorkshopController::new("Workshop");
@@ -1323,6 +2780,9 @@ mod tests {
     #[test]
     fn starting_a_server_needs_models_and_a_valid_address() {
         let mut controller = FurnitureWorkshopController::new("Workshop");
+        controller.set_backend(BackendKind::Hunyuan3d);
+        let folder = tempfile::tempdir().expect("uninstalled runtime");
+        controller.runtime = WorkshopRuntime::at_root(folder.path());
         controller.server_url = "https://example.com".to_owned();
         controller.launch.program = "server".to_owned();
         assert!(matches!(
@@ -1341,6 +2801,7 @@ mod tests {
     #[test]
     fn a_server_that_fails_to_start_surfaces_its_error_and_is_not_managed() {
         let mut controller = FurnitureWorkshopController::new("Workshop");
+        controller.set_backend(BackendKind::Hunyuan3d);
         let folder = tempfile::tempdir().expect("temp dir");
         controller.runtime = WorkshopRuntime::at_root(folder.path());
         std::fs::create_dir_all(controller.runtime.python().parent().unwrap()).expect("python dir");

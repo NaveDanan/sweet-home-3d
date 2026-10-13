@@ -1,7 +1,13 @@
 #include "Sh3dSceneActor.h"
 #include "Sh3dRuntimeTexture.h"
+#include "Sh3dCinematicCapture.h"
 #include "Sh3dFrameCapture.h"
+#include "Sh3dPrintCapture.h"
 #include "Sh3dViewportQuality.h"
+#include "Sh3dGameViewportClient.h"
+#include "Sh3dRuntimeLumenCards.h"
+#include "Sh3dImportedMeshWinding.h"
+#include "Sh3dSurroundingsVegetation.h"
 #include "Slate/SceneViewport.h"
 
 #include "Sh3dViewerPlayerController.h"
@@ -21,6 +27,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
@@ -155,6 +162,75 @@ uint32 ReadPackedUInt32(const TArray<uint8>& Bytes, int64 Offset)
     return Value;
 }
 
+/// Tangent frame for one triangle, derived from its UV parameterisation so
+/// tangent-space normal and height maps shade with real depth. Runtime
+/// meshes built with bFastBuild copy the tangent attributes verbatim, so
+/// leaving them at zero collapses every normal map to a flat surface.
+struct FSh3dTriangleTangent
+{
+    FVector3f Tangent = FVector3f::ZeroVector;
+    FVector3f Bitangent = FVector3f::ZeroVector;
+    bool bValid = false;
+};
+
+FSh3dTriangleTangent ComputeTriangleTangent(
+    const FVector3f& P0,
+    const FVector3f& P1,
+    const FVector3f& P2,
+    const FVector2f& UV0,
+    const FVector2f& UV1,
+    const FVector2f& UV2)
+{
+    FSh3dTriangleTangent Result;
+    const FVector3f Edge1 = P1 - P0;
+    const FVector3f Edge2 = P2 - P0;
+    const FVector2f DeltaUV1 = UV1 - UV0;
+    const FVector2f DeltaUV2 = UV2 - UV0;
+    const float Determinant = DeltaUV1.X * DeltaUV2.Y - DeltaUV2.X * DeltaUV1.Y;
+    if (!FMath::IsFinite(Determinant) || FMath::Abs(Determinant) < 1.0e-12f)
+    {
+        return Result;
+    }
+    const float InverseDeterminant = 1.0f / Determinant;
+    Result.Tangent = (Edge1 * DeltaUV2.Y - Edge2 * DeltaUV1.Y) * InverseDeterminant;
+    Result.Bitangent = (Edge2 * DeltaUV1.X - Edge1 * DeltaUV2.X) * InverseDeterminant;
+    Result.bValid = Result.Tangent.ContainsNaN() == false
+        && Result.Bitangent.ContainsNaN() == false
+        && Result.Tangent.SizeSquared() > 1.0e-12f;
+    return Result;
+}
+
+/// Orthonormalises a triangle tangent against a vertex normal. Falls back to
+/// an arbitrary perpendicular axis when the UVs are degenerate so the frame
+/// always stays well formed.
+void OrthonormalTangentFrame(
+    const FSh3dTriangleTangent& Triangle,
+    const FVector3f& Normal,
+    FVector3f& OutTangent,
+    float& OutBinormalSign)
+{
+    FVector3f UnitNormal = Normal.GetSafeNormal();
+    if (UnitNormal.IsNearlyZero())
+    {
+        UnitNormal = FVector3f::UpVector;
+    }
+    FVector3f Tangent = Triangle.bValid
+        ? Triangle.Tangent - UnitNormal * FVector3f::DotProduct(UnitNormal, Triangle.Tangent)
+        : FVector3f::ZeroVector;
+    if (Tangent.SizeSquared() < 1.0e-10f)
+    {
+        const FVector3f Axis = FMath::Abs(UnitNormal.Z) < 0.9f ? FVector3f::UpVector : FVector3f::ForwardVector;
+        Tangent = FVector3f::CrossProduct(Axis, UnitNormal);
+    }
+    Tangent.Normalize();
+    const FVector3f Bitangent = FVector3f::CrossProduct(UnitNormal, Tangent);
+    const float Handedness = Triangle.bValid
+        ? FVector3f::DotProduct(Bitangent, Triangle.Bitangent)
+        : 1.0f;
+    OutTangent = Tangent;
+    OutBinormalSign = Handedness < 0.0f ? -1.0f : 1.0f;
+}
+
 bool ReadMaterialFamily(
     const TSharedPtr<FJsonObject>& Section,
     FSh3dMaterialShaderFamily& OutFamily)
@@ -163,9 +239,15 @@ bool ReadMaterialFamily(
     const TSharedPtr<FJsonObject> LegacyMaterial = OptionalObjectField(Section, TEXT("material"));
     const TSharedPtr<FJsonObject> Source = Family.IsValid() ? Family : LegacyMaterial;
     FString AlphaMode;
+    OutFamily.bThinTranslucent = false;
     if (!Source.IsValid()
         || !Source->TryGetStringField(TEXT("alpha_mode"), AlphaMode)
         || !Source->TryGetBoolField(TEXT("two_sided"), OutFamily.bTwoSided))
+    {
+        return false;
+    }
+    if (Source->HasField(TEXT("thin_translucent"))
+        && !Source->TryGetBoolField(TEXT("thin_translucent"), OutFamily.bThinTranslucent))
     {
         return false;
     }
@@ -187,7 +269,11 @@ bool ReadMaterialFamily(
     }
     OutFamily.bCastsShadow = OutFamily.AlphaMode != ESh3dMaterialAlphaMode::Translucent;
     Source->TryGetBoolField(TEXT("casts_shadow"), OutFamily.bCastsShadow);
-    return true;
+    if (OutFamily.bThinTranslucent
+        && OutFamily.AlphaMode != ESh3dMaterialAlphaMode::Translucent) return false;
+    if (Family.IsValid()) return Sh3dMaterialRuntime::ParseOpticalFamily(*Source, OutFamily);
+    FSh3dMaterialState State;
+    return Sh3dMaterialRuntime::ParseOpticalCompatibility(*Source, OutFamily, State);
 }
 }
 
@@ -195,6 +281,10 @@ ASh3dSceneActor::ASh3dSceneActor()
 {
     PrimaryActorTick.bCanEverTick = true;
     SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
+    // This actor is a fixed world origin. Static environment meshes must have
+    // a static parent; movable furniture, lights and staging roots may still
+    // attach beneath it and update their own transforms.
+    SceneRoot->SetMobility(EComponentMobility::Static);
     RootComponent = SceneRoot;
 }
 
@@ -204,6 +294,8 @@ void ASh3dSceneActor::BeginPlay()
     FParse::Value(FCommandLine::Get(), TEXT("Sh3dSession="), SessionDirectory);
     SessionDirectory.TrimQuotesInline();
     FrameCapture = MakeShared<FSh3dFrameCapture>(SessionDirectory);
+    PrintCapture = MakeShared<FSh3dPrintCapture>(SessionDirectory);
+    CinematicCapture = MakeShared<FSh3dCinematicCapture>(SessionDirectory);
     constexpr uint64 MaximumAssetCacheBytes = 4ull * 1024ull * 1024ull * 1024ull;
     const uint64 DedicatedVideoMemory = GRHIGlobals.GpuInfo.DedicatedVideoMemory;
     AssetCacheBudgetBytes = DedicatedVideoMemory > 0
@@ -269,7 +361,16 @@ void ASh3dSceneActor::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     const double Now = FPlatformTime::Seconds();
-    FrameCapture->Tick(LoadedSceneSequence >= 0 && LoadedCameraSequence >= 0 && QualityMode == TEXT("Settled"));
+    const bool bSceneReady = LoadedSceneSequence >= 0 && LoadedCameraSequence >= 0;
+    FrameCapture->Tick(bSceneReady);
+    PrintCapture->Tick(
+        Now,
+        bSceneReady && !bRenderingSuspended && !CinematicCapture->IsActive(),
+        QualityMode != TEXT("Interactive"));
+    CinematicCapture->Tick(Now, GetWorld(), bSceneReady);
+    SetCinematicPresentation(CinematicCapture->IsActive());
+    if (SkySystem) SkySystem->Advance(DeltaSeconds, CinematicCapture->IsActive());
+    SetPrintPresentation(PrintCapture->IsPresenting() || bCinematicPresentation);
     if (StatusPublisher.IsValid() && Now >= NextRendererHeartbeatTime)
     {
         NextRendererHeartbeatTime = Now + 0.2;
@@ -309,7 +410,9 @@ void ASh3dSceneActor::Tick(float DeltaSeconds)
     {
         PendingCameraState = MoveTemp(CameraUpdate);
     }
-    if (PendingCameraState.IsSet() && ApplyLiveCameraState(PendingCameraState.GetValue()))
+    if (PendingCameraState.IsSet()
+        && !CinematicCapture->IsActive()
+        && ApplyLiveCameraState(PendingCameraState.GetValue()))
     {
         PendingCameraState.Reset();
         PublishRendererStatus();
@@ -479,11 +582,30 @@ void ASh3dSceneActor::ConfigurePerformanceProfile()
     RequestedQuality.TrimQuotesInline();
     const bool bCinematic = RequestedQuality.Equals(TEXT("Cinematic"), ESearchCase::IgnoreCase);
     const bool bBalanced = RequestedQuality.Equals(TEXT("Balanced"), ESearchCase::IgnoreCase);
+    const bool bHardwareLighting = IsRayTracingEnabled();
+    bRuntimeLumenCardsEnabled = !FParse::Param(
+        FCommandLine::Get(), TEXT("Sh3dDisableRuntimeLumenCards"));
+    bUseBoundsRuntimeLumenCards = FParse::Param(
+        FCommandLine::Get(), TEXT("Sh3dUseBoundsRuntimeLumenCards"));
+    bLegacyOpticalGlass = FParse::Param(
+        FCommandLine::Get(), TEXT("Sh3dLegacyOpticalGlass"));
+    bLegacyDirectionalFill = FParse::Param(
+        FCommandLine::Get(), TEXT("Sh3dLegacyDirectionalFill"));
+    bPhysicalDaylight = FParse::Param(
+        FCommandLine::Get(), TEXT("Sh3dPhysicalDaylight"));
+    ConfigureRayTranslucentShadowTrial();
+    ConfigureSolidOpticsTrial();
+    ConfigurePhysicalNormalTrial();
+    ConfigureLinearSunColorTrial();
+    if (bPhysicalDaylight)
+    {
+        SetConsoleVariable(TEXT("r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange"), 1);
+    }
     QualityMode = bCinematic ? TEXT("Cinematic") : bBalanced ? TEXT("Balanced") : TEXT("Interactive");
 
     bVolumetricEffectsEnabled = bCinematic;
-    bEnvironmentShadowsEnabled = bBalanced || bCinematic;
-    bPointLightShadowsEnabled = bCinematic;
+    bEnvironmentShadowsEnabled = bHardwareLighting || bBalanced || bCinematic;
+    bPointLightShadowsEnabled = bCinematic || IsRayTracingEnabled();
     RenderScreenPercentage = bCinematic || bBalanced ? 100.0f : 85.0f;
     float RequestedScreenPercentage = 0.0f;
     if (FParse::Value(
@@ -495,7 +617,7 @@ void ASh3dSceneActor::ConfigurePerformanceProfile()
     }
     SetConsoleVariable(TEXT("r.Nanite"), 1);
     SetConsoleVariable(TEXT("r.ScreenPercentage"), RenderScreenPercentage);
-    SetConsoleVariable(TEXT("r.AntiAliasingMethod"), bCinematic ? 4 : 2);
+    SetConsoleVariable(TEXT("r.AntiAliasingMethod"), bCinematic || IsRayTracingEnabled() ? 4 : 2);
     SetConsoleVariable(TEXT("r.DynamicRes.OperationMode"), bCinematic ? 0 : 1);
     SetConsoleVariable(TEXT("r.DynamicRes.FrameTimeBudget"), 16.67f);
     SetConsoleVariable(TEXT("r.DynamicRes.MinScreenPercentage"), 65.0f);
@@ -507,13 +629,16 @@ void ASh3dSceneActor::ConfigurePerformanceProfile()
     SetConsoleVariable(TEXT("r.OneFrameThreadLag"), 0);
     SetConsoleVariable(TEXT("r.VolumetricFog"), bVolumetricEffectsEnabled ? 1 : 0);
     SetConsoleVariable(TEXT("r.VolumetricCloud"), bVolumetricEffectsEnabled ? 1 : 0);
-    SetConsoleVariable(TEXT("r.Shadow.Virtual.Enable"), bBalanced || bCinematic ? 1 : 0);
-    SetConsoleVariable(TEXT("r.ContactShadows"), bCinematic ? 1 : 0);
+    SetConsoleVariable(TEXT("r.RayTracing.Shadows"), bHardwareLighting ? 1 : 0);
+    SetConsoleVariable(TEXT("r.Shadow.Virtual.Enable"), !bHardwareLighting && (bBalanced || bCinematic) ? 1 : 0);
+    SetConsoleVariable(TEXT("r.ContactShadows"), bHardwareLighting || bCinematic ? 1 : 0);
     SetConsoleVariable(TEXT("r.MegaLights.EnableForProject"), 1);
-    SetConsoleVariable(TEXT("r.MegaLights.Allowed"), bCinematic ? 1 : 0);
-    SetConsoleVariable(TEXT("r.MegaLights.HardwareRayTracing"), bCinematic ? 1 : 0);
+    // MegaLights changes translucent glazing in this runtime scene. The
+    // validated light path uses ordinary ray-traced shadows in every state.
+    SetConsoleVariable(TEXT("r.MegaLights.Allowed"), 0);
+    SetConsoleVariable(TEXT("r.MegaLights.HardwareRayTracing"), 0);
 
-    if (bCinematic)
+    if (IsRayTracingEnabled())
     {
         SetConsoleVariable(TEXT("r.RayTracing.ForceAllRayTracingEffects"), -1);
         SetConsoleVariable(TEXT("r.DynamicGlobalIlluminationMethod"), 1);
@@ -553,25 +678,20 @@ bool ASh3dSceneActor::IsHardwareRayTracingActive() const
 
 void ASh3dSceneActor::ConfigureLumenForRuntimeGeometry()
 {
-    // The house is rebuilt every time Sweet Home 3D edits the plan, so its
-    // meshes come from UStaticMesh::BuildFromMeshDescriptions. That runtime
-    // path cannot produce mesh distance fields, and Lumen derives its surface
-    // cache cards from those distance fields. Every Lumen ray therefore
-    // resolves against an empty surface cache and returns black: direct
-    // sunlight still lands on the surfaces it hits, but no light ever bounces,
-    // so rooms the sun does not reach directly (every interior) stay unlit.
-    //
-    // The project asked for r.Lumen.HardwareRayTracing.LightingMode=2, but 2 is
-    // "Hit Lighting for Reflections": it only fixes reflections and leaves
-    // diffuse global illumination on the empty surface cache. Mode 1 is full
-    // hit lighting, which evaluates the real material and the real lights at
-    // every ray hit for GI as well, and is the only mode that works for
-    // geometry without cards. Daylight through the windows then actually
-    // illuminates the rooms behind them.
+    // Runtime-built home meshes lack offline distance fields and capture
+    // cards. BuildMeshGroup attaches surface-derived cards before creating
+    // their proxies. Full hardware hit lighting evaluates direct lighting at
+    // a ray hit; secondary bounce and shadowed skylight still use those cards.
+    // Feature flags alone therefore do not establish indirect-light quality.
     bLumenHitLightingActive = IsRayTracingEnabled();
     if (bLumenHitLightingActive)
     {
+        // Screen traces see the camera's transparent walls, so use the opaque
+        // lighting geometry for GI and reflections at every slider position.
+        SetConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), 0);
+        SetConsoleVariable(TEXT("r.Lumen.Reflections.ScreenTraces"), 0);
         SetConsoleVariable(TEXT("r.Lumen.HardwareRayTracing.LightingMode"), 1);
+        SetConsoleVariable(TEXT("r.Lumen.HardwareRayTracing.HitLighting.Skylight"), 2);
         SetConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.HardwareRayTracing"), 1);
         SetConsoleVariable(TEXT("r.Lumen.TranslucencyVolume.HardwareRayTracing"), 1);
         // Nothing in the scene has a distance field to trace against, and the
@@ -636,61 +756,140 @@ void ASh3dSceneActor::ApplyLiveViewportState(const FSh3dViewportStateUpdate& Upd
     ViewportPhysicalSize = Update.PhysicalSize;
     ViewportInternalSize = Update.InternalSize;
     bRenderingSuspended = Update.bRenderSuspended;
+    CutWalls = TSet<FString>(Update.CutWalls);
+    ViewHiddenObjects = TSet<FString>(Update.HiddenObjects);
+    for (auto& Entry : SceneObjects)
+    {
+        FSh3dSceneObjectRuntimeState State;
+        if (SceneObjectStateStore.Find(Entry.Key, State))
+        {
+            ApplyWallViewVisibility(Entry.Value, State.SceneObject);
+        }
+    }
 
     const bool bCanSettle = Update.Quality == ESh3dViewportQuality::Settled
         && ActivePublication.ModelGeneration == Update.ConvergenceGate;
-    ApplyAdaptiveQuality(bCanSettle);
-
-    if (UWorld* World = GetWorld())
+    bHostQualitySettled = bCanSettle;
+    if (bCinematicPresentation)
     {
-        if (UGameViewportClient* GameViewport = World->GetGameViewport())
+        // The capture owns the viewport size and render quality until it
+        // ends; changing either mid-capture restarts the path tracer under
+        // the frame being read back. The host's wishes apply afterwards.
+        PublishRendererStatus();
+        return;
+    }
+    ApplyAdaptiveQuality(bCanSettle || bPrintForcedSettledQuality);
+    ApplyViewportPresentation();
+    PublishRendererStatus();
+}
+
+void ASh3dSceneActor::ApplyViewportPresentation()
+{
+    UWorld* World = GetWorld();
+    UGameViewportClient* GameViewport = World ? World->GetGameViewport() : nullptr;
+    if (!GameViewport)
+    {
+        return;
+    }
+    FSceneViewport* SceneViewport = GameViewport->GetGameViewport();
+    if (bCinematicPresentation)
+    {
+        // The capture renders at exactly the requested pixel size, even while
+        // the host has suspended live rendering (its window may be hidden).
+        GameViewport->bDisableWorldRendering = false;
+        if (USh3dGameViewportClient* HostViewport = Cast<USh3dGameViewportClient>(GameViewport))
         {
-            GameViewport->bDisableWorldRendering = bRenderingSuspended;
-            if (FSceneViewport* SceneViewport = GameViewport->GetGameViewport())
+            if (HostViewport->ApplyHostPresentation(ViewportPhysicalSize, CinematicCapture->RenderSize()))
             {
-                if (!bRenderingSuspended
-                    && Sh3dViewportQuality::RequiresFixedInternalViewport(
-                        ViewportPhysicalSize,
-                        ViewportInternalSize))
-                {
-                    SceneViewport->SetFixedViewportSize(
-                        ViewportInternalSize.X,
-                        ViewportInternalSize.Y);
-                }
-                else
-                {
-                    SceneViewport->SetFixedViewportSize(0, 0);
-                }
+                return;
             }
         }
+        if (SceneViewport)
+        {
+            const FIntPoint Size = CinematicCapture->RenderSize();
+            SceneViewport->SetFixedViewportSize(Size.X, Size.Y);
+        }
+        return;
     }
-    PublishRendererStatus();
+    GameViewport->bDisableWorldRendering = bRenderingSuspended;
+    if (USh3dGameViewportClient* HostViewport = Cast<USh3dGameViewportClient>(GameViewport))
+    {
+        const FIntPoint FixedRenderSize = !bRenderingSuspended
+            && Sh3dViewportQuality::RequiresFixedInternalViewport(ViewportPhysicalSize, ViewportInternalSize)
+            ? ViewportInternalSize : FIntPoint::ZeroValue;
+        if (HostViewport->ApplyHostPresentation(ViewportPhysicalSize, FixedRenderSize))
+        {
+            return;
+        }
+    }
+    if (SceneViewport)
+    {
+        if (!bRenderingSuspended
+            && Sh3dViewportQuality::RequiresFixedInternalViewport(
+                ViewportPhysicalSize,
+                ViewportInternalSize))
+        {
+            SceneViewport->SetFixedViewportSize(
+                ViewportInternalSize.X,
+                ViewportInternalSize.Y);
+        }
+        else
+        {
+            SceneViewport->SetFixedViewportSize(0, 0);
+        }
+    }
 }
 
 void ASh3dSceneActor::ApplyAdaptiveQuality(bool bSettled)
 {
     QualityMode = bSettled ? TEXT("Settled") : TEXT("Interactive");
+    if (SkySystem) SkySystem->SetQuality(bSettled);
     const float ResolutionFloor =
         Sh3dViewportQuality::InternalResolutionFloorPercentage(ViewportInternalSize);
     RenderScreenPercentage = Sh3dViewportQuality::RequiredScreenPercentage(
         ViewportInternalSize,
         bSettled);
-    bVolumetricEffectsEnabled = bSettled;
-    bEnvironmentShadowsEnabled = bSettled;
-    bPointLightShadowsEnabled = bSettled;
+    bVolumetricEffectsEnabled = bSettled || (SkySystem && SkySystem->IsEnabled());
+    const bool bEnableLumenHitLighting = IsRayTracingEnabled();
+    bEnvironmentShadowsEnabled = bSettled || bEnableLumenHitLighting;
+    bPointLightShadowsEnabled = bSettled || bEnableLumenHitLighting;
+
+    // State Updates retain these components. Apply the current policy to the
+    // actual resources, including lights and trees created during startup.
+    for (UActorComponent* Component : LightComponents)
+    {
+        if (UPointLightComponent* Point = Cast<UPointLightComponent>(Component))
+        {
+            Point->SetCastShadows(bPointLightShadowsEnabled);
+            Point->SetVolumetricScatteringIntensity(bVolumetricEffectsEnabled ? 1.0f : 0.0f);
+        }
+    }
+    for (UActorComponent* Component : EnvironmentComponents)
+    {
+        if (UHierarchicalInstancedStaticMeshComponent* Instances =
+                Cast<UHierarchicalInstancedStaticMeshComponent>(Component))
+        {
+            Instances->SetCastShadow(bEnvironmentShadowsEnabled);
+        }
+    }
 
     SetConsoleVariable(TEXT("r.ScreenPercentage"), RenderScreenPercentage);
+    // Keep the same temporal reconstruction and physical lighting during a
+    // gesture. Reduce sample density instead of replacing bounced light with
+    // an unoccluded sky light or changing reflections to screen-space.
+    SetConsoleVariable(TEXT("r.AntiAliasingMethod"), bEnableLumenHitLighting ? 4 : 2);
+    SetConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), bSettled ? 16 : 32);
     SetConsoleVariable(TEXT("r.DynamicRes.OperationMode"), bSettled ? 0 : 1);
     SetConsoleVariable(TEXT("r.DynamicRes.MinScreenPercentage"), ResolutionFloor);
     SetConsoleVariable(TEXT("r.DynamicRes.MaxScreenPercentage"), RenderScreenPercentage);
-    SetConsoleVariable(TEXT("r.VolumetricFog"), bSettled ? 1 : 0);
-    SetConsoleVariable(TEXT("r.VolumetricCloud"), bSettled ? 1 : 0);
-    SetConsoleVariable(TEXT("r.Shadow.Virtual.Enable"), bSettled ? 1 : 0);
-    SetConsoleVariable(TEXT("r.ContactShadows"), bSettled ? 1 : 0);
-    SetConsoleVariable(TEXT("r.MegaLights.Allowed"), bSettled ? 1 : 0);
-    SetConsoleVariable(TEXT("r.MegaLights.HardwareRayTracing"), bSettled ? 1 : 0);
+    SetConsoleVariable(TEXT("r.VolumetricFog"), bVolumetricEffectsEnabled ? 1 : 0);
+    SetConsoleVariable(TEXT("r.VolumetricCloud"), bVolumetricEffectsEnabled ? 1 : 0);
+    SetConsoleVariable(TEXT("r.RayTracing.Shadows"), bEnableLumenHitLighting ? 1 : 0);
+    SetConsoleVariable(TEXT("r.Shadow.Virtual.Enable"), !bEnableLumenHitLighting && bSettled ? 1 : 0);
+    SetConsoleVariable(TEXT("r.ContactShadows"), bEnableLumenHitLighting || bSettled ? 1 : 0);
+    SetConsoleVariable(TEXT("r.MegaLights.Allowed"), 0);
+    SetConsoleVariable(TEXT("r.MegaLights.HardwareRayTracing"), 0);
 
-    const bool bEnableLumenHitLighting = bSettled && IsRayTracingEnabled();
     if (bEnableLumenHitLighting)
     {
         SetConsoleVariable(TEXT("r.RayTracing.ForceAllRayTracingEffects"), -1);
@@ -728,12 +927,17 @@ void ASh3dSceneActor::ApplyAdaptiveQuality(bool bSettled)
             ELumenRayLightingModeOverride::HitLighting;
         EnvironmentPostProcess->Settings.bOverride_LumenReflectionQuality =
             bEnableLumenHitLighting;
-        EnvironmentPostProcess->Settings.LumenReflectionQuality = 2.0f;
+        EnvironmentPostProcess->Settings.LumenReflectionQuality = bSettled ? 2.0f : 1.0f;
         EnvironmentPostProcess->Settings.bOverride_LumenSceneLightingQuality =
             bEnableLumenHitLighting;
         EnvironmentPostProcess->Settings.LumenSceneLightingQuality = 2.0f;
         EnvironmentPostProcess->Settings.BloomIntensity = bSettled ? 0.25f : 0.08f;
         EnvironmentPostProcess->MarkRenderStateDirty();
+    }
+    if (EnvironmentFog)
+    {
+        EnvironmentFog->SetVolumetricFog(bVolumetricEffectsEnabled);
+        EnvironmentFog->SetVolumetricFogExtinctionScale(0.35f);
     }
 }
 
@@ -747,6 +951,29 @@ bool ASh3dSceneActor::ValidateLiveScene(
     {
         OutError = TEXT("live scene JSON was absent");
         return false;
+    }
+    if (!Sh3dLiveBridgeProtocol::IsSupportedSceneFormat(Offer.SceneFormatVersion))
+    {
+        OutError = TEXT("live scene format was unsupported");
+        return false;
+    }
+    double DeclaredFormat = Offer.SceneFormatVersion;
+    if (Offer.Scene->HasField(TEXT("protocol_version"))
+        && (!Offer.Scene->TryGetNumberField(TEXT("protocol_version"), DeclaredFormat)
+            || DeclaredFormat != Offer.SceneFormatVersion))
+    {
+        OutError = TEXT("live scene and offer formats differed");
+        return false;
+    }
+    for (const FSh3dMaterialBindingDescriptor& Binding : Offer.MaterialBindings)
+    {
+        if (!Sh3dMaterialRuntime::IsValidBinding(Binding)
+            || (Binding.Family.OpticalSurface != ESh3dOpticalSurface::None
+                && Offer.SceneFormatVersion != Sh3dLiveBridgeProtocol::OpticalSceneFormatVersion))
+        {
+            OutError = TEXT("authored optical bindings require valid scene format4 intent and IOR");
+            return false;
+        }
     }
     FSh3dLightStateStore StagedLights;
     FSh3dEnvironmentStateStore StagedEnvironment;
@@ -871,6 +1098,14 @@ bool ASh3dSceneActor::ValidateLiveScene(
                     OutError = TEXT("live scene material color contained a non-finite value");
                     return false;
                 }
+            }
+            FSh3dMaterialShaderFamily CompatibilityFamily;
+            if (!ReadMaterialFamily(Section, CompatibilityFamily)
+                || (CompatibilityFamily.OpticalSurface != ESh3dOpticalSurface::None
+                    && Offer.SceneFormatVersion != Sh3dLiveBridgeProtocol::OpticalSceneFormatVersion))
+            {
+                OutError = TEXT("compatibility material optics require valid format4 mode, IOR and fractional alpha");
+                return false;
             }
             FString TextureName;
             if (Material.IsValid() && Material->TryGetStringField(TEXT("texture_file"), TextureName)
@@ -1010,6 +1245,16 @@ bool ASh3dSceneActor::ValidateLiveScene(
     return true;
 }
 
+USceneComponent* ASh3dSceneActor::CreateLiveStagingRoot()
+{
+    USceneComponent* StagingRoot = NewObject<USceneComponent>(this);
+    StagingRoot->SetMobility(EComponentMobility::Static);
+    StagingRoot->SetupAttachment(SceneRoot);
+    StagingRoot->SetVisibility(false, true);
+    StagingRoot->RegisterComponent();
+    return StagingRoot;
+}
+
 bool ASh3dSceneActor::ApplyLiveScene(FSh3dLiveSceneOffer&& Offer, FString& OutError)
 {
     const FSh3dLivePayload* Geometry = nullptr;
@@ -1044,10 +1289,7 @@ bool ASh3dSceneActor::ApplyLiveScene(FSh3dLiveSceneOffer&& Offer, FString& OutEr
             RuntimeTextureCache.Add(CacheKey, Texture);
         }
     }
-    USceneComponent* StagingRoot = NewObject<USceneComponent>(this);
-    StagingRoot->SetupAttachment(SceneRoot);
-    StagingRoot->SetVisibility(false, true);
-    StagingRoot->RegisterComponent();
+    USceneComponent* StagingRoot = CreateLiveStagingRoot();
     TMap<FString, FSh3dMeshGroup> StagedGroups;
     TMap<FString, FSh3dSceneObjectRuntime> StagedSceneObjects;
     TMap<FString, FSh3dMaterialBindingRuntime> StagedMaterialBindings;
@@ -1215,6 +1457,7 @@ bool ASh3dSceneActor::ApplyLiveScene(FSh3dLiveSceneOffer&& Offer, FString& OutEr
     }
     ActivePublication.ModelGeneration = Offer.ModelGeneration;
     ActivePublication.PublicationSha256 = Offer.PublicationSha256;
+    ActiveSceneFormatVersion = Offer.SceneFormatVersion;
     ActiveInteraction = Offer.Interaction;
     LastSceneObjectStateSequence = 0;
     LastGeometryUpdateSequence = 0;
@@ -1346,6 +1589,130 @@ bool ASh3dSceneActor::ApplyLiveSceneObjectState(
     return true;
 }
 
+void ASh3dSceneActor::ApplyWallViewVisibility(
+    FSh3dSceneObjectRuntime& Runtime, const FSh3dSceneObjectDescriptor& Descriptor)
+{
+    const FString& Id = Descriptor.SceneObjectId;
+    const bool bWall = Id.StartsWith(TEXT("architecture:wall:"));
+    const bool bTrace = Id.StartsWith(TEXT("architecture:wall-trace:"));
+    bool bViewHidden = false;
+    if (bCinematicPresentation)
+    {
+        // Wall-view cuts and the objects they hide are presentation of the
+        // live viewport only; a cinematic capture always renders the full
+        // home, as the CPU photo renderer does. Traces exist only for cuts.
+        bViewHidden = bTrace;
+    }
+    else
+    {
+        bViewHidden = ViewHiddenObjects.Contains(Id);
+        if (bWall)
+        {
+            bViewHidden |= CutWalls.Contains(Id.RightChop(18));
+        }
+        else if (bTrace)
+        {
+            const FString Source = Id.RightChop(24);
+            bViewHidden |= !CutWalls.Contains(Source) || ViewHiddenObjects.Contains(TEXT("architecture:wall:") + Source);
+        }
+    }
+    // A cinematic capture shows the walls exactly as shadows and ray-traced
+    // light see them: fully opaque. The camera copies carry the walls
+    // transparency slider (and never take part in ray tracing), so their
+    // opaque lighting copies (same meshes, same materials) are shown to the
+    // camera in their place, whether the capture path traces or settles Lumen.
+    const bool bLightingCopyStandsIn = bWall && bCinematicPresentation;
+    if (bLightingCopyStandsIn)
+    {
+        bViewHidden = true;
+    }
+    for (UStaticMeshComponent* Component : Runtime.Components)
+    {
+        if (!Component) { continue; }
+        // Hidden windows and upper-storey objects continue to participate in
+        // lighting. Wall camera copies and traces have no lighting participation.
+        Component->SetCastHiddenShadow(bViewHidden && Descriptor.bVisible && Component->CastShadow);
+        Component->SetAffectIndirectLightingWhileHidden(
+            bViewHidden && Descriptor.bVisible && Component->bAffectDynamicIndirectLighting);
+        Component->SetHiddenInGame(bViewHidden);
+    }
+    for (UStaticMeshComponent* Lighting : Runtime.WallLightingComponents)
+    {
+        if (Lighting)
+        {
+            Lighting->SetHiddenInGame(!bLightingCopyStandsIn);
+        }
+    }
+}
+
+void ASh3dSceneActor::SetCinematicPresentation(bool bEnabled)
+{
+    if (bCinematicPresentation == bEnabled)
+    {
+        return;
+    }
+    const bool bWasEnabled = bCinematicPresentation;
+    bCinematicPresentation = bEnabled;
+    if (bEnabled && !bWasEnabled)
+    {
+        ApplyCameraSunState(CinematicCapture->RequestedSun());
+    }
+    else if (!bEnabled)
+    {
+        ApplyCameraSunState(LastLiveSunState);
+        // Live viewport updates deferred while the capture ran.
+        ApplyAdaptiveQuality(bHostQualitySettled || bPrintForcedSettledQuality);
+    }
+    ApplyViewportPresentation();
+    for (auto& Entry : SceneObjects)
+    {
+        FSh3dSceneObjectRuntimeState State;
+        if (SceneObjectStateStore.Find(Entry.Key, State))
+        {
+            ApplyWallViewVisibility(Entry.Value, State.SceneObject);
+        }
+    }
+    PublishRendererStatus();
+}
+
+void ASh3dSceneActor::SetPrintPresentation(bool bEnabled)
+{
+    if (bPrintPresentation == bEnabled)
+    {
+        return;
+    }
+    bPrintPresentation = bEnabled;
+    if (UWorld* World = GetWorld())
+    {
+        if (APlayerController* Controller = World->GetFirstPlayerController())
+        {
+            if (AHUD* HUD = Controller->GetHUD())
+            {
+                HUD->bShowHUD = !bEnabled;
+            }
+        }
+    }
+    if (bEnabled && QualityMode == TEXT("Interactive"))
+    {
+        bPrintForcedSettledQuality = true;
+        ApplyAdaptiveQuality(true);
+    }
+    else if (!bEnabled && bPrintForcedSettledQuality)
+    {
+        bPrintForcedSettledQuality = false;
+        ApplyAdaptiveQuality(bHostQualitySettled);
+    }
+    for (auto& Entry : SceneObjects)
+    {
+        FSh3dSceneObjectRuntimeState State;
+        if (SceneObjectStateStore.Find(Entry.Key, State))
+        {
+            ApplySceneObjectPresentation(Entry.Value, State, false);
+        }
+    }
+    PublishRendererStatus();
+}
+
 void ASh3dSceneActor::ApplySceneObjectPresentation(
     FSh3dSceneObjectRuntime& Runtime,
     const FSh3dSceneObjectRuntimeState& State,
@@ -1354,9 +1721,22 @@ void ASh3dSceneActor::ApplySceneObjectPresentation(
     if (bApplyVisibility && Runtime.Root)
     {
         Runtime.Root->SetVisibility(State.SceneObject.bVisible, true);
+        // Hidden lighting survives camera hiding, but must follow an actual
+        // Scene Object visibility change, such as hiding a Level.
+        for (UStaticMeshComponent* Lighting : Runtime.WallLightingComponents)
+        {
+            if (Lighting)
+            {
+                Lighting->SetCastHiddenShadow(State.SceneObject.bVisible && Lighting->CastShadow);
+                Lighting->SetAffectIndirectLightingWhileHidden(
+                    State.SceneObject.bVisible && Lighting->bAffectDynamicIndirectLighting);
+                Lighting->SetVisibleInRayTracing(State.SceneObject.bVisible);
+            }
+        }
     }
-    const bool bHighlighted = State.bSelected || State.bHovered;
-    const int32 Stencil = State.bSelected ? 2 : State.bHovered ? 1 : 0;
+    const bool bHighlighted = !bPrintPresentation && (State.bSelected || State.bHovered);
+    ApplyWallViewVisibility(Runtime, State.SceneObject);
+    const int32 Stencil = !bHighlighted ? 0 : State.bSelected ? 2 : 1;
     for (UStaticMeshComponent* Component : Runtime.Components)
     {
         if (!Component)
@@ -1489,6 +1869,11 @@ bool ASh3dSceneActor::ApplyLiveGeometryUpdate(
     FSh3dGeometryUpdate&& Update,
     FString& OutError)
 {
+    if (Update.SceneFormatVersion != ActiveSceneFormatVersion)
+    {
+        OutError = TEXT("Geometry Update cannot change the accepted scene format; full publication is required");
+        return false;
+    }
     if (Update.Publication == ActivePublication)
     {
         PendingLiveAckGeneration = ActivePublication.ModelGeneration;
@@ -1578,10 +1963,7 @@ bool ASh3dSceneActor::ApplyLiveGeometryUpdate(
         return false;
     }
 
-    USceneComponent* StagingRoot = NewObject<USceneComponent>(this);
-    StagingRoot->SetupAttachment(SceneRoot);
-    StagingRoot->SetVisibility(false, true);
-    StagingRoot->RegisterComponent();
+    USceneComponent* StagingRoot = CreateLiveStagingRoot();
     TMap<FString, FSh3dSceneObjectRuntime> StagedSceneObjects;
     TMap<FString, FSh3dMaterialBindingRuntime> StagedMaterialBindings;
     const auto DiscardStaging = [this, StagingRoot, &StagedSceneObjects]()
@@ -1839,6 +2221,11 @@ bool ASh3dSceneActor::ApplyLiveMaterialStateUpdate(
     const FSh3dMaterialStateUpdate& Update,
     FString& OutError)
 {
+    if (Update.SceneFormatVersion != ActiveSceneFormatVersion)
+    {
+        OutError = TEXT("Material State Update did not match the accepted scene format");
+        return false;
+    }
     if (Update.Publication == ActivePublication)
     {
         PendingLiveAckGeneration = ActivePublication.ModelGeneration;
@@ -1911,6 +2298,10 @@ bool ASh3dSceneActor::ApplyLiveMaterialStateUpdate(
         FSh3dMaterialBindingRuntime& Runtime = MaterialBindings.FindChecked(
             Changed.MaterialBindingId);
         ApplyMaterialState(*Runtime.Material, Changed.State);
+        if (Runtime.WallLightingMaterial)
+        {
+            ApplyMaterialState(*Runtime.WallLightingMaterial, Changed.State);
+        }
         Runtime.Descriptor = Changed;
         ApplyEnvironmentMaterialOverrides(Runtime);
         ApplyEnvironmentDrawingMode(Runtime);
@@ -2198,7 +2589,7 @@ bool ASh3dSceneActor::ApplyLiveEnvironmentStateUpdate(
             }
             UMaterialInterface* Parent = LoadObject<UMaterialInterface>(
                 nullptr,
-                *Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(EffectiveFamily));
+                *MaterialFamilyAssetPath(EffectiveFamily));
             UMaterialInstanceDynamic* Replacement = Parent
                 ? UMaterialInstanceDynamic::Create(Parent, this)
                 : nullptr;
@@ -2309,6 +2700,11 @@ bool ASh3dSceneActor::ApplyLiveCameraState(const FSh3dCameraStateUpdate& Update)
 
 void ASh3dSceneActor::ApplyCameraSunState(const TOptional<FSh3dCameraSunState>& Sun)
 {
+    if (SkySystem && SkySystem->IsEnabled())
+    {
+        if (bCinematicPresentation && Sun.IsSet()) SkySystem->SetCaptureSun(Sun->Direction);
+        return;
+    }
     if (!Sun.IsSet() || !AtmosphericSun)
     {
         return;
@@ -2339,7 +2735,9 @@ void ASh3dSceneActor::ApplyCameraSunState(const TOptional<FSh3dCameraSunState>& 
         Sh3dEnvironmentRuntime::ApplySunParameters(
             *AtmosphericSun,
             EnvironmentSkyLight,
-            *Sun);
+            *Sun,
+            bPhysicalDaylight,
+            bLinearSunColorTrial);
     }
 }
 
@@ -2368,10 +2766,112 @@ void ASh3dSceneActor::PublishRendererStatus()
     Root->SetBoolField(TEXT("nanite"), IsNaniteEnvironmentActive());
     Root->SetBoolField(TEXT("lumen_hit_lighting"), IsLumenHitLightingActive());
     Root->SetBoolField(TEXT("nanite_terrain"), bTerrainNaniteActive);
+    Root->SetBoolField(TEXT("nanite_explicit_vegetation"), bExplicitVegetationNaniteActive);
+    Root->SetNumberField(TEXT("explicit_vegetation_requested_count"), ExplicitVegetationRequestedCount);
+    Root->SetNumberField(TEXT("explicit_vegetation_instance_count"), ExplicitVegetationInstanceCount);
+    Root->SetNumberField(TEXT("explicit_vegetation_missing_asset_count"), ExplicitVegetationMissingAssetCount);
     Root->SetBoolField(TEXT("nanite_rocks"), bRockNaniteActive);
     Root->SetBoolField(TEXT("nanite_canopies"), bCanopyNaniteActive);
     Root->SetBoolField(TEXT("virtual_shadow_maps"), ConsoleVariableEnabled(TEXT("r.Shadow.Virtual.Enable")));
+    Root->SetBoolField(TEXT("ray_traced_shadows"), ConsoleVariableEnabled(TEXT("r.RayTracing.Shadows")));
+    Root->SetBoolField(TEXT("runtime_lumen_cards_enabled"), bRuntimeLumenCardsEnabled);
+    Root->SetStringField(TEXT("runtime_lumen_card_generation"), !bRuntimeLumenCardsEnabled
+        ? TEXT("disabled") : bUseBoundsRuntimeLumenCards ? TEXT("bounds") : TEXT("surface_patches"));
+    Root->SetNumberField(TEXT("runtime_lumen_card_builds"), RuntimeLumenCardBuildCount);
+    Root->SetNumberField(TEXT("runtime_lumen_card_count"), RuntimeLumenCardCount);
+    Root->SetNumberField(TEXT("runtime_lumen_card_failures"), RuntimeLumenCardFailureCount);
+    Root->SetNumberField(TEXT("imported_triangle_winding_corrections"), ImportedTriangleWindingCorrectionCount);
+    Root->SetNumberField(TEXT("runtime_lumen_geometry_patch_count"), RuntimeLumenGeometryPatchCount);
+    Root->SetNumberField(TEXT("runtime_lumen_budget_limited_meshes"), RuntimeLumenBudgetLimitedMeshCount);
+    // Build counters describe input data. These counts inspect current component
+    // and proxy eligibility; neither count proves that GPU atlas pages exist.
+    uint64 OpaquePrimitives = 0;
+    uint64 IndirectPrimitives = 0;
+    uint64 CardPrimitives = 0;
+    uint64 EligiblePrimitives = 0;
+    uint64 ProxyPrimitives = 0;
+    uint64 CardProxies = 0;
+    uint64 VisibleProxies = 0;
+    uint64 EligibleProxies = 0;
+    TSet<const UStaticMeshComponent*> InspectedComponents;
+    TArray<TSharedPtr<FJsonValue>> IneligiblePrimitives;
+    auto InspectLightingPrimitive = [&](const FString& ObjectId, const UStaticMeshComponent* Component)
+    {
+        if (!Component || InspectedComponents.Contains(Component)) { return; }
+        InspectedComponents.Add(Component);
+        const auto Eligibility = Sh3dRuntimeLumenCards::InspectComponent(*Component);
+        if (!Eligibility.bOpaqueOrMasked) { return; }
+        ++OpaquePrimitives;
+        // Camera-only wall copies and plan traces intentionally do not contribute.
+        if (!Eligibility.bAffectsDynamicIndirectLighting) { return; }
+        ++IndirectPrimitives;
+        CardPrimitives += Eligibility.bHasCards ? 1 : 0;
+        EligiblePrimitives += Eligibility.HasHardwareLumenInputs() ? 1 : 0;
+        ProxyPrimitives += Eligibility.bHasSceneProxy ? 1 : 0;
+        CardProxies += Eligibility.bProxyHasCards ? 1 : 0;
+        VisibleProxies += Eligibility.bProxyVisibleInLumenScene ? 1 : 0;
+        const bool bEligibleProxy = Eligibility.HasHardwareLumenInputs()
+            && Eligibility.bHasSceneProxy && Eligibility.bProxyHasCards
+            && Eligibility.bProxyVisibleInLumenScene;
+        EligibleProxies += bEligibleProxy ? 1 : 0;
+        if (!bEligibleProxy)
+        {
+            TSharedRef<FJsonObject> Primitive = MakeShared<FJsonObject>();
+            Primitive->SetStringField(TEXT("scene_object_id"), ObjectId);
+            Primitive->SetBoolField(TEXT("has_cards"), Eligibility.bHasCards);
+            Primitive->SetBoolField(TEXT("supports_ray_tracing"), Eligibility.bMeshSupportsRayTracing);
+            Primitive->SetBoolField(TEXT("visible_in_ray_tracing"), Eligibility.bVisibleInRayTracing);
+            Primitive->SetBoolField(TEXT("drawn_or_hidden_indirect"), Eligibility.bDrawnOrAffectsIndirectWhileHidden);
+            Primitive->SetBoolField(TEXT("passes_size_threshold"), Eligibility.bPassesLumenSizeThreshold);
+            Primitive->SetBoolField(TEXT("has_proxy"), Eligibility.bHasSceneProxy);
+            Primitive->SetBoolField(TEXT("proxy_has_cards"), Eligibility.bProxyHasCards);
+            Primitive->SetBoolField(TEXT("proxy_visible_in_lumen_scene"), Eligibility.bProxyVisibleInLumenScene);
+            IneligiblePrimitives.Add(MakeShared<FJsonValueObject>(Primitive));
+        }
+    };
+    for (const auto& Entry : SceneObjects)
+    {
+        for (const UStaticMeshComponent* Component : Entry.Value.Components)
+        {
+            InspectLightingPrimitive(Entry.Key, Component);
+        }
+        for (const UStaticMeshComponent* Component : Entry.Value.WallLightingComponents)
+        {
+            InspectLightingPrimitive(Entry.Key, Component);
+        }
+    }
+    for (const auto& Entry : MeshGroups)
+    {
+        for (const UActorComponent* Component : Entry.Value.Components)
+        {
+            InspectLightingPrimitive(Entry.Key, Cast<UStaticMeshComponent>(Component));
+        }
+    }
+    Root->SetNumberField(TEXT("lumen_opaque_primitive_count"), OpaquePrimitives);
+    Root->SetNumberField(TEXT("lumen_indirect_primitive_count"), IndirectPrimitives);
+    Root->SetNumberField(TEXT("lumen_card_primitive_count"), CardPrimitives);
+    Root->SetNumberField(TEXT("lumen_eligible_primitive_count"), EligiblePrimitives);
+    Root->SetNumberField(TEXT("lumen_proxy_primitive_count"), ProxyPrimitives);
+    Root->SetNumberField(TEXT("lumen_card_proxy_count"), CardProxies);
+    Root->SetNumberField(TEXT("lumen_visible_proxy_count"), VisibleProxies);
+    Root->SetNumberField(TEXT("lumen_eligible_proxy_count"), EligibleProxies);
+    Root->SetArrayField(TEXT("lumen_ineligible_primitives"), MoveTemp(IneligiblePrimitives));
     Root->SetBoolField(TEXT("megalights"), IsMegaLightsActive());
+    Root->SetBoolField(TEXT("volumetric_fog"), ConsoleVariableEnabled(TEXT("r.VolumetricFog")));
+    Root->SetBoolField(TEXT("volumetric_clouds"), ConsoleVariableEnabled(TEXT("r.VolumetricCloud")));
+    Root->SetBoolField(TEXT("contact_shadows"), ConsoleVariableEnabled(TEXT("r.ContactShadows")));
+    Root->SetBoolField(TEXT("point_light_shadows"), bPointLightShadowsEnabled);
+    Root->SetBoolField(TEXT("environment_shadows"), bEnvironmentShadowsEnabled);
+    if (IConsoleVariable* Variable =
+            IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
+    {
+        Root->SetNumberField(TEXT("anti_aliasing_method"), Variable->GetInt());
+    }
+    if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(
+            TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor")))
+    {
+        Root->SetNumberField(TEXT("screen_probe_downsample_factor"), Variable->GetInt());
+    }
     Root->SetNumberField(TEXT("section_count"), SectionCount);
     Root->SetNumberField(TEXT("triangle_count"), TriangleCount);
     Root->SetNumberField(TEXT("scene_sequence"), LoadedSceneSequence < 0 ? 0 : LoadedSceneSequence);
@@ -2489,6 +2989,53 @@ void ASh3dSceneActor::PublishRendererStatus()
         TEXT("asset_cache_disk_bytes"),
         static_cast<double>(AssetCacheDiskBytes));
     Root->SetNumberField(TEXT("material_binding_count"), MaterialBindings.Num());
+    uint64 OpticalBindingCount = 0;
+    uint64 ThinTranslucentParentBindingCount = 0;
+    for (const auto& Entry : MaterialBindings)
+    {
+        const FSh3dMaterialBindingRuntime& Binding = Entry.Value;
+        if (Binding.Descriptor.Family.AlphaMode == ESh3dMaterialAlphaMode::Translucent
+            && Binding.Descriptor.Family.bThinTranslucent)
+        {
+            ++OpticalBindingCount;
+            if (Binding.Material && Binding.Material->GetMaterial()
+                && Binding.Material->GetMaterial()->GetShadingModels().HasShadingModel(MSM_ThinTranslucent))
+            {
+                ++ThinTranslucentParentBindingCount;
+            }
+        }
+    }
+    Root->SetBoolField(TEXT("legacy_optical_glass_override"), bLegacyOpticalGlass);
+    Root->SetBoolField(TEXT("physical_daylight_trial"), bPhysicalDaylight);
+    Root->SetBoolField(TEXT("realistic_sky_enabled"), SkySystem && SkySystem->IsEnabled());
+    if (SkySystem && SkySystem->IsEnabled())
+    {
+        Root->SetBoolField(TEXT("procedural_cloud_material_loaded"), SkySystem->HasCloudMaterial());
+        Root->SetNumberField(TEXT("sky_solar_epoch_seconds"), SkySystem->SolarEpochSeconds());
+        Root->SetNumberField(TEXT("cloud_wind_offset_x_km"), SkySystem->CloudOffsetKm().X);
+        Root->SetNumberField(TEXT("cloud_wind_offset_y_km"), SkySystem->CloudOffsetKm().Y);
+        Root->SetNumberField(TEXT("sky_sun_illuminance_lux"), AtmosphericSun ? AtmosphericSun->Intensity : 0);
+    }
+    Root->SetBoolField(TEXT("linear_sun_color_trial"), bLinearSunColorTrial);
+    Root->SetNumberField(TEXT("active_scene_format_version"), ActiveSceneFormatVersion);
+    AppendRayTranslucentShadowTelemetry(*Root);
+    AppendSolidOpticsTelemetry(*Root);
+    AppendPhysicalNormalTelemetry(*Root);
+    if (AtmosphericSun)
+    {
+        Root->SetNumberField(TEXT("sun_illuminance_lux"), AtmosphericSun->Intensity);
+        Root->SetBoolField(TEXT("sun_uses_temperature"), AtmosphericSun->bUseTemperature);
+    }
+    if (EnvironmentPostProcess)
+    {
+        Root->SetNumberField(TEXT("exposure_min_brightness"),
+            EnvironmentPostProcess->Settings.AutoExposureMinBrightness);
+        Root->SetNumberField(TEXT("exposure_max_brightness"),
+            EnvironmentPostProcess->Settings.AutoExposureMaxBrightness);
+    }
+    Root->SetNumberField(TEXT("optical_glass_binding_count"), static_cast<double>(OpticalBindingCount));
+    Root->SetNumberField(TEXT("thin_translucent_parent_binding_count"),
+        static_cast<double>(ThinTranslucentParentBindingCount));
     Root->SetNumberField(TEXT("rebuilt_scene_objects"), LastRebuiltSceneObjectCount);
     Root->SetNumberField(TEXT("retained_scene_objects"), LastRetainedSceneObjectCount);
     Root->SetNumberField(TEXT("state_batch_object_count"), LastStateBatchObjectCount);
@@ -2516,6 +3063,16 @@ void ASh3dSceneActor::PublishRendererStatus()
         FString::Printf(TEXT("%016llx"), static_cast<unsigned long long>(LastLightStateSequence)));
     Root->SetNumberField(TEXT("light_state_update_count"), LightStateUpdateCount);
     Root->SetNumberField(TEXT("stable_light_count"), StableLights.Num());
+    int32 SuppressedDirectionalFillCount = 0;
+    for (const auto& Entry : StableLights)
+    {
+        if (!Entry.Value.Component && ShouldSuppressSyntheticDirectionalFill(Entry.Value.Descriptor))
+        {
+            ++SuppressedDirectionalFillCount;
+        }
+    }
+    Root->SetBoolField(TEXT("legacy_directional_fill_override"), bLegacyDirectionalFill);
+    Root->SetNumberField(TEXT("suppressed_legacy_directional_fill_count"), SuppressedDirectionalFillCount);
     Root->SetNumberField(TEXT("light_changed_count"), LastChangedLightCount);
     Root->SetNumberField(TEXT("light_retained_count"), LastRetainedLightCount);
     Root->SetNumberField(TEXT("light_created_count"), LastCreatedLightCount);
@@ -2618,7 +3175,28 @@ void ASh3dSceneActor::PublishRendererStatus()
     Root->SetNumberField(TEXT("physical_height"), ViewportPhysicalSize.Y);
     Root->SetNumberField(TEXT("internal_width"), ViewportInternalSize.X);
     Root->SetNumberField(TEXT("internal_height"), ViewportInternalSize.Y);
+    if (UWorld* PresentationWorld = GetWorld())
+    {
+        if (UGameViewportClient* PresentationClient = PresentationWorld->GetGameViewport())
+        {
+            if (FSceneViewport* PresentationViewport = PresentationClient->GetGameViewport())
+            {
+                const ISlateViewport& SlateViewport = *PresentationViewport;
+                const FIntPoint ActualRenderSize = PresentationViewport->GetRenderTargetTextureSizeXY();
+                Root->SetBoolField(TEXT("viewport_uses_separate_render_target"), SlateViewport.UseSeparateRenderTarget());
+                Root->SetNumberField(TEXT("actual_render_target_width"), ActualRenderSize.X);
+                Root->SetNumberField(TEXT("actual_render_target_height"), ActualRenderSize.Y);
+            }
+        }
+    }
     Root->SetBoolField(TEXT("rendering_suspended"), bRenderingSuspended);
+    Root->SetBoolField(TEXT("print_capture"), PrintCapture.IsValid());
+    Root->SetBoolField(TEXT("cinematic_capture"), CinematicCapture.IsValid());
+    Root->SetBoolField(TEXT("path_tracing"), FSh3dCinematicCapture::IsPathTracingAvailable());
+    Root->SetBoolField(TEXT("cinematic_capture_active"), bCinematicPresentation);
+    Root->SetNumberField(
+        TEXT("dedicated_video_memory"),
+        static_cast<double>(GRHIGlobals.GpuInfo.DedicatedVideoMemory));
     Root->SetStringField(
         TEXT("lumen_mode"),
         IsLumenHitLightingActive() ? TEXT("hit_lighting") : TEXT("disabled"));
@@ -2749,6 +3327,7 @@ void ASh3dSceneActor::ClearEnvironment()
     AtmosphericSun = nullptr;
     EnvironmentSkyLight = nullptr;
     EnvironmentFog = nullptr;
+    SkySystem = nullptr;
     EnvironmentPostProcess = nullptr;
     EnvironmentGround = nullptr;
     EnvironmentGroundMaterial = nullptr;
@@ -2756,6 +3335,10 @@ void ASh3dSceneActor::ClearEnvironment()
     bTerrainNaniteActive = false;
     bRockNaniteActive = false;
     bCanopyNaniteActive = false;
+    bExplicitVegetationNaniteActive = false;
+    ExplicitVegetationRequestedCount = 0;
+    ExplicitVegetationInstanceCount = 0;
+    ExplicitVegetationMissingAssetCount = 0;
     bHasSunState = false;
 }
 
@@ -2783,12 +3366,21 @@ void ASh3dSceneActor::DestroyGroup(FSh3dMeshGroup& Group)
         }
     }
     Group.Components.Reset();
+    Group.ShadowPolicies.Reset();
     Group.SectionCount = 0;
     Group.TriangleCount = 0;
 }
 
 void ASh3dSceneActor::DestroySceneObject(FSh3dSceneObjectRuntime& Object)
 {
+    for (UStaticMeshComponent* Component : Object.WallLightingComponents)
+    {
+        if (Component)
+        {
+            Component->DestroyComponent();
+        }
+    }
+    Object.WallLightingComponents.Reset();
     for (UStaticMeshComponent* Component : Object.Components)
     {
         if (Component)
@@ -2852,9 +3444,11 @@ void ASh3dSceneActor::CreateAtmosphere(const TSharedPtr<FJsonObject>& Environmen
     EnvironmentComponents.Add(Fog);
     EnvironmentFog = Fog;
 
+    UVolumetricCloudComponent* ExistingClouds = nullptr;
     if (bVolumetricEffectsEnabled)
     {
         UVolumetricCloudComponent* Clouds = NewObject<UVolumetricCloudComponent>(this);
+        ExistingClouds = Clouds;
         Clouds->SetupAttachment(SceneRoot);
         Clouds->SetLayerBottomAltitude(2.0f);
         Clouds->SetLayerHeight(8.0f);
@@ -2871,11 +3465,12 @@ void ASh3dSceneActor::CreateAtmosphere(const TSharedPtr<FJsonObject>& Environmen
     AtmosphericSun = NewObject<UDirectionalLightComponent>(this);
     AtmosphericSun->SetupAttachment(SceneRoot);
     AtmosphericSun->SetMobility(EComponentMobility::Movable);
-    AtmosphericSun->SetIntensity(7.5f);
+    AtmosphericSun->SetIntensity(bPhysicalDaylight ? 120000.0f : 7.5f);
     AtmosphericSun->SetLightColor(FLinearColor(1.0f, 0.92f, 0.78f));
     AtmosphericSun->SetAtmosphereSunLight(true);
     AtmosphericSun->SetAtmosphereSunLightIndex(0);
-    AtmosphericSun->SetUseTemperature(true);
+    AtmosphericSun->SetForwardShadingPriority(1);
+    AtmosphericSun->SetUseTemperature(!bPhysicalDaylight);
     AtmosphericSun->SetTemperature(5600.0f);
     AtmosphericSun->SetRelativeRotation(FRotator(-38.0f, -32.0f, 0.0f));
     AtmosphericSun->RegisterComponent();
@@ -2932,14 +3527,34 @@ void ASh3dSceneActor::CreateAtmosphere(const TSharedPtr<FJsonObject>& Environmen
         PostProcess->Settings.ReflectionMethod = EReflectionMethod::ScreenSpace;
     }
     PostProcess->Settings.bOverride_AutoExposureMinBrightness = true;
+    if (bSolidOpticsTrial && bLumenHitLightingActive)
+    {
+        // The new UE 5.8 Lumen pass traces actual refracted primary paths.
+        // It is a global view policy, separate from material/RT-shadow intent.
+        PostProcess->Settings.bOverride_TranslucencyType = true;
+        PostProcess->Settings.TranslucencyType = ETranslucencyType::RayTraced;
+        PostProcess->Settings.bOverride_RayTracingTranslucencyUseRayTracedRefraction = true;
+        PostProcess->Settings.RayTracingTranslucencyUseRayTracedRefraction = true;
+        PostProcess->Settings.bOverride_RayTracingTranslucencyMaxPrimaryHitEvents = true;
+        PostProcess->Settings.RayTracingTranslucencyMaxPrimaryHitEvents = 8;
+        PostProcess->Settings.bOverride_RayTracingTranslucencyMaxSecondaryHitEvents = true;
+        PostProcess->Settings.RayTracingTranslucencyMaxSecondaryHitEvents = 4;
+    }
     PostProcess->Settings.bOverride_AutoExposureMaxBrightness = true;
     // A 0.7 .. 1.3 window is effectively a locked exposure calibrated for the
     // sunlit exterior. Indoors it crushes everything to black instead of
     // adapting the way both a camera and Sweet Home 3D's own view do. Allow a
     // real, still bounded, adaptation range so rooms become readable while the
     // exterior keeps its daylight look.
-    PostProcess->Settings.AutoExposureMinBrightness = 0.05f;
-    PostProcess->Settings.AutoExposureMaxBrightness = 2.5f;
+    PostProcess->Settings.AutoExposureMinBrightness = bPhysicalDaylight ? -4.0f : 0.05f;
+    PostProcess->Settings.AutoExposureMaxBrightness = bPhysicalDaylight ? 20.0f : 2.5f;
+    if (bPhysicalDaylight)
+    {
+        PostProcess->Settings.bOverride_HistogramLogMin = true;
+        PostProcess->Settings.bOverride_HistogramLogMax = true;
+        PostProcess->Settings.HistogramLogMin = -4.0f;
+        PostProcess->Settings.HistogramLogMax = 20.0f;
+    }
     PostProcess->Settings.bOverride_AutoExposureSpeedUp = true;
     PostProcess->Settings.AutoExposureSpeedUp = 4.0f;
     PostProcess->Settings.bOverride_AutoExposureSpeedDown = true;
@@ -2950,36 +3565,58 @@ void ASh3dSceneActor::CreateAtmosphere(const TSharedPtr<FJsonObject>& Environmen
     EnvironmentComponents.Add(PostProcess);
     EnvironmentPostProcess = PostProcess;
 
+    SkySystem = NewObject<USh3dSkySystem>(this);
+    SkySystem->RegisterComponent();
+    EnvironmentComponents.Add(SkySystem);
+    SkySystem->Initialize(Atmosphere, AtmosphericSun, SkyLight, Fog, PostProcess, ExistingClouds, bVolumetricEffectsEnabled);
+    TOptional<FSh3dSkySettings> SkySettings;
+    if (FSh3dSkySettings::Parse(*Environment, SkySettings)) SkySystem->Configure(SkySettings);
+
     // Blender-authored Surroundings arrive in the published geometry. Keep the
     // atmosphere, but omit the default terrain, rock ring, trees and ground pad.
     FString SurroundingsPreset;
-    if (Environment->TryGetStringField(TEXT("surroundings_preset"), SurroundingsPreset)
-        && SurroundingsPreset == TEXT("subron"))
+    Environment->TryGetStringField(TEXT("surroundings_preset"), SurroundingsPreset);
+    bool bTerrainPresented = false;
+    bool bHideSurroundings = false;
+    Environment->TryGetBoolField(TEXT("terrain_presented"), bTerrainPresented);
+    Environment->TryGetBoolField(TEXT("hide_surroundings"), bHideSurroundings);
+    if (!bHideSurroundings)
+    {
+        CreateExplicitSurroundingsVegetation(*Environment);
+    }
+    if (SurroundingsPreset == TEXT("subron")
+        || (bTerrainPresented && bHideSurroundings))
     {
         return;
     }
 
-    if (UStaticMesh* TerrainMesh = LoadObject<UStaticMesh>(
-        nullptr,
-        TEXT("/Game/Environment/SM_SH3D_NaniteTerrain.SM_SH3D_NaniteTerrain")))
+    // An authored landscape supplies its own vegetation and site geometry.
+    // It still needs the flat architectural ground pad below.
+    const bool bProceduralSurroundings = SurroundingsPreset != TEXT("authored");
+    if (!bTerrainPresented && bProceduralSurroundings)
     {
-        UStaticMeshComponent* Terrain = NewObject<UStaticMeshComponent>(this);
-        Terrain->SetupAttachment(SceneRoot);
-        Terrain->SetStaticMesh(TerrainMesh);
-        Terrain->SetMobility(EComponentMobility::Static);
-        Terrain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Terrain->SetCanEverAffectNavigation(false);
-        Terrain->SetCastShadow(true);
-        Terrain->bDisallowNanite = false;
-        Terrain->RegisterComponent();
-        EnvironmentComponents.Add(Terrain);
-        ++StaticEnvironmentResourceBuildCount;
-        bTerrainNaniteActive = TerrainMesh->HasValidNaniteData();
+        if (UStaticMesh* TerrainMesh = LoadObject<UStaticMesh>(
+            nullptr,
+            TEXT("/Game/Environment/SM_SH3D_NaniteTerrain.SM_SH3D_NaniteTerrain")))
+        {
+            UStaticMeshComponent* Terrain = NewObject<UStaticMeshComponent>(this);
+            Terrain->SetupAttachment(SceneRoot);
+            Terrain->SetStaticMesh(TerrainMesh);
+            Terrain->SetMobility(EComponentMobility::Static);
+            Terrain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Terrain->SetCanEverAffectNavigation(false);
+            Terrain->SetCastShadow(true);
+            Terrain->bDisallowNanite = false;
+            Terrain->RegisterComponent();
+            EnvironmentComponents.Add(Terrain);
+            ++StaticEnvironmentResourceBuildCount;
+            bTerrainNaniteActive = TerrainMesh->HasValidNaniteData();
+        }
     }
 
-    if (UStaticMesh* RockMesh = LoadObject<UStaticMesh>(
+    if (UStaticMesh* RockMesh = bProceduralSurroundings ? LoadObject<UStaticMesh>(
         nullptr,
-        TEXT("/Game/Environment/SM_SH3D_NaniteRock.SM_SH3D_NaniteRock")))
+        TEXT("/Game/Environment/SM_SH3D_NaniteRock.SM_SH3D_NaniteRock")) : nullptr)
     {
         UHierarchicalInstancedStaticMeshComponent* Rocks =
             NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
@@ -3012,10 +3649,11 @@ void ASh3dSceneActor::CreateAtmosphere(const TSharedPtr<FJsonObject>& Environmen
         bRockNaniteActive = RockMesh->HasValidNaniteData();
     }
 
-    UStaticMesh* CanopyMesh = LoadObject<UStaticMesh>(
+    UStaticMesh* CanopyMesh = bProceduralSurroundings ? LoadObject<UStaticMesh>(
         nullptr,
-        TEXT("/Game/Environment/SM_SH3D_NaniteCanopy.SM_SH3D_NaniteCanopy"));
-    UStaticMesh* TrunkMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+        TEXT("/Game/Environment/SM_SH3D_NaniteCanopy.SM_SH3D_NaniteCanopy")) : nullptr;
+    UStaticMesh* TrunkMesh = bProceduralSurroundings
+        ? LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder")) : nullptr;
     if (CanopyMesh && TrunkMesh)
     {
         UHierarchicalInstancedStaticMeshComponent* Canopies =
@@ -3073,7 +3711,9 @@ void ASh3dSceneActor::CreateAtmosphere(const TSharedPtr<FJsonObject>& Environmen
     }
     bNaniteEnvironmentActive = bTerrainNaniteActive && bRockNaniteActive && bCanopyNaniteActive;
 
-    UStaticMesh* PlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+    UStaticMesh* PlaneMesh = bTerrainPresented
+        ? nullptr
+        : LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
     if (PlaneMesh)
     {
         UStaticMeshComponent* Ground = NewObject<UStaticMeshComponent>(this);
@@ -3138,13 +3778,17 @@ bool ASh3dSceneActor::BuildMeshGroup(
     OutGroup.Revision = Revision;
     bool bBuildSucceeded = true;
 
-    const auto BuildBatch = [this, &OutGroup, Parent, &Sections, &GeometryBytes, bDynamic, &bBuildSucceeded](bool bCastsShadow)
+    const auto BuildBatch = [this, &OutGroup, Parent, &Sections, &GeometryBytes, bDynamic, &bBuildSucceeded](ESh3dMeshShadowPolicy Policy)
     {
+        const bool bCastsShadow = Policy != ESh3dMeshShadowPolicy::LegacyNoShadow;
+        const bool bStandardShadow = Policy == ESh3dMeshShadowPolicy::StandardShadow;
         FMeshDescription MeshDescription;
         FStaticMeshAttributes Attributes(MeshDescription);
         Attributes.Register();
         TVertexAttributesRef<FVector3f> VertexPositions = Attributes.GetVertexPositions();
         TVertexInstanceAttributesRef<FVector3f> InstanceNormals = Attributes.GetVertexInstanceNormals();
+        TVertexInstanceAttributesRef<FVector3f> InstanceTangents = Attributes.GetVertexInstanceTangents();
+        TVertexInstanceAttributesRef<float> InstanceBinormalSigns = Attributes.GetVertexInstanceBinormalSigns();
         TVertexInstanceAttributesRef<FVector2f> InstanceUVs = Attributes.GetVertexInstanceUVs();
         InstanceUVs.SetNumChannels(1);
 
@@ -3165,7 +3809,8 @@ bool ASh3dSceneActor::BuildMeshGroup(
                 bBuildSucceeded = false;
                 return;
             }
-            if (Family.bCastsShadow != bCastsShadow)
+            const bool bTypedFamily = OptionalObjectField(Section, TEXT("family")).IsValid();
+            if (MeshShadowPolicy(Family, bTypedFamily) != Policy)
             {
                 continue;
             }
@@ -3188,20 +3833,24 @@ bool ASh3dSceneActor::BuildMeshGroup(
             }
 
             TArray<FVertexID> VertexIds;
+            TArray<FVector3f> PackedPositions;
             TArray<FVector3f> PackedNormals;
             TArray<FVector2f> PackedUVs;
             VertexIds.Reserve(static_cast<int32>(VertexCount));
+            PackedPositions.Reserve(static_cast<int32>(VertexCount));
             PackedNormals.Reserve(static_cast<int32>(VertexCount));
             PackedUVs.Reserve(static_cast<int32>(VertexCount));
             for (int64 VertexIndex = 0; VertexIndex < VertexCount; ++VertexIndex)
             {
                 const int64 Offset = VertexByteOffset + VertexIndex * VertexStride;
                 const FVertexID VertexId = MeshDescription.CreateVertex();
-                VertexPositions[VertexId] = FVector3f(
+                const FVector3f Position(
                     ReadPackedFloat(GeometryBytes, Offset),
                     ReadPackedFloat(GeometryBytes, Offset + 4),
                     ReadPackedFloat(GeometryBytes, Offset + 8));
+                VertexPositions[VertexId] = Position;
                 VertexIds.Add(VertexId);
+                PackedPositions.Add(Position);
                 PackedNormals.Add(FVector3f(
                     ReadPackedFloat(GeometryBytes, Offset + 12),
                     ReadPackedFloat(GeometryBytes, Offset + 16),
@@ -3221,7 +3870,7 @@ bool ASh3dSceneActor::BuildMeshGroup(
                 ? CreateMaterial(MaterialObject)
                 : LoadObject<UMaterialInterface>(
                     nullptr,
-                    *Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(Family));
+                    *MaterialFamilyAssetPath(Family));
             if (!SlotMaterial)
             {
                 bBuildSucceeded = false;
@@ -3229,12 +3878,11 @@ bool ASh3dSceneActor::BuildMeshGroup(
             }
             StaticMaterials.Add(FStaticMaterial(SlotMaterial, FName(*SlotName)));
 
-            int64 ValidTriangleCount = 0;
-            TArray<FVertexInstanceID> Instances;
-            Instances.Reserve(3);
+            TArray<FIntVector> Triangles;
+            Triangles.Reserve(static_cast<int32>(IndexCount / 3));
             for (int64 Index = 0; Index + 2 < IndexCount; Index += 3)
             {
-                int32 TriangleVertexIndices[3];
+                FIntVector TriangleVertexIndices;
                 bool bValid = true;
                 for (int32 Corner = 0; Corner < 3; ++Corner)
                 {
@@ -3249,13 +3897,34 @@ bool ASh3dSceneActor::BuildMeshGroup(
                     continue;
                 }
 
+                Triangles.Add(TriangleVertexIndices);
+            }
+            ImportedTriangleWindingCorrectionCount += Sh3dImportedMeshWinding::AlignWithProvidedNormals(
+                PackedPositions, PackedNormals, Triangles);
+            int64 ValidTriangleCount = 0;
+            TArray<FVertexInstanceID> Instances;
+            Instances.Reserve(3);
+            for (const FIntVector& TriangleVertexIndices : Triangles)
+            {
                 Instances.Reset(3);
+                const FSh3dTriangleTangent TriangleTangent = ComputeTriangleTangent(
+                    PackedPositions[TriangleVertexIndices[0]],
+                    PackedPositions[TriangleVertexIndices[1]],
+                    PackedPositions[TriangleVertexIndices[2]],
+                    PackedUVs[TriangleVertexIndices[0]],
+                    PackedUVs[TriangleVertexIndices[1]],
+                    PackedUVs[TriangleVertexIndices[2]]);
                 for (int32 Corner = 0; Corner < 3; ++Corner)
                 {
                     const int32 VertexIndex = TriangleVertexIndices[Corner];
                     const FVertexInstanceID Instance =
                         MeshDescription.CreateVertexInstance(VertexIds[VertexIndex]);
                     InstanceNormals[Instance] = PackedNormals[VertexIndex];
+                    FVector3f Tangent;
+                    float BinormalSign;
+                    OrthonormalTangentFrame(TriangleTangent, PackedNormals[VertexIndex], Tangent, BinormalSign);
+                    InstanceTangents[Instance] = Tangent;
+                    InstanceBinormalSigns[Instance] = BinormalSign;
                     InstanceUVs.Set(Instance, 0, PackedUVs[VertexIndex]);
                     Instances.Add(Instance);
                 }
@@ -3290,6 +3959,25 @@ bool ASh3dSceneActor::BuildMeshGroup(
             bBuildSucceeded = false;
             return;
         }
+        if (bStandardShadow && bRuntimeLumenCardsEnabled)
+        {
+            const auto Cards = bUseBoundsRuntimeLumenCards
+                ? Sh3dRuntimeLumenCards::AttachToNewRuntimeMesh(*StaticMesh)
+                : Sh3dRuntimeLumenCards::AttachToNewRuntimeMesh(*StaticMesh, MeshDescription);
+            if (Cards.HasCards())
+            {
+                ++RuntimeLumenCardBuildCount;
+                RuntimeLumenCardCount += Cards.CardCount;
+                RuntimeLumenGeometryPatchCount += Cards.GeometryPatchCount;
+                RuntimeLumenBudgetLimitedMeshCount += Cards.bCardBudgetLimited ? 1 : 0;
+            }
+            else
+            {
+                ++RuntimeLumenCardFailureCount;
+                UE_LOG(LogTemp, Warning, TEXT("Runtime Lumen cards unavailable: %s, revision=%s"),
+                    Sh3dRuntimeLumenCards::StatusName(Cards.Status), *OutGroup.Revision);
+            }
+        }
         ++StaticMeshResourceBuildCount;
         if (StaticMesh->bSupportRayTracing)
         {
@@ -3305,25 +3993,37 @@ bool ASh3dSceneActor::BuildMeshGroup(
         Component->SetGenerateOverlapEvents(false);
         Component->SetCanEverAffectNavigation(false);
         Component->SetCastShadow(bCastsShadow);
-        Component->SetAffectDynamicIndirectLighting(bCastsShadow);
-        Component->SetAffectDistanceFieldLighting(bCastsShadow);
+        Component->SetAffectDynamicIndirectLighting(bStandardShadow);
+        Component->SetAffectDistanceFieldLighting(bStandardShadow);
+        if (Policy == ESh3dMeshShadowPolicy::RayTranslucentTransmission)
+        {
+            // Only the RT opacity-visibility pass may attenuate this surface;
+            // contact/volume/distance-field paths would make opaque blockers.
+            Component->bCastContactShadow = false;
+            Component->bCastVolumetricTranslucentShadow = false;
+        }
         Component->bDisallowNanite = true;
         Component->RegisterComponent();
         OutGroup.Components.Add(Component);
+        OutGroup.ShadowPolicies.Add(static_cast<uint8>(Policy));
         OutGroup.SectionCount += BatchSectionCount;
         OutGroup.TriangleCount += BatchTriangleCount;
     };
 
-    // Opaque/masked and translucent geometry remain separate so transparent
-    // surfaces never enter shadow, distance-field or indirect-lighting passes.
+    // Preserve the legacy two batches. The opt-in diagnostic adds a third
+    // typed, non-thin transmission class without mixing glass into it.
     // Each shadow class of one home object is a single runtime build and draw
     // primitive, which keeps the draw call count close to the previous
     // whole-scene batches while making an edit rebuild only the object that
     // actually changed.
-    BuildBatch(true);
+    BuildBatch(ESh3dMeshShadowPolicy::StandardShadow);
     if (bBuildSucceeded)
     {
-        BuildBatch(false);
+        BuildBatch(ESh3dMeshShadowPolicy::LegacyNoShadow);
+    }
+    if (bBuildSucceeded && bRayTranslucentShadowTrial)
+    {
+        BuildBatch(ESh3dMeshShadowPolicy::RayTranslucentTransmission);
     }
     return bBuildSucceeded;
 }
@@ -3426,14 +4126,16 @@ bool ASh3dSceneActor::EnsureVisualAsset(
     Runtime.StaticMeshResourceBuilds = StaticMeshResourceBuildCount - StaticBuildsBefore;
     Runtime.MaterialResourceBuilds = MaterialResourceBuildCount - MaterialBuildsBefore;
     Runtime.RayTracingGeometryBuilds = RayTracingGeometryBuildCount - RayTracingBuildsBefore;
-    for (UActorComponent* Component : Built.Components)
+    for (int32 Index = 0; Index < Built.Components.Num(); ++Index)
     {
+        UActorComponent* Component = Built.Components[Index];
         if (UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(Component))
         {
             if (UStaticMesh* Mesh = MeshComponent->GetStaticMesh())
             {
                 Runtime.Meshes.Add(Mesh);
                 Runtime.CastShadow.Add(MeshComponent->CastShadow ? 1 : 0);
+                Runtime.ShadowPolicies.Add(Built.ShadowPolicies[Index]);
             }
         }
     }
@@ -3480,6 +4182,7 @@ bool ASh3dSceneActor::CreateSceneObject(
     OutRuntime.GeometryRevision = Asset->GeometryRevision;
     OutRuntime.SectionCount = Asset->SectionCount;
     OutRuntime.TriangleCount = Asset->TriangleCount;
+    const bool bWall = Descriptor.SceneObjectId.StartsWith(TEXT("architecture:wall:"));
     for (int32 Index = 0; Index < Asset->Meshes.Num(); ++Index)
     {
         UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(this);
@@ -3491,13 +4194,72 @@ bool ASh3dSceneActor::CreateSceneObject(
         Component->SetCanEverAffectNavigation(false);
         const bool bCastsShadow = Asset->CastShadow.IsValidIndex(Index)
             && Asset->CastShadow[Index] != 0;
+        const ESh3dMeshShadowPolicy Policy = Asset->ShadowPolicies.IsValidIndex(Index)
+            ? static_cast<ESh3dMeshShadowPolicy>(Asset->ShadowPolicies[Index])
+            : bCastsShadow ? ESh3dMeshShadowPolicy::StandardShadow : ESh3dMeshShadowPolicy::LegacyNoShadow;
+        const bool bStandardShadow = Policy == ESh3dMeshShadowPolicy::StandardShadow;
         Component->SetCastShadow(bCastsShadow);
-        Component->SetAffectDynamicIndirectLighting(bCastsShadow);
-        Component->SetAffectDistanceFieldLighting(bCastsShadow);
+        Component->SetAffectDynamicIndirectLighting(bStandardShadow);
+        Component->SetAffectDistanceFieldLighting(bStandardShadow);
+        if (Policy == ESh3dMeshShadowPolicy::RayTranslucentTransmission)
+        {
+            Component->bCastContactShadow = false;
+            Component->bCastVolumetricTranslucentShadow = false;
+        }
         Component->bDisallowNanite = true;
+        Component->SetVisibility(Descriptor.bVisible);
+        const bool bTrace = Descriptor.SceneObjectId.StartsWith(TEXT("architecture:wall-trace:"));
+        if (bTrace)
+        {
+            Component->SetCastShadow(false);
+            Component->SetAffectDynamicIndirectLighting(false);
+            Component->SetAffectDistanceFieldLighting(false);
+            Component->SetVisibleInRayTracing(false);
+            Component->bVisibleInReflectionCaptures = false;
+            Component->bVisibleInRealTimeSkyCaptures = false;
+        }
+        if (bWall)
+        {
+            // The camera copy may fade or become wireframe. It must never
+            // change the geometry or materials seen by light rays.
+            Component->SetCastShadow(false);
+            Component->SetAffectDynamicIndirectLighting(false);
+            Component->SetAffectDistanceFieldLighting(false);
+            Component->SetVisibleInRayTracing(false);
+            Component->bVisibleInReflectionCaptures = false;
+            Component->bVisibleInRealTimeSkyCaptures = false;
+
+            UStaticMeshComponent* Lighting = NewObject<UStaticMeshComponent>(this);
+            Lighting->SetupAttachment(ObjectRoot);
+            Lighting->SetStaticMesh(Asset->Meshes[Index]);
+            Lighting->SetMobility(EComponentMobility::Movable);
+            Lighting->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Lighting->SetGenerateOverlapEvents(false);
+            Lighting->SetCanEverAffectNavigation(false);
+            Lighting->SetCastShadow(bCastsShadow);
+            Lighting->SetCastHiddenShadow(bCastsShadow && Descriptor.bVisible);
+            Lighting->SetAffectDynamicIndirectLighting(bStandardShadow);
+            Lighting->SetAffectIndirectLightingWhileHidden(bStandardShadow && Descriptor.bVisible);
+            Lighting->SetAffectDistanceFieldLighting(bStandardShadow);
+            if (Policy == ESh3dMeshShadowPolicy::RayTranslucentTransmission)
+            {
+                Lighting->bCastContactShadow = false;
+                Lighting->bCastVolumetricTranslucentShadow = false;
+            }
+            Lighting->SetVisibleInRayTracing(Descriptor.bVisible);
+            Lighting->bDisallowNanite = true;
+            Lighting->SetVisibility(Descriptor.bVisible);
+            // Keep RenderInMainPass enabled: Unreal excludes the mesh from
+            // hardware ray tracing otherwise. HiddenInGame hides camera/depth
+            // draws while the two hidden-lighting flags retain shadows and GI.
+            Lighting->SetHiddenInGame(true);
+            Lighting->RegisterComponent();
+            OutRuntime.WallLightingComponents.Add(Lighting);
+        }
         Component->RegisterComponent();
         OutRuntime.Components.Add(Component);
     }
+    ApplyWallViewVisibility(OutRuntime, Descriptor);
     return true;
 }
 
@@ -3520,7 +4282,10 @@ bool ASh3dSceneActor::InstallMaterialBinding(
         OutError = TEXT("Material Binding family did not match its Visual Asset section");
         return false;
     }
-    bool bHasShadowComponent = false;
+    TSet<uint8> PresentPolicies;
+    const bool bTypedFamily = OptionalObjectField(
+        Asset->Sections[Descriptor.SectionIndex]->AsObject(), TEXT("family")).IsValid();
+    const ESh3dMeshShadowPolicy BindingPolicy = MeshShadowPolicy(Descriptor.Family, bTypedFamily);
     int32 MaterialSlot = 0;
     for (int32 Index = 0; Index < Asset->Sections.Num(); ++Index)
     {
@@ -3530,16 +4295,20 @@ bool ASh3dSceneActor::InstallMaterialBinding(
             OutError = TEXT("Visual Asset section family became unavailable");
             return false;
         }
-        bHasShadowComponent |= CandidateFamily.bCastsShadow;
+        const bool bCandidateTyped = OptionalObjectField(Asset->Sections[Index]->AsObject(), TEXT("family")).IsValid();
+        const ESh3dMeshShadowPolicy CandidatePolicy = MeshShadowPolicy(CandidateFamily, bCandidateTyped);
+        PresentPolicies.Add(static_cast<uint8>(CandidatePolicy));
         if (Index < static_cast<int32>(Descriptor.SectionIndex)
-            && CandidateFamily.bCastsShadow == Descriptor.Family.bCastsShadow)
+            && CandidatePolicy == BindingPolicy)
         {
             ++MaterialSlot;
         }
     }
-    const int32 ComponentIndex = Descriptor.Family.bCastsShadow
-        ? 0
-        : bHasShadowComponent ? 1 : 0;
+    int32 ComponentIndex = 0;
+    for (uint8 Policy = 0; Policy < static_cast<uint8>(BindingPolicy); ++Policy)
+    {
+        ComponentIndex += PresentPolicies.Contains(Policy) ? 1 : 0;
+    }
     if (!SceneObject.Components.IsValidIndex(ComponentIndex))
     {
         OutError = TEXT("Material Binding could not resolve its per-object mesh component");
@@ -3559,7 +4328,7 @@ bool ASh3dSceneActor::InstallMaterialBinding(
     }
     UMaterialInterface* Parent = LoadObject<UMaterialInterface>(
         nullptr,
-        *Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(Descriptor.Family));
+        *MaterialFamilyAssetPath(Descriptor.Family, bTypedFamily));
     if (!Parent)
     {
         OutError = TEXT("precompiled Material Shader Family asset was unavailable");
@@ -3573,11 +4342,25 @@ bool ASh3dSceneActor::InstallMaterialBinding(
     }
     ++MaterialResourceBuildCount;
     ApplyMaterialState(*Material, Descriptor.State);
+    if (SceneObject.WallLightingComponents.IsValidIndex(ComponentIndex))
+    {
+        UMaterialInstanceDynamic* LightingMaterial = UMaterialInstanceDynamic::Create(Parent, this);
+        if (!LightingMaterial)
+        {
+            OutError = TEXT("Unreal could not create the wall lighting material");
+            return false;
+        }
+        ++MaterialResourceBuildCount;
+        ApplyMaterialState(*LightingMaterial, Descriptor.State);
+        SceneObject.WallLightingComponents[ComponentIndex]->SetMaterial(MaterialSlot, LightingMaterial);
+        OutRuntime.WallLightingMaterial = LightingMaterial;
+    }
     Component->SetMaterial(MaterialSlot, Material);
     OutRuntime.Material = Material;
     OutRuntime.Component = Component;
     OutRuntime.MaterialSlot = MaterialSlot;
     OutRuntime.Descriptor = Descriptor;
+    OutRuntime.bTypedShaderFamily = bTypedFamily;
     ApplyEnvironmentMaterialOverrides(OutRuntime);
     ApplyEnvironmentDrawingMode(OutRuntime);
     return true;
@@ -3591,6 +4374,37 @@ void ASh3dSceneActor::ApplyMaterialState(
         ? nullptr
         : TextureVisualAssetCache.FindRef(State.TextureAssetId);
     Sh3dMaterialRuntime::ApplyState(Material, State, Texture);
+    // Normal/PBR maps are linear data; authored emission is sampled as sRGB color.
+    const TCHAR* Maps[] = {TEXT("normal"), TEXT("roughness"), TEXT("metallic"), TEXT("ao"), TEXT("height"), TEXT("emissive")};
+    const TCHAR* Parameters[] = {TEXT("NormalTexture"), TEXT("RoughnessTexture"), TEXT("MetallicTexture"), TEXT("OcclusionTexture"), TEXT("HeightTexture"), TEXT("EmissiveTexture")};
+    const TCHAR* Uses[] = {TEXT("UseNormalTexture"), TEXT("UseRoughnessTexture"), TEXT("UseMetallicTexture"), TEXT("UseOcclusionTexture"), TEXT("UseHeightTexture"), TEXT("UseEmissiveTexture")};
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Maps); ++Index)
+    {
+        UTexture2D* Technical = nullptr;
+        if (const FString* Id = State.TechnicalTextureAssetIds.Find(Maps[Index]))
+        {
+            const FString CacheKey = FString::Printf(TEXT("finish:%s:%s"), Maps[Index], **Id);
+            Technical = RuntimeTextureCache.FindRef(CacheKey);
+            if (!Technical)
+            {
+                TArray<uint8> Bytes;
+                FString DiskPath;
+                if (ReloadAssetSource(*Id, true, Bytes, DiskPath))
+                {
+                    const bool bEmissive = FCString::Strcmp(Maps[Index], TEXT("emissive")) == 0;
+                    Technical = Sh3dRuntimeTexture::FromBuffer(Bytes, bEmissive, Index == 0);
+                    if (Technical)
+                    {
+                        RuntimeTextures.Add(Technical);
+                        RuntimeTextureCache.Add(CacheKey, Technical);
+                    }
+                }
+            }
+        }
+        Material.SetScalarParameterValue(Uses[Index], Technical ? 1.0f : 0.0f);
+        if (Technical) Material.SetTextureParameterValue(Parameters[Index], Technical);
+    }
+    Material.SetScalarParameterValue(TEXT("MetallicRoughnessPacked"), State.bMetallicRoughnessPacked ? 1.0f : 0.0f);
 }
 
 bool ASh3dSceneActor::CacheTextureVisualAssets(
@@ -3806,12 +4620,9 @@ bool ASh3dSceneActor::ReloadAssetSource(
         OutBytes.Reset();
         return false;
     }
-    FSHA256Signature Signature;
-    if (!FPlatformMisc::GetSHA256Signature(
-            OutBytes.GetData(),
-            static_cast<uint32>(OutBytes.Num()),
-            Signature)
-        || Signature.ToString().ToLower() != Digest)
+    FString VerifiedDigest;
+    if (!Sh3dLiveBridgeProtocol::ComputeSha256(OutBytes, VerifiedDigest)
+        || VerifiedDigest != Digest)
     {
         OutBytes.Reset();
         return false;
@@ -3916,6 +4727,23 @@ void ASh3dSceneActor::EnforceAssetCacheBudget()
     }
 }
 
+bool ASh3dSceneActor::ShouldSuppressSyntheticDirectionalFill(
+    const FSh3dLightDescriptor& Descriptor) const
+{
+    if (!bLumenHitLightingActive || bLegacyDirectionalFill
+        || Descriptor.Kind != ESh3dLightKind::Directional)
+    {
+        return false;
+    }
+    // These four reserved scene nodes are the legacy shadowless global fills.
+    // Preserve their descriptor identities for live updates while the physical
+    // sun, occluded skylight and Lumen supply native illumination.
+    return Descriptor.LightId == TEXT("scene-light:directional:0")
+        || Descriptor.LightId == TEXT("scene-light:directional:1")
+        || Descriptor.LightId == TEXT("scene-light:directional:2")
+        || Descriptor.LightId == TEXT("scene-light:directional:3");
+}
+
 bool ASh3dSceneActor::CreateLiveLight(
     const FSh3dLightDescriptor& Descriptor,
     FSh3dLightRuntime& OutRuntime,
@@ -3923,7 +4751,7 @@ bool ASh3dSceneActor::CreateLiveLight(
     FString& OutError)
 {
     OutRuntime.Descriptor = Descriptor;
-    if (Descriptor.Kind == ESh3dLightKind::Ambient)
+    if (Descriptor.Kind == ESh3dLightKind::Ambient || ShouldSuppressSyntheticDirectionalFill(Descriptor))
     {
         return true;
     }
@@ -3937,6 +4765,8 @@ bool ASh3dSceneActor::CreateLiveLight(
         }
         Light->SetupAttachment(SceneRoot);
         Light->SetMobility(EComponentMobility::Movable);
+        Light->SetAtmosphereSunLight(false);
+        Light->SetForwardShadingPriority(0);
         Light->SetCastShadows(false);
         Light->SetVolumetricScatteringIntensity(0.0f);
         Light->RegisterComponent();
@@ -4058,6 +4888,17 @@ void ASh3dSceneActor::RefreshAmbientLighting()
         : FLinearColor::White;
     EnvironmentSkyLight->SetLightColor(Environment.LightColorLinear * Tint);
     EnvironmentSkyLight->SetIntensity(1.0f + Energy);
+    if (SkySystem)
+    {
+        const bool bSkyWasEnabled = SkySystem->IsEnabled();
+        SkySystem->Configure(Environment.RealisticSky);
+        if (bSkyWasEnabled && !SkySystem->IsEnabled())
+        {
+            bHasSunState = false;
+            ApplyCameraSunState(LastLiveSunState);
+            ApplyAdaptiveQuality(bHostQualitySettled || bPrintForcedSettledQuality);
+        }
+    }
     EnvironmentSkyLight->RecaptureSky();
 }
 
@@ -4083,7 +4924,7 @@ void ASh3dSceneActor::ApplyEnvironmentMaterialOverrides(
     {
         UMaterialInterface* Parent = LoadObject<UMaterialInterface>(
             nullptr,
-            *Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(EffectiveFamily));
+            *MaterialFamilyAssetPath(EffectiveFamily));
         UMaterialInstanceDynamic* Replacement = Parent
             ? UMaterialInstanceDynamic::Create(Parent, this)
             : nullptr;
@@ -4274,6 +5115,8 @@ void ASh3dSceneActor::CreateLights(const TArray<TSharedPtr<FJsonValue>>& Lights)
         UDirectionalLightComponent* Fill = NewObject<UDirectionalLightComponent>(this);
         Fill->SetupAttachment(SceneRoot);
         Fill->SetMobility(EComponentMobility::Movable);
+        Fill->SetAtmosphereSunLight(false);
+        Fill->SetForwardShadingPriority(0);
         Fill->SetRelativeRotation(
             (DirectionalTravel.IsNearlyZero() ? -FVector::UpVector : DirectionalTravel.GetSafeNormal()).Rotation());
         Fill->SetLightColor(Normalized);
@@ -4296,6 +5139,237 @@ void ASh3dSceneActor::CreateLights(const TArray<TSharedPtr<FJsonValue>>& Lights)
     }
 }
 
+void ASh3dSceneActor::ConfigureRayTranslucentShadowTrial()
+{
+    bRayTranslucentShadowTrial = FParse::Param(
+        FCommandLine::Get(), TEXT("Sh3dRayTranslucentShadowTrial"));
+    if (bRayTranslucentShadowTrial)
+    {
+        // UE 5.8 evaluates accumulated scalar visibility in a separate
+        // translucent RT shadow ray. This is attenuation, not angular scattering.
+        SetConsoleVariable(TEXT("r.RayTracing.Shadows.Translucency"), 1);
+    }
+}
+
+void ASh3dSceneActor::ConfigureLinearSunColorTrial()
+{
+    bLinearSunColorTrial = FParse::Param(FCommandLine::Get(), TEXT("Sh3dLinearSunColorTrial"));
+}
+
+void ASh3dSceneActor::ConfigureSolidOpticsTrial()
+{
+    bSolidOpticsTrial = FParse::Param(FCommandLine::Get(), TEXT("Sh3dSolidOpticsTrial"));
+    if (!bSolidOpticsTrial) return;
+    SetConsoleVariable(TEXT("r.RayTracedTranslucency.Allowed"), 1);
+    SetConsoleVariable(TEXT("r.RayTracedTranslucency.UseRayTracedRefraction"), 1);
+    SetConsoleVariable(TEXT("r.RayTracedTranslucency.ForceOpaque"), 0);
+    SetConsoleVariable(TEXT("r.RayTracedTranslucency.MaxPrimaryHitEvents"), 8);
+    SetConsoleVariable(TEXT("r.RayTracedTranslucency.MaxSecondaryHitEvents"), 4);
+}
+
+void ASh3dSceneActor::ConfigurePhysicalNormalTrial()
+{
+    bPhysicalNormalTrial = FParse::Param(FCommandLine::Get(), TEXT("Sh3dPhysicalNormalTrial"));
+}
+
+void ASh3dSceneActor::AppendPhysicalNormalTelemetry(FJsonObject& Status) const
+{
+    uint64 Eligible = 0;
+    uint64 Corrected = 0;
+    for (const auto& Entry : MaterialBindings)
+    {
+        const FSh3dMaterialBindingRuntime& Binding = Entry.Value;
+        const auto& Family = Binding.Descriptor.Family;
+        if (Family.bTwoSided || (Family.AlphaMode != ESh3dMaterialAlphaMode::Opaque
+            && Family.OpticalSurface != ESh3dOpticalSurface::Solid)) continue;
+        ++Eligible;
+        if (Binding.Material && Binding.Material->GetMaterial()
+            && Binding.Material->GetMaterial()->GetName().StartsWith(TEXT("M_SH3D_PhysicalNormal"))) ++Corrected;
+    }
+    Status.SetBoolField(TEXT("physical_normal_trial"), bPhysicalNormalTrial);
+    Status.SetNumberField(TEXT("physical_normal_eligible_bindings"), static_cast<double>(Eligible));
+    Status.SetNumberField(TEXT("physical_normal_corrected_parent_bindings"), static_cast<double>(Corrected));
+    Status.SetStringField(TEXT("physical_normal_adapter"), TEXT("per-instance inverse-transpose normal; forward UV tangent; existing handedness and engine facing sign; no extra green inversion"));
+}
+
+void ASh3dSceneActor::AppendSolidOpticsTelemetry(FJsonObject& Status) const
+{
+    uint64 SolidBindings = 0;
+    uint64 ThinBindings = 0;
+    uint64 IorParents = 0;
+    for (const auto& Entry : MaterialBindings)
+    {
+        const FSh3dMaterialBindingRuntime& Binding = Entry.Value;
+        if (!Binding.bTypedShaderFamily) continue;
+        const ESh3dOpticalSurface Mode = Binding.Descriptor.Family.OpticalSurface;
+        if (Mode == ESh3dOpticalSurface::Solid)
+        {
+            ++SolidBindings;
+            if (Binding.Material && Binding.Material->GetMaterial()
+                && Binding.Material->GetMaterial()->RefractionMethod == RM_IndexOfRefraction)
+            {
+                ++IorParents;
+            }
+        }
+        else if (Mode == ESh3dOpticalSurface::Thin) ++ThinBindings;
+    }
+    const bool bRayGen = GRHISupportsRayTracingShaders;
+    const bool bSupported = bRayGen && IsHardwareRayTracingActive() && IsLumenHitLightingActive();
+    Status.SetBoolField(TEXT("solid_optics_trial"), bSolidOpticsTrial);
+    Status.SetBoolField(TEXT("solid_optics_raygen_supported"), bRayGen);
+    Status.SetBoolField(TEXT("solid_optics_runtime_supported"), bSupported);
+    Status.SetBoolField(TEXT("solid_optics_ray_translucency_cvar"), ConsoleVariableEnabled(TEXT("r.RayTracedTranslucency.Allowed")));
+    Status.SetBoolField(TEXT("solid_optics_ray_refraction_cvar"), ConsoleVariableEnabled(TEXT("r.RayTracedTranslucency.UseRayTracedRefraction")));
+    Status.SetBoolField(TEXT("solid_optics_ray_refraction_view"), EnvironmentPostProcess
+        && EnvironmentPostProcess->Settings.bOverride_TranslucencyType
+        && EnvironmentPostProcess->Settings.TranslucencyType == ETranslucencyType::RayTraced
+        && EnvironmentPostProcess->Settings.bOverride_RayTracingTranslucencyUseRayTracedRefraction
+        && EnvironmentPostProcess->Settings.RayTracingTranslucencyUseRayTracedRefraction);
+    Status.SetNumberField(TEXT("authored_solid_optical_bindings"), static_cast<double>(SolidBindings));
+    Status.SetNumberField(TEXT("authored_thin_optical_bindings"), static_cast<double>(ThinBindings));
+    Status.SetNumberField(TEXT("authored_ior_refraction_parent_bindings"), static_cast<double>(IorParents));
+    Status.SetStringField(TEXT("solid_optics_transport"), bSolidOpticsTrial && bSupported
+        ? TEXT("bent triangle-scene rays; alpha throughput; no full Beer or caustic guarantee")
+        : TEXT("screen-space IOR approximation; no solid volume transport"));
+}
+
+void ASh3dSceneActor::AppendRayTranslucentShadowTelemetry(FJsonObject& Status) const
+{
+    uint64 EligibleBindings = 0;
+    uint64 TransmissionParents = 0;
+    uint64 ShadowEnabledBindings = 0;
+    TSet<const UStaticMeshComponent*> TransmissionComponents;
+    for (const auto& Entry : MaterialBindings)
+    {
+        const FSh3dMaterialBindingRuntime& Binding = Entry.Value;
+        if (!Binding.bTypedShaderFamily
+            || Binding.Descriptor.Family.AlphaMode != ESh3dMaterialAlphaMode::Translucent
+            || Binding.Descriptor.Family.bThinTranslucent
+            || Binding.Descriptor.Family.OpticalSurface != ESh3dOpticalSurface::None)
+        {
+            continue;
+        }
+        ++EligibleBindings;
+        if (bRayTranslucentShadowTrial && Binding.Material && Binding.Material->GetMaterial()
+            && Binding.Material->CastsRayTracedShadows())
+        {
+            ++TransmissionParents;
+            const UStaticMeshComponent* Component = Binding.Component;
+            if (Binding.WallLightingMaterial)
+            {
+                if (const FSh3dSceneObjectRuntime* Object = SceneObjects.Find(Binding.Descriptor.SceneObjectId))
+                {
+                    const int32 Index = Object->Components.IndexOfByKey(Binding.Component);
+                    if (Object->WallLightingComponents.IsValidIndex(Index))
+                    {
+                        Component = Object->WallLightingComponents[Index];
+                    }
+                }
+            }
+            if (Component && Component->CastShadow && Component->bVisibleInRayTracing)
+            {
+                ++ShadowEnabledBindings;
+                TransmissionComponents.Add(Component);
+            }
+        }
+    }
+    const bool bTranslucentCvar = ConsoleVariableEnabled(TEXT("r.RayTracing.Shadows.Translucency"));
+    Status.SetBoolField(TEXT("ray_translucent_shadow_trial"), bRayTranslucentShadowTrial);
+    Status.SetBoolField(TEXT("ray_translucent_shadow_cvar"), bTranslucentCvar);
+    Status.SetBoolField(TEXT("ray_translucent_shadow_runtime_supported"),
+        IsRayTracingEnabled() && ConsoleVariableEnabled(TEXT("r.RayTracing.Shadows")));
+    Status.SetNumberField(TEXT("ray_translucent_shadow_eligible_bindings"), static_cast<double>(EligibleBindings));
+    Status.SetNumberField(TEXT("ray_translucent_shadow_parent_bindings"), static_cast<double>(TransmissionParents));
+    Status.SetNumberField(TEXT("ray_translucent_shadow_enabled_bindings"), static_cast<double>(ShadowEnabledBindings));
+    Status.SetNumberField(TEXT("ray_translucent_shadow_components"), TransmissionComponents.Num());
+    Status.SetStringField(TEXT("ray_translucent_shadow_transport"), TEXT("scalar beam attenuation; no angular scattering"));
+}
+
+ESh3dMeshShadowPolicy ASh3dSceneActor::MeshShadowPolicy(
+    const FSh3dMaterialShaderFamily& Family, bool bTypedFamily) const
+{
+    if (bTypedFamily && bRayTranslucentShadowTrial
+        && Family.AlphaMode == ESh3dMaterialAlphaMode::Translucent
+        && !Family.bThinTranslucent
+        && Family.OpticalSurface == ESh3dOpticalSurface::None)
+    {
+        return ESh3dMeshShadowPolicy::RayTranslucentTransmission;
+    }
+    return Family.bCastsShadow
+        ? ESh3dMeshShadowPolicy::StandardShadow : ESh3dMeshShadowPolicy::LegacyNoShadow;
+}
+
+FString ASh3dSceneActor::MaterialFamilyAssetPath(
+    const FSh3dMaterialShaderFamily& Family, bool bTypedFamily) const
+{
+    if (bPhysicalNormalTrial && !Family.bTwoSided)
+    {
+        if (Family.OpticalSurface == ESh3dOpticalSurface::Solid)
+            return TEXT("/Game/Materials/M_SH3D_PhysicalNormalOpticalSolidTranslucent.M_SH3D_PhysicalNormalOpticalSolidTranslucent");
+        if (Family.AlphaMode == ESh3dMaterialAlphaMode::Opaque)
+            return TEXT("/Game/Materials/M_SH3D_PhysicalNormalOpaque.M_SH3D_PhysicalNormalOpaque");
+    }
+    if (Family.OpticalSurface != ESh3dOpticalSurface::None)
+    {
+        return Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(Family);
+    }
+    if (MeshShadowPolicy(Family, bTypedFamily) == ESh3dMeshShadowPolicy::RayTranslucentTransmission)
+    {
+        return Family.bTwoSided
+            ? TEXT("/Game/Materials/M_SH3D_TransmissionShadowTranslucentTwoSided.M_SH3D_TransmissionShadowTranslucentTwoSided")
+            : TEXT("/Game/Materials/M_SH3D_TransmissionShadowTranslucent.M_SH3D_TransmissionShadowTranslucent");
+    }
+    FSh3dMaterialShaderFamily EffectiveFamily = Family;
+    if (bLegacyOpticalGlass)
+    {
+        EffectiveFamily.bThinTranslucent = false;
+    }
+    return Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(EffectiveFamily);
+}
+
+void ASh3dSceneActor::CreateExplicitSurroundingsVegetation(const FJsonObject& Environment)
+{
+    TArray<FSh3dSurroundingsVegetationInstance> Instances;
+    FString Error;
+    if (!Sh3dSurroundingsVegetation::Parse(Environment, Instances, Error))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("Skipping invalid surroundings vegetation: %s"), *Error);
+        return;
+    }
+    ExplicitVegetationRequestedCount = Instances.Num();
+    if (Instances.IsEmpty()) return;
+    // The current published resource allowlist contains one complete cooked tree.
+    UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr,
+        *Sh3dSurroundingsVegetation::MeshAssetPath(Instances[0].ResourceKey));
+    if (!Mesh)
+    {
+        ExplicitVegetationMissingAssetCount = Instances.Num();
+        UE_LOG(LogTemp, Warning, TEXT("Shipped whole-tree resource is unavailable"));
+        return;
+    }
+    UHierarchicalInstancedStaticMeshComponent* Trees =
+        NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
+    Trees->SetupAttachment(SceneRoot);
+    Trees->SetStaticMesh(Mesh);
+    Trees->SetMobility(EComponentMobility::Static);
+    Trees->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Trees->SetCanEverAffectNavigation(false);
+    Trees->SetCastShadow(bEnvironmentShadowsEnabled);
+    Trees->bDisallowNanite = false;
+    Trees->RegisterComponent();
+    Trees->PreAllocateInstancesMemory(Instances.Num());
+    const auto Bounds = Mesh->GetBounds();
+    const double GroundZ = Bounds.Origin.Z - Bounds.BoxExtent.Z;
+    for (const auto& Instance : Instances)
+    {
+        Trees->AddInstance(Sh3dSurroundingsVegetation::Transform(Instance, GroundZ));
+    }
+    EnvironmentComponents.Add(Trees);
+    ++StaticEnvironmentResourceBuildCount;
+    ExplicitVegetationInstanceCount = Trees->GetInstanceCount();
+    bExplicitVegetationNaniteActive = Mesh->HasValidNaniteData();
+}
+
 UMaterialInterface* ASh3dSceneActor::CreateMaterial(
     const TSharedPtr<FJsonObject>& MaterialObject)
 {
@@ -4313,29 +5387,31 @@ UMaterialInterface* ASh3dSceneActor::CreateMaterial(
 
     double Opacity = 1.0;
     bool bTwoSided = false;
+    bool bThinTranslucent = false;
     FString AlphaMode = TEXT("opaque");
     if (MaterialObject.IsValid())
     {
         MaterialObject->TryGetNumberField(TEXT("opacity"), Opacity);
         MaterialObject->TryGetBoolField(TEXT("two_sided"), bTwoSided);
+        MaterialObject->TryGetBoolField(TEXT("thin_translucent"), bThinTranslucent);
         MaterialObject->TryGetStringField(TEXT("alpha_mode"), AlphaMode);
     }
     const bool bMasked = AlphaMode == TEXT("masked");
     const bool bTranslucent = AlphaMode == TEXT("translucent");
-    const TCHAR* ParentPath = bMasked
-        ? (bTwoSided
-            ? TEXT("/Game/Materials/M_SH3D_MaskedTwoSided.M_SH3D_MaskedTwoSided")
-            : TEXT("/Game/Materials/M_SH3D_Masked.M_SH3D_Masked"))
-        : bTranslucent
-            ? (bTwoSided
-            ? TEXT("/Game/Materials/M_SH3D_TranslucentTwoSided.M_SH3D_TranslucentTwoSided")
-            : TEXT("/Game/Materials/M_SH3D_Translucent.M_SH3D_Translucent"))
-            : (bTwoSided
-                ? TEXT("/Game/Materials/M_SH3D_OpaqueTwoSided.M_SH3D_OpaqueTwoSided")
-                : TEXT("/Game/Materials/M_SH3D_Opaque.M_SH3D_Opaque"));
+    FSh3dMaterialShaderFamily Family{
+        bMasked ? ESh3dMaterialAlphaMode::Masked
+            : bTranslucent ? ESh3dMaterialAlphaMode::Translucent : ESh3dMaterialAlphaMode::Opaque,
+        bTwoSided,
+        !bTranslucent,
+        bThinTranslucent && bTranslucent};
+    FSh3dMaterialState Optics;
+    if (MaterialObject.IsValid()
+        && !Sh3dMaterialRuntime::ParseOpticalCompatibility(*MaterialObject, Family, Optics)) return nullptr;
+    // Legacy/environment materials have no typed transmission-shadow policy.
+    const FString ParentPath = MaterialFamilyAssetPath(Family, false);
     UMaterialInterface* Parent = LoadObject<UMaterialInterface>(
         nullptr,
-        ParentPath);
+        *ParentPath);
     if (!Parent)
     {
         Parent = UMaterial::GetDefaultMaterial(MD_Surface);
@@ -4349,6 +5425,16 @@ UMaterialInterface* ASh3dSceneActor::CreateMaterial(
     }
     const FLinearColor BaseColor = ReadColor(MaterialObject->GetArrayField(TEXT("base_color_linear")), FLinearColor::White);
     Material->SetVectorParameterValue(TEXT("BaseColor"), BaseColor);
+    if (Optics.bHasIndexOfRefraction)
+    {
+        Material->SetScalarParameterValue(TEXT("IndexOfRefraction"), Optics.IndexOfRefraction);
+    }
+    FSh3dMaterialState Emission;
+    Sh3dMaterialRuntime::ParseEmissionIntent(*MaterialObject, Emission);
+    Material->SetVectorParameterValue(TEXT("EmissiveColor"),
+        Emission.bHasEmissiveColorLinear ? Emission.EmissiveColorLinear : FLinearColor::Black);
+    Material->SetVectorParameterValue(TEXT("EmissiveTextureMultiplier"),
+        Emission.bHasEmissiveColorLinear ? Emission.EmissiveColorLinear : FLinearColor::White);
     Material->SetScalarParameterValue(TEXT("Roughness"), MaterialObject->GetNumberField(TEXT("roughness")));
     Material->SetScalarParameterValue(TEXT("Specular"), MaterialObject->GetNumberField(TEXT("specular")));
     Material->SetScalarParameterValue(TEXT("Metallic"), MaterialObject->GetNumberField(TEXT("metallic")));
@@ -4451,6 +5537,7 @@ UMaterialInterface* ASh3dSceneActor::CreateMaterial(
     ApplyTechnicalTexture(TEXT("occlusion_texture_file"), TEXT("OcclusionTexture"), TEXT("UseOcclusionTexture"), false);
     ApplyTechnicalTexture(TEXT("emissive_texture_file"), TEXT("EmissiveTexture"), TEXT("UseEmissiveTexture"), true);
     ApplyTechnicalTexture(TEXT("opacity_texture_file"), TEXT("OpacityTexture"), TEXT("UseOpacityTexture"), false);
+    ApplyTechnicalTexture(TEXT("height_texture_file"), TEXT("HeightTexture"), TEXT("UseHeightTexture"), false);
     bool bMetallicRoughnessPacked = false;
     MaterialObject->TryGetBoolField(TEXT("metallic_roughness_packed"), bMetallicRoughnessPacked);
     Material->SetScalarParameterValue(

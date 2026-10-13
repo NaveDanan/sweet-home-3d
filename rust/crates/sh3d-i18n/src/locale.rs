@@ -358,7 +358,10 @@ pub struct TertiaryCollator(CollatorBorrowed<'static>);
 
 impl TertiaryCollator {
     pub fn new(locale: &LocaleId) -> Result<Self, I18nError> {
-        let locale = locale.code().replace('_', "-").parse::<Locale>()
+        let locale = locale
+            .code()
+            .replace('_', "-")
+            .parse::<Locale>()
             .map_err(|error| I18nError::InvalidLocale(error.to_string()))?;
         let mut options = CollatorOptions::default();
         options.strength = Some(Strength::Tertiary);

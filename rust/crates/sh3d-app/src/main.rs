@@ -7,18 +7,28 @@ mod catalog_icons;
 mod catalog_tree;
 mod commands;
 mod detached_view;
+mod drawing_set_ui;
 mod font_profile;
 mod furniture_table;
+mod furniture_update;
 mod gpu3d;
+#[cfg(debug_assertions)]
+mod wall_material_repro;
 mod library_import;
+mod navigation_pad;
 mod obj_export;
 mod pdf_export;
 mod photo_dialog;
 mod plan_context_menu;
+mod plan_cursor;
 mod plan_drop;
 mod plan_handle_drag;
+mod preferences_dialog;
 mod raster_worker;
+mod render_dialogs;
 mod site_editor;
+mod terrain_import_dialog;
+mod terrain_ui;
 mod video_dialog;
 
 use action_shell::{ActionShell, PreferencesDialogState};
@@ -56,12 +66,21 @@ use obj_export::{
     should_offer_selection_export, start_obj_export, suggested_obj_name,
 };
 use pdf_export::{
-    PdfClockText, PdfPlanResources, build_pdf_plan_display, build_pdf_report, export_pdf_to_path,
-    rgba8_to_pdf_raster, suggested_pdf_name,
+    PdfClockText, PdfPlanResources, PdfUnits, build_pdf_plan_levels, build_pdf_report,
+    export_pdf_to_path, home_at_printed_level, printed_plan_levels, rgba8_to_pdf_raster,
+    suggested_pdf_name,
 };
-use photo_dialog::{PhotoDialogState, encode_photo_png, render_photo};
-use plan_handle_drag::{ActivePlanHandleDrag, ActivePlanMoveDrag, cursor_for_handle};
+use photo_dialog::{
+    JAVA_MAX_PHOTO_DIMENSION, JAVA_MIN_PHOTO_DIMENSION, PhotoDialogState, encode_photo_png,
+    render_photo,
+};
+use plan_cursor::{JavaPlanCursor, PlanCursor, plan_cursor_for_handle};
+use plan_handle_drag::{ActivePlanHandleDrag, ActivePlanMoveDrag, wall_side_dimension_lines};
 use raster_worker::{RasterWorker, RasterWorkerResult, RasterWorkerScene};
+use render_dialogs::{
+    PHOTO_SIZE_PRESETS, RenderProgressReport, cinematic_progress_detail, cpu_progress_detail,
+    elapsed_label, fit_preview_size, photo_quality_stops, video_quality_stops,
+};
 use sh3d_app::asset_licence_review::{
     AssetLicenceReview, AssetLicenceReviewWorkflow, LocalAssetDecisions, ReviewContext,
     ReviewDialogOutcome,
@@ -75,13 +94,20 @@ use sh3d_app::camera_dialog::{
     StoredCameraPhotosDialogState, stored_camera_menu_entries,
 };
 use sh3d_app::camera_photos::{CameraPhotosRequest, render_stored_camera_photos};
+use sh3d_app::cinematic_render::{
+    CinematicCaptureSession, CinematicFrameRequest, cinematic_camera_unavailable_reason,
+    cinematic_error_allows_cpu_fallback, cinematic_photo_render_settings,
+    cinematic_video_render_settings, render_cinematic_photo,
+};
 use sh3d_app::clipboard::{AppClipboardCoordinator, AppClipboardFocus};
 use sh3d_app::dialog_theme;
 use sh3d_app::fab_import::{
-    CatalogTextureCandidate, DownloadedArchive, FabFurnitureImportWorkflow, FurniturePickerRequest,
-    PreparedFabFurniture, TextureCandidateOrigin, read_asset_provenance_sidecar,
+    CatalogTextureCandidate, DownloadedArchive, FAB_DOWNLOAD_GUIDANCE, FabFurnitureImportWorkflow,
+    FurniturePickerRequest, PreparedFabFurniture, TextureCandidateOrigin,
+    read_asset_provenance_sidecar,
 };
-use sh3d_app::furniture_workshop::{self, FurnitureWorkshopController};
+use sh3d_app::furniture_workshop::FurnitureWorkshopController;
+use sh3d_app::furniture_workshop_ui::{WorkshopAction, WorkshopWindow};
 use sh3d_app::help_ui::{DesktopHelp, HelpUiEvent, HelpUiStrings};
 use sh3d_app::home_furniture_dialog::{
     HomeFurnitureDialogAction, HomeFurnitureDialogState, MaterialPreviewTriangle,
@@ -95,8 +121,7 @@ use sh3d_app::import_wizard::{
     persist_user_texture_with_provenance,
 };
 use sh3d_app::level_ui::{
-    DEFAULT_NEW_FLOOR_THICKNESS_CM, LevelDialogState, LevelSelectionState, level_tabs,
-    select_level, synchronize_selected_level,
+    LevelDialogState, LevelSelectionState, level_tabs, select_level, synchronize_selected_level,
 };
 use sh3d_app::live_viewport::{
     Unreal3dFrame, Unreal3dStatus, Unreal3dViewport,
@@ -113,20 +138,20 @@ use sh3d_app::plan_dialog_localization::{
 use sh3d_app::plan_gesture_feedback::{
     EditableProperty, PlanCreationMode, PlanEditionState, PlanEditionStep, PlanGestureFeedback,
     creation_feedback, dimension_next_step, editable_angle_degrees, editable_unit_suffix,
-    geometry_angle_feedback, geometry_dimension_lines, geometry_tooltip, plan_length_unit,
-    polyline_next_step, resolve_angle_point, resolve_diagonal_point, resolve_length_point,
-    room_next_step, wall_next_step,
+    geometry_angle_feedback, geometry_dimension_lines, geometry_tooltip, in_progress_room,
+    plan_length_unit, polyline_next_step, resolve_angle_point, resolve_diagonal_point,
+    resolve_length_point, room_next_step, wall_next_step,
 };
 use sh3d_app::plan_property_dialog::{
     CompassDialogState, DialogAction, DimensionLineDialogState, Home3DAttributesDialogState,
     LabelDialogState, PolylineDialogState, RoomDialogState, WallDialogState,
 };
 use sh3d_app::print_preview::{
-    PrintPreviewDocument, PrintPreviewNavigationKey, PrintPreviewPageKind,
+    PrintPreviewDocument, PrintPreviewNavigationKey, PrintPreviewOptions, PrintPreviewPageKind,
+    PrintPreviewPlanLevel,
 };
 use sh3d_app::recovery_coordinator::{AppRecoveryCoordinator, DESKTOP_RECOVERY_TICK};
 use sh3d_app::theme::{self, AppTheme};
-use sh3d_app::workshop_server::ServerState;
 use sh3d_catalog::{
     BuiltInCatalog, CatalogItem, CatalogLocale, CatalogTexture, LibraryOverwritePolicy,
     PreferenceLengthUnit, load_builtin_catalog, load_builtin_textures_catalog,
@@ -149,10 +174,10 @@ use sh3d_command::{
 };
 use sh3d_content::ContentRef;
 use sh3d_core::{
-    AspectRatio, Camera, CameraKind, CameraLens, ContentProperty, DEFAULT_WALL_HEIGHT_CM,
-    DimensionLine, FurnitureKind, Home, HomePieceOfFurniture, HomeTexture, ObjectId,
-    PaperOrientation, Polyline, PolylineArrowStyle, PolylineCapStyle, PolylineDashStyle,
-    PolylineJoinStyle, Room, TextStyle, Wall,
+    AspectRatio, Camera, CameraKind, CameraLens, ContentProperty, DimensionLine, FurnitureKind,
+    Home, HomePieceOfFurniture, HomeTexture, ObjectId, PaperOrientation, Polyline,
+    PolylineArrowStyle, PolylineCapStyle, PolylineDashStyle, PolylineJoinStyle, Room, TextStyle,
+    Wall,
 };
 #[cfg(test)]
 use sh3d_core::{Label, TextAlignment};
@@ -171,8 +196,8 @@ use sh3d_io::{
     save_sh3d_with_asset_licence_manifest, write_home_xml,
 };
 use sh3d_photo::{
-    CancellationToken, PhotoCamera, PhotoImage, PhotoQuality, PhotoRenderOptions, PhotoScene,
-    PhotoSunSky,
+    CancellationToken, PhotoCamera, PhotoImage, PhotoProgress, PhotoQuality, PhotoRenderOptions,
+    PhotoScene, PhotoSunSky,
 };
 use sh3d_platform::{
     WindowRect, desktop_pointer_state, ensure_detached_window_owner, rectangle_partially_visible,
@@ -199,13 +224,14 @@ use sh3d_scene::{
     Environment3dOptions, FurnitureModelOptions, FurnitureSceneState, ModelCullFace,
     ModelPrimitive, SceneCamera, SceneDrawingMode, SceneEnvironment3d, SceneFurnitureModels,
     SceneGraph, SceneMaterialSlot, SceneModelAsset, SceneSurfaceTextures, Sh3dArchiveModelResolver,
-    SurfaceTextureOptions, project_environment_3d,
+    SurfaceTextureOptions, presented_terrain_hash, project_environment_3d,
     project_surface_textures,
 };
 use sh3d_undo::ContextUndoHistory;
+use sh3d_unreal::CinematicCaptureError;
 use sh3d_video::{
-    HomeEncodedVideo, HomeVideoExportOptions, VideoPath, VideoProgress, VideoQuality,
-    export_projected_home_mjpeg_video,
+    HomeEncodedVideo, HomeVideoExportOptions, VideoError, VideoPath, VideoProgress, VideoQuality,
+    export_mjpeg_video_with_frame_renderer, export_projected_home_mjpeg_video,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -232,6 +258,7 @@ const CATALOG_WIDTH: f32 = 330.0;
 /// Height of the header's first row: logo, menus, document title and the theme
 /// toggle (`.sh3d-title-row`).
 const HEADER_TITLE_ROW_HEIGHT: f32 = 26.0;
+const WALL_VIEW_BUTTON_WIDTH: f32 = 122.0;
 /// Height of the ribbon strip below it (`.ribbon-toolbar`).
 const RIBBON_HEIGHT: f32 = 66.0;
 /// Height the group caption reserves above the buttons (`.group-label`).
@@ -276,8 +303,8 @@ const RIBBON_COLLAPSED_PREFERENCE: &str = "com.eteks.sweethome3d.SweetHome3D.Rib
 const MENU_ITEM_PADDING: Vec2 = Vec2::new(7.0, 3.0);
 /// Font size of the menu bar labels.
 const MENU_FONT_SIZE: f32 = 12.0;
-/// Name of the menu holding this port's own Furniture Workshop entries, which
-/// has no Java counterpart.
+/// Caption of the ribbon dropdown under "Add to home" that holds this port's
+/// own Furniture Workshop entries, which have no Java counterpart.
 const WORKSHOP_MENU_NAME: &str = "Workshop";
 /// Background of the window behind the three main cards (`--bg-window`).
 fn window_background() -> Color32 {
@@ -296,6 +323,20 @@ fn disabled_text_foreground() -> Color32 {
 }
 fn selection_background() -> Color32 {
     theme::palette().selection
+}
+/// Java paints selection indicators with the indicator paint only, never
+/// with the selected-item highlight.
+fn is_plan_handle_role(role: StyleRole) -> bool {
+    matches!(
+        role,
+        StyleRole::HandleRotation
+            | StyleRole::HandleElevation
+            | StyleRole::HandleResize
+            | StyleRole::HandleHeight
+            | StyleRole::HandleArcExtent
+            | StyleRole::HandleMoveText
+            | StyleRole::HandleRotateText
+    )
 }
 fn selection_foreground() -> Color32 {
     theme::palette().on_selection
@@ -344,6 +385,10 @@ const HOME_PANE_CLASS: &str = "com.eteks.sweethome3d.swing.HomePane";
 // persisted scale by that ratio. ResolutionOracle pins this host reference.
 const JAVA_REFERENCE_RESOLUTION_SCALE: f32 = 11.0 / 12.0;
 const ACTIVE_WORKER_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// Longest wait for the Unreal viewer's still of the printed 3D view, which
+/// covers its settling time before the frame is read back.
+const PRINT_CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
+const PRINT_CAPTURE_POLL_INTERVAL: Duration = Duration::from_millis(30);
 const FRAME_BUDGET_60_HZ: Duration = Duration::from_nanos(16_666_667);
 const INTERACTION_REPAINT_INTERVAL: Duration = FRAME_BUDGET_60_HZ;
 const GEOMETRY_WORKER_DEFER: Duration = Duration::from_millis(32);
@@ -632,6 +677,13 @@ fn video_photo_options(preset: VideoPreset, quality: u32) -> PhotoRenderOptions 
     options
 }
 
+/// A created video shows the walls as shadows and ray-traced light see them:
+/// fully opaque. The walls transparency slider only helps navigate the 3D
+/// view, and every video renderer (Unreal, GPU, CPU) must agree on this.
+fn make_walls_opaque_for_video(home: &mut Home) {
+    home.environment.walls_alpha = 0.0;
+}
+
 fn visual_property_f32(home: &Home, suffix: &str) -> Option<f32> {
     home.properties
         .get(&format!("{VISUAL_PROPERTY_PREFIX}{suffix}"))?
@@ -773,41 +825,35 @@ fn paint_splitter_arrow(
     painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
-/// Whether a plan colour is the near-black default ink Java's `PlanComponent`
-/// draws walls, dimensions, text and the compass with, as opposed to a colour
-/// the user picked for one object.
-fn is_default_plan_ink(color: Color32) -> bool {
-    color.r() <= 60 && color.g() <= 60 && color.b() <= 60
+/// Re-lights one plan colour Java meant for a white sheet onto a dark canvas,
+/// the way the dark toolbar icons are re-lit.
+///
+/// Greys are inverted between the canvas and `ink`: white wall and furniture
+/// fills sink into the canvas, black outlines and text become `ink`, and the
+/// mid-grey room fill lands on a dark tone that light text stays readable on.
+/// Coloured values keep their hue and are only lifted to a readable
+/// lightness. The two are blended by saturation so near-greys don't jump.
+fn dark_canvas_plan_color(painted: Color32, canvas: Color32, ink: Color32) -> Color32 {
+    let (hue, saturation, lightness) = commands::to_hsl(painted.r(), painted.g(), painted.b());
+    let darkness = 1.0 - lightness;
+    // Squared so mid-greys stay closer to the canvas than to the ink.
+    let neutral = theme::mix(canvas, ink, darkness * darkness);
+    let coloured = if lightness >= 0.45 {
+        painted
+    } else {
+        let [r, g, b] = commands::from_hsl(hue, saturation, 0.45);
+        Color32::from_rgb(r, g, b)
+    };
+    let colour = ((saturation - 0.15) / 0.35).clamp(0.0, 1.0);
+    let mixed = theme::mix(neutral, coloured, colour);
+    Color32::from_rgba_unmultiplied(mixed.r(), mixed.g(), mixed.b(), painted.a())
 }
 
-/// Paints the isometric Sweet Home 3D cube that opens the header, reproducing
-/// the mock-up's `.sh3d-logo` artwork: a red lid over a blue left face and an
-/// amber right face.
-fn paint_app_logo(painter: &egui::Painter, rect: Rect) {
-    let side = rect.width().min(rect.height());
-    let rect = Rect::from_center_size(rect.center(), Vec2::splat(side));
-    let point = |x: f32, y: f32| rect.min + Vec2::new(x / 24.0 * side, y / 24.0 * side);
-    for (face, color) in [
-        (
-            [(12.0, 2.0), (22.0, 7.0), (12.0, 12.0), (2.0, 7.0)],
-            Color32::from_rgb(0xe2, 0x4a, 0x3b),
-        ),
-        (
-            [(2.0, 7.0), (12.0, 12.0), (12.0, 22.0), (2.0, 17.0)],
-            Color32::from_rgb(0x2b, 0x6c, 0xb0),
-        ),
-        (
-            [(12.0, 12.0), (22.0, 7.0), (22.0, 17.0), (12.0, 22.0)],
-            Color32::from_rgb(0xd6, 0x9e, 0x2e),
-        ),
-    ] {
-        painter.add(egui::Shape::convex_polygon(
-            face.into_iter().map(|(x, y)| point(x, y)).collect(),
-            color,
-            Stroke::NONE,
-        ));
-    }
-}
+/// Java's frame icon, the Sweet Home 3D house-in-a-box logo that opens the
+/// header.
+const APP_LOGO: egui::ImageSource<'static> = egui::include_image!(
+    "../../../../sweethome3d-code-r9047-trunk/SweetHome3D/src/com/eteks/sweethome3d/resources/frameIcon32x32.png"
+);
 
 /// Shape of one ribbon button, reproducing the reference design's
 /// `.btn-large`, `.btn-pill` and `.btn-square` variants.
@@ -1087,6 +1133,9 @@ fn selected_plan_bounds(home: &Home) -> Option<(glam::Vec2, glam::Vec2)> {
         piece: &HomePieceOfFurniture,
         include: &mut impl FnMut(glam::Vec2),
     ) {
+        if !piece.plan_visible() {
+            return;
+        }
         if home.selected_ids.contains(&piece.id) {
             for point in piece.points() {
                 include(point);
@@ -1165,9 +1214,7 @@ fn ruler_display_lists(
     cross_size_px: f32,
     unit: LengthUnitSystem,
 ) -> (PlanRulerDisplayList, PlanRulerDisplayList) {
-    let visible_min = transform.screen_to_model(glam::Vec2::new(canvas.left(), canvas.top()));
-    let visible_max = transform.screen_to_model(glam::Vec2::new(canvas.right(), canvas.bottom()));
-    let visible_bounds_cm = ModelRect::new(visible_min, visible_max);
+    let visible_bounds_cm = visible_plan_bounds(canvas, transform, 0.0);
     let options = |orientation| PlanRulerOptions {
         cross_size_px: Some(cross_size_px),
         ..PlanRulerOptions::windows_tahoma_11(
@@ -1183,14 +1230,77 @@ fn ruler_display_lists(
     )
 }
 
+fn rotated_ruler_display_list(
+    canvas: Rect,
+    transform: PlanTransform,
+    cross_size_px: f32,
+    unit: LengthUnitSystem,
+    orientation: PlanRulerOrientation,
+) -> (PlanRulerDisplayList, bool) {
+    let (start, end, extent) = match orientation {
+        PlanRulerOrientation::Horizontal => (
+            glam::Vec2::new(canvas.left(), canvas.top()),
+            glam::Vec2::new(canvas.right(), canvas.top()),
+            canvas.width(),
+        ),
+        PlanRulerOrientation::Vertical => (
+            glam::Vec2::new(canvas.left(), canvas.top()),
+            glam::Vec2::new(canvas.left(), canvas.bottom()),
+            canvas.height(),
+        ),
+    };
+    let (sin, cos) = transform.rotation_radians.sin_cos();
+    let horizontal_uses_x = cos.abs() >= sin.abs();
+    let model_axis = match orientation {
+        PlanRulerOrientation::Horizontal if horizontal_uses_x => 0,
+        PlanRulerOrientation::Vertical if !horizontal_uses_x => 0,
+        _ => 1,
+    };
+    let from = transform.screen_to_model(start)[model_axis];
+    let to = transform.screen_to_model(end)[model_axis];
+    let low = from.min(to);
+    let high = from.max(to);
+    let bounds = match orientation {
+        PlanRulerOrientation::Horizontal => {
+            ModelRect::new(glam::Vec2::new(low, 0.0), glam::Vec2::new(high, 0.0))
+        }
+        PlanRulerOrientation::Vertical => {
+            ModelRect::new(glam::Vec2::new(0.0, low), glam::Vec2::new(0.0, high))
+        }
+    };
+    let effective_base_scale = extent / (high - low) / JAVA_REFERENCE_RESOLUTION_SCALE;
+    let options = PlanRulerOptions {
+        cross_size_px: Some(cross_size_px),
+        ..PlanRulerOptions::windows_tahoma_11(bounds, effective_base_scale, unit, orientation)
+    };
+    (PlanRulerDisplayList::from_options(options), from > to)
+}
+
 fn plan_grid_viewport(canvas: Rect, transform: PlanTransform) -> PlanViewport {
-    let visible_min =
-        transform.screen_to_model(glam::Vec2::new(canvas.left() - 1.0, canvas.top() - 1.0));
-    let visible_max = transform.screen_to_model(glam::Vec2::new(canvas.right(), canvas.bottom()));
     PlanViewport::new(
-        ModelRect::new(visible_min, visible_max),
+        visible_plan_bounds(canvas, transform, 1.0),
         transform.pixels_per_centimeter,
     )
+}
+
+fn visible_plan_bounds(canvas: Rect, transform: PlanTransform, padding_px: f32) -> ModelRect {
+    let corners = [
+        glam::Vec2::new(canvas.left() - padding_px, canvas.top() - padding_px),
+        glam::Vec2::new(canvas.right(), canvas.top() - padding_px),
+        glam::Vec2::new(canvas.right(), canvas.bottom()),
+        glam::Vec2::new(canvas.left() - padding_px, canvas.bottom()),
+    ];
+    let visible_min = corners
+        .iter()
+        .fold(glam::Vec2::splat(f32::INFINITY), |min, &point| {
+            min.min(transform.screen_to_model(point))
+        });
+    let visible_max = corners
+        .iter()
+        .fold(glam::Vec2::splat(f32::NEG_INFINITY), |max, &point| {
+            max.max(transform.screen_to_model(point))
+        });
+    ModelRect::new(visible_min, visible_max)
 }
 
 fn rotate_screen_vector(vector: Vec2, angle_radians: f32) -> Vec2 {
@@ -1246,6 +1356,7 @@ struct RasterGeometryKey {
     scene_revision: u64,
     plan_revision: u64,
     scene_hash: u64,
+    terrain_hash: Option<u64>,
     selection_hash: u64,
     model_hash: u64,
     surface_texture_hash: u64,
@@ -1256,6 +1367,7 @@ struct RasterGeometryKey {
 struct RasterGeometryRequestKey {
     scene_revision: u64,
     plan_revision: u64,
+    terrain_hash: Option<u64>,
     selection_hash: u64,
     model_hash: u64,
     surface_texture_hash: u64,
@@ -1267,6 +1379,7 @@ impl RasterGeometryKey {
         RasterGeometryRequestKey {
             scene_revision: self.scene_revision,
             plan_revision: self.plan_revision,
+            terrain_hash: self.terrain_hash,
             selection_hash: self.selection_hash,
             model_hash: self.model_hash,
             surface_texture_hash: self.surface_texture_hash,
@@ -1344,6 +1457,57 @@ struct SceneGraphCache {
 struct RasterSceneCache {
     key: RasterGeometryKey,
     scene: Arc<RasterScene>,
+    placements: Arc<BTreeMap<ObjectId, glam::Mat4>>,
+    models: Arc<SceneFurnitureModels>,
+    state_overrides: bool,
+}
+
+fn next_clockwise_plan_quarter_turn(angle: f32) -> f32 {
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let turns = (angle.rem_euclid(std::f32::consts::TAU) / quarter).floor();
+    ((turns + 1.0) * quarter).rem_euclid(std::f32::consts::TAU)
+}
+
+fn plan_rotation_drag_pixels(delta: Vec2) -> f32 {
+    if delta.x.abs() >= delta.y.abs() {
+        delta.x
+    } else {
+        delta.y
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PlanMiddleGesture {
+    start_pointer: Pos2,
+    start_offset: Vec2,
+    start_angle: f32,
+    rotating: bool,
+}
+
+fn raster_furniture_placements(
+    graph: &SceneGraph,
+    models: &SceneFurnitureModels,
+) -> Arc<BTreeMap<ObjectId, glam::Mat4>> {
+    let mut placements = graph
+        .nodes_depth_first()
+        .into_iter()
+        .filter_map(|node| {
+            matches!(node.kind, sh3d_scene::SceneNodeKind::Furniture(_))
+                .then(|| {
+                    node.source_id
+                        .as_ref()
+                        .map(|id| (id.clone(), node.transform.matrix()))
+                })
+                .flatten()
+        })
+        .collect::<BTreeMap<_, _>>();
+    placements.extend(
+        models
+            .instances
+            .iter()
+            .map(|instance| (instance.source_id.clone(), instance.placement)),
+    );
+    Arc::new(placements)
 }
 
 struct SceneGeometryResult {
@@ -1381,6 +1545,9 @@ struct RasterRenderRequest {
 }
 
 struct RasterHomeSnapshot {
+    site: Option<sh3d_core::Site>,
+    terrain: Option<sh3d_core::Terrain>,
+    drawing_set: Option<sh3d_core::DrawingSet>,
     version: u64,
     name: Option<String>,
     wall_height: f32,
@@ -1413,6 +1580,9 @@ struct RasterHomeSnapshot {
 impl RasterHomeSnapshot {
     fn from_home(home: &Home) -> Self {
         Self {
+            site: home.site.clone(),
+            terrain: home.terrain.clone(),
+            drawing_set: home.drawing_set.clone(),
             version: home.version,
             name: home.name.clone(),
             wall_height: home.wall_height,
@@ -1445,6 +1615,9 @@ impl RasterHomeSnapshot {
 
     fn into_home(self) -> Home {
         let mut home = Home::new(self.wall_height);
+        home.site = self.site;
+        home.terrain = self.terrain;
+        home.drawing_set = self.drawing_set;
         home.version = self.version;
         home.name = self.name;
         home.modified = self.modified;
@@ -1506,6 +1679,18 @@ struct PlanAssetsJob {
     source_path: Option<PathBuf>,
     generation: u64,
     receiver: Receiver<Result<ResolvedPlanAssets, String>>,
+}
+
+/// Content embedded in a saved `.sh3d` archive, or next to a loose home file.
+fn home_content_source(path: &Path) -> PlanContentSource {
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("sh3d"))
+    {
+        PlanContentSource::sh3d_archive(path)
+    } else {
+        PlanContentSource::standalone(path.parent().unwrap_or_else(|| Path::new(".")))
+    }
 }
 
 fn pending_plan_textures(
@@ -1599,10 +1784,12 @@ struct PendingPortableSave {
     compression_level: u8,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct VideoProgressSnapshot {
     progress: VideoProgress,
     first_frame_completed_at: Option<Instant>,
+    /// What the renderer is doing inside the current frame, when it says.
+    frame_detail: String,
 }
 
 struct VideoRenderJob {
@@ -1611,14 +1798,84 @@ struct VideoRenderJob {
     progress: Arc<Mutex<VideoProgressSnapshot>>,
     cancellation: Arc<CancellationToken>,
     started_at: Instant,
-    renderer_label: String,
+    /// The renderer producing the frames; the worker rewrites it when Unreal
+    /// Engine hands the video back to the hardware renderer.
+    renderer_label: Arc<Mutex<String>>,
+    /// Why Unreal Engine stopped rendering the frames, when it did.
+    fallback_reason: Arc<Mutex<Option<String>>>,
     temporary_output: NamedTempFile,
+}
+
+impl VideoRenderJob {
+    fn renderer_label(&self) -> String {
+        self.renderer_label
+            .lock()
+            .map(|label| label.clone())
+            .unwrap_or_default()
+    }
+
+    fn fallback_reason(&self) -> Option<String> {
+        self.fallback_reason
+            .lock()
+            .ok()
+            .and_then(|reason| reason.clone())
+    }
+
+    fn progress_snapshot(&self) -> Option<VideoProgressSnapshot> {
+        self.progress.lock().ok().map(|snapshot| snapshot.clone())
+    }
 }
 
 struct PhotoRenderJob {
     receiver: Receiver<Result<PhotoImage, String>>,
-    progress_receiver: Receiver<f32>,
+    progress_receiver: Receiver<RenderProgressReport>,
     cancellation: Arc<CancellationToken>,
+    started_at: Instant,
+    /// The renderer producing the photo; the worker rewrites it when Unreal
+    /// Engine hands the image back to the CPU renderer.
+    renderer_label: Arc<Mutex<String>>,
+    /// Why Unreal Engine gave the image up, when it did.
+    fallback_reason: Arc<Mutex<Option<String>>>,
+}
+
+impl PhotoRenderJob {
+    fn renderer_label(&self) -> String {
+        self.renderer_label
+            .lock()
+            .map(|label| label.clone())
+            .unwrap_or_default()
+    }
+
+    fn fallback_reason(&self) -> Option<String> {
+        self.fallback_reason
+            .lock()
+            .ok()
+            .and_then(|reason| reason.clone())
+    }
+}
+
+/// The renderer a dialog will hand its next image to.
+struct RendererStatus {
+    label: String,
+    unreal: bool,
+    /// Why Unreal Engine isn't rendering, when it isn't.
+    reason: Option<String>,
+}
+
+/// Records that a photo worker gave up on Unreal Engine and tells the dialog.
+fn note_photo_cpu_fallback(
+    renderer_label: &Mutex<String>,
+    fallback_reason: &Mutex<Option<String>>,
+    report: &impl Fn(RenderProgressReport),
+    reason: String,
+) {
+    if let Ok(mut label) = renderer_label.lock() {
+        *label = "SunFlow-compatible CPU".to_owned();
+    }
+    if let Ok(mut recorded) = fallback_reason.lock() {
+        *recorded = Some(reason);
+    }
+    report(RenderProgressReport::new(0.0, "Rendering on the CPU"));
 }
 
 struct StoredCameraPhotosJob {
@@ -1650,15 +1907,20 @@ struct ArchiveModelChoiceDialog {
     error: Option<String>,
 }
 
+struct FabLibraryConversionDialog {
+    prepared: PreparedFabFurniture,
+    selected: Vec<bool>,
+    previews: Vec<Option<egui::TextureHandle>>,
+    category: String,
+    error: Option<String>,
+}
+
 /// Window state for the Furniture Workshop.
 struct FurnitureWorkshopDialog {
     controller: FurnitureWorkshopController,
-    preview_texture: Option<egui::TextureHandle>,
-    /// Thumbnails for the selected photos, aligned with the controller's list.
-    photo_textures: Vec<Option<egui::TextureHandle>>,
+    window: WorkshopWindow,
     photo_picker: Option<Receiver<Option<Vec<PathBuf>>>>,
     photo_picker_viewport: Option<egui::ViewportId>,
-    open: bool,
 }
 
 struct TextureImportDialog {
@@ -1673,6 +1935,20 @@ struct TextureImportDialog {
 struct NativePrintJob {
     receiver: Receiver<Result<NativePrintReceipt, String>>,
     cancellation: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PrintJobKind {
+    Pdf(PathBuf),
+    Preview,
+    Native,
+}
+
+/// Print job waiting for the Unreal viewer's still of the 3D view.
+struct PendingPrintCapture {
+    job: PrintJobKind,
+    sequence: u64,
+    deadline: Instant,
 }
 
 struct ImportWizardStrings {
@@ -1747,7 +2023,19 @@ impl ImportWizardStrings {
         };
         let choice_prefix = if furniture { "model" } else { "image" };
         Self {
-            modify_title: localized(controller, if furniture { "modifyFurnitureWizard.title" } else { "modifyTextureWizard.title" }, if furniture { "Furniture modification wizard" } else { "Texture modification wizard" }),
+            modify_title: localized(
+                controller,
+                if furniture {
+                    "modifyFurnitureWizard.title"
+                } else {
+                    "modifyTextureWizard.title"
+                },
+                if furniture {
+                    "Furniture modification wizard"
+                } else {
+                    "Texture modification wizard"
+                },
+            ),
             title: localized(
                 controller,
                 if furniture {
@@ -1947,11 +2235,11 @@ fn plan_duplication_activated(modifiers: egui::Modifiers) -> bool {
     }
 }
 
-fn plan_move_cursor(drag: &ActivePlanMoveDrag) -> egui::CursorIcon {
+fn plan_move_cursor(drag: &ActivePlanMoveDrag) -> PlanCursor {
     if drag.is_duplicating() {
-        egui::CursorIcon::Copy
+        PlanCursor::icon(egui::CursorIcon::Copy)
     } else {
-        egui::CursorIcon::Move
+        PlanCursor::java(JavaPlanCursor::Move, egui::CursorIcon::Move)
     }
 }
 
@@ -2056,33 +2344,21 @@ fn plan_handle_at(handles: &[PlanHandle], point_cm: glam::Vec2) -> Option<&PlanH
         .map(|(_, handle)| handle)
 }
 
-fn plan_cursor_for_handle(handle: &PlanHandle) -> egui::CursorIcon {
-    match (handle.source.kind, handle.kind, handle.point_index) {
-        (PlanItemKind::Room | PlanItemKind::Furniture, PlanHandleKind::MoveText, _) => {
-            egui::CursorIcon::ResizeHorizontal
-        }
-        (PlanItemKind::DimensionLine, PlanHandleKind::Resize, None) => {
-            egui::CursorIcon::ResizeVertical
-        }
-        _ => cursor_for_handle(handle),
-    }
-}
-
 fn plan_hover_cursor(
     handles: &[PlanHandle],
     hit_index: &PlanHitTestIndex,
     point_cm: glam::Vec2,
     selected_ids: &[ObjectId],
-) -> egui::CursorIcon {
+) -> PlanCursor {
     if let Some(handle) = plan_handle_at(handles, point_cm) {
         plan_cursor_for_handle(handle)
     } else if hit_index
         .first_at(point_cm)
         .is_some_and(|source| selected_ids.contains(&source.id))
     {
-        egui::CursorIcon::Move
+        PlanCursor::java(JavaPlanCursor::Move, egui::CursorIcon::Move)
     } else {
-        egui::CursorIcon::Default
+        PlanCursor::DEFAULT
     }
 }
 
@@ -2101,6 +2377,70 @@ fn plan_source_for_id(home: &Home, id: &ObjectId) -> Option<PrimitiveSource> {
         PlanItemKind::Label
     } else if &home.compass.id == id {
         PlanItemKind::Compass
+    } else if home
+        .terrain
+        .as_ref()
+        .is_some_and(|terrain| terrain.grading.iter().any(|item| &item.id == id))
+    {
+        PlanItemKind::TerrainControl
+    } else if home
+        .terrain
+        .as_ref()
+        .is_some_and(|terrain| terrain.existing.points.iter().any(|item| &item.id == id))
+    {
+        PlanItemKind::TerrainSurveyPoint
+    } else if home
+        .terrain
+        .as_ref()
+        .is_some_and(|terrain| terrain.existing.contours.iter().any(|item| &item.id == id))
+    {
+        PlanItemKind::TerrainSurveyContour
+    } else if home.terrain.as_ref().is_some_and(|terrain| {
+        terrain
+            .existing
+            .breaklines
+            .iter()
+            .any(|item| &item.id == id)
+    }) {
+        PlanItemKind::TerrainSurveyBreakline
+    } else if home
+        .terrain
+        .as_ref()
+        .is_some_and(|terrain| terrain.existing.regions.iter().any(|item| &item.id == id))
+    {
+        PlanItemKind::TerrainSurveyRegion
+    } else if home
+        .terrain
+        .as_ref()
+        .is_some_and(|terrain| terrain.existing.steps.iter().any(|item| &item.id == id))
+    {
+        PlanItemKind::TerrainSurveyStep
+    } else if home.terrain.as_ref().is_some_and(|terrain| {
+        terrain
+            .existing
+            .reference_lines
+            .iter()
+            .any(|item| &item.id == id)
+    }) {
+        PlanItemKind::TerrainReferenceLine
+    } else if home
+        .terrain
+        .as_ref()
+        .is_some_and(|terrain| terrain.existing.sketch.point(id).is_some())
+    {
+        PlanItemKind::TerrainSketchPoint
+    } else if home
+        .terrain
+        .as_ref()
+        .is_some_and(|terrain| terrain.existing.sketch.link(id).is_some())
+    {
+        PlanItemKind::TerrainSketchLink
+    } else if home
+        .drawing_set
+        .as_ref()
+        .is_some_and(|drawings| drawings.views.iter().any(|view| &view.id == id))
+    {
+        PlanItemKind::SectionMarker
     } else {
         return None;
     };
@@ -2216,6 +2556,7 @@ fn imported_asset_manifest_entries(
 }
 
 struct SweetHome3dApp {
+    materials_panel: sh3d_app::materials_ui::MaterialsPanel,
     home: Home,
     catalog: BuiltInCatalog,
     built_in_catalog_item_count: usize,
@@ -2251,6 +2592,7 @@ struct SweetHome3dApp {
     furniture_lead_selection: Option<ObjectId>,
     furniture_selection_anchor: Option<ObjectId>,
     status: String,
+    terrain_ui: terrain_ui::TerrainUi,
     level_dialog: Option<LevelDialogState>,
     home_furniture_dialog: Option<HomeFurnitureDialogState>,
     site_editor: Option<site_editor::SiteEditor>,
@@ -2266,9 +2608,16 @@ struct SweetHome3dApp {
     furniture_import_dialog: Option<FurnitureImportDialog>,
     /// Set while a downloaded archive offers more than one model to import.
     archive_model_choice: Option<ArchiveModelChoiceDialog>,
+    fab_library_conversion: Option<FabLibraryConversionDialog>,
     furniture_workshop: Option<FurnitureWorkshopDialog>,
     texture_import_dialog: Option<TextureImportDialog>,
     native_print_job: Option<NativePrintJob>,
+    pending_print_capture: Option<PendingPrintCapture>,
+    /// Unreal's still of the 3D view, printed by the job it was captured for.
+    captured_print_3d_page: Option<PdfRasterPage>,
+    /// Why the current print job's 3D page comes from the built-in renderer
+    /// although Unreal Engine is on.
+    print_3d_fallback: Option<String>,
     background_image_dialog: Option<BackgroundImageWizardDialog>,
     temporary_background_images: TemporaryBackgroundImageStore,
     temporary_import_content: TemporaryImportContentStore,
@@ -2286,12 +2635,22 @@ struct SweetHome3dApp {
     photo_render_job: Option<PhotoRenderJob>,
     rendered_photo: Option<PhotoImage>,
     photo_render_progress: f32,
+    /// The renderer's latest word on what it is doing, shown under the bar.
+    photo_render_detail: String,
+    /// Why the last photo failed, shown inside the dialog until the next try.
+    photo_render_error: Option<String>,
+    /// Which renderer made `rendered_photo`, for the status line after it.
+    rendered_photo_renderer: Option<String>,
     photo_preview_texture: Option<egui::TextureHandle>,
     video_dialog: Option<VideoDialogState>,
     video_render_job: Option<VideoRenderJob>,
     rendered_video: Option<HomeEncodedVideo>,
     rendered_video_file: Option<NamedTempFile>,
+    /// Which renderer made `rendered_video`, for the status line after it.
+    rendered_video_renderer: Option<String>,
     video_render_error: Option<String>,
+    /// Why the finished video didn't come from the renderer the user picked.
+    video_render_notice: Option<String>,
     video_render_progress: f32,
     obj_export_job: Option<ObjExportJob>,
     help: Option<DesktopHelp>,
@@ -2369,6 +2728,9 @@ struct SweetHome3dApp {
     plan_assets: Option<PlanAssetsCache>,
     plan_assets_job: Option<PlanAssetsJob>,
     plan_assets_due: Option<Instant>,
+    /// Java's built-in wall pattern tiles, keyed by `semantic_hash64`.
+    /// Independent of the per-home asset cache because every home uses them.
+    plan_pattern_textures: BTreeMap<u64, egui::TextureHandle>,
     plan_assets_generation: u64,
     plan_revision: u64,
     scene_plan_revision: u64,
@@ -2383,9 +2745,12 @@ struct SweetHome3dApp {
     plan_overlay_rebuild_count: u64,
     plan_hit_test_rebuild_count: u64,
     plan_pan_start: Option<Vec2>,
+    plan_middle_gesture: Option<PlanMiddleGesture>,
+    plan_view_offset_px: Vec2,
+    plan_rotation_radians: f32,
     plan_move_drag: Option<ActivePlanMoveDrag>,
     plan_handle_drag: Option<ActivePlanHandleDrag>,
-    plan_handle_drag_cursor: Option<egui::CursorIcon>,
+    plan_handle_drag_cursor: Option<PlanCursor>,
     plan_rectangle_selection: Option<ActivePlanRectangleSelection>,
     plan_edition: PlanEditionState,
     plan_edition_point_cm: Option<glam::Vec2>,
@@ -2400,6 +2765,9 @@ struct SweetHome3dApp {
     last_plan_scale_base: f32,
     pending_show_selection: bool,
     view_3d_attached: bool,
+    wall_view_mode: sh3d_render::wall_view::WallViewMode,
+    wall_view_state: sh3d_render::wall_view::WallViewState,
+    wall_view_topology: Option<(Arc<SceneGraph>, sh3d_render::wall_view::WallViewTopology)>,
     detached_3d_generation: u64,
     detached_3d_view_initialized: bool,
     detached_3d_initial_bounds_pending: bool,
@@ -2421,23 +2789,47 @@ struct SweetHome3dApp {
     frame_profiler: FrameProfiler,
 }
 
+fn catalog_locale(language: &str) -> CatalogLocale {
+    let (language, country) = language
+        .split_once('_')
+        .map_or((language, None), |(language, country)| {
+            (language, Some(country))
+        });
+    CatalogLocale::new(language, country).expect("supported preference locale")
+}
+
 impl Default for SweetHome3dApp {
     fn default() -> Self {
         let source_root = java_source_root();
-        let mut catalog = load_builtin_catalog(&source_root, &CatalogLocale::en_us())
+        #[cfg(not(test))]
+        let (shell, shell_warning) = match ActionShell::platform(source_root.clone()) {
+            Ok(shell) => (shell, None),
+            Err(error) => (
+                ActionShell::transient(source_root.clone())
+                    .expect("source-local shell resources must load"),
+                Some(error.to_string()),
+            ),
+        };
+        #[cfg(test)]
+        let (shell, shell_warning) = (
+            ActionShell::transient(source_root.clone())
+                .expect("source-local shell resources must load"),
+            None::<String>,
+        );
+        let locale = catalog_locale(&shell.state().language);
+        let mut catalog = load_builtin_catalog(&source_root, &locale)
             .expect("the source-derived Sweet Home 3D furniture catalog must load");
         for item in load_bundled_bed_catalog().items {
             append_user_furniture(&mut catalog, item);
         }
         let built_in_catalog_item_count = catalog.items.len();
-        let built_in_textures =
-            load_builtin_textures_catalog(&source_root, &CatalogLocale::en_us())
-                .expect("the source-derived Sweet Home 3D textures catalog must load")
-                .textures;
+        let built_in_textures = load_builtin_textures_catalog(&source_root, &locale)
+            .expect("the source-derived Sweet Home 3D textures catalog must load")
+            .textures;
         let built_in_texture_count = built_in_textures.len();
         let icons = ActionIconStore::load(&source_root);
         #[cfg(not(test))]
-        let (recovery, startup_recovery, status) = match AppRecoveryCoordinator::new() {
+        let (mut recovery, startup_recovery, status) = match AppRecoveryCoordinator::new() {
             Ok(mut recovery) => {
                 let startup = recovery.take_startup_scan();
                 let status = if startup.recovered_homes.is_empty() && startup.issues.is_empty() {
@@ -2454,38 +2846,37 @@ impl Default for SweetHome3dApp {
             Err(error) => (None, None, format!("Recovery unavailable: {error}")),
         };
         #[cfg(test)]
-        let (recovery, startup_recovery, status) = (
-            None,
+        let (mut recovery, startup_recovery, status) = (
+            None::<AppRecoveryCoordinator>,
             None,
             "Rust parity port — shell and model milestone".to_owned(),
-        );
-        #[cfg(not(test))]
-        let (shell, shell_warning) = match ActionShell::platform(source_root.clone()) {
-            Ok(shell) => (shell, None),
-            Err(error) => (
-                ActionShell::transient(source_root.clone())
-                    .expect("source-local shell resources must load"),
-                Some(error.to_string()),
-            ),
-        };
-        #[cfg(test)]
-        let (shell, shell_warning) = (
-            ActionShell::transient(source_root.clone())
-                .expect("source-local shell resources must load"),
-            None::<String>,
         );
         let user_catalog = shell
             .paths()
             .map(|paths| load_user_catalog(shell.portable_preferences(), &paths.preferences_folder))
             .unwrap_or_default();
-        let catalog_asset_provenance = user_catalog.furniture_provenance;
+        if let Some(recovery) = recovery.as_mut() {
+            recovery.set_interval(Duration::from_millis(u64::from(
+                shell.state().auto_save_delay_for_recovery_ms,
+            )));
+        }
+        let mut catalog_asset_provenance = user_catalog
+            .furniture
+            .iter()
+            .filter_map(|item| {
+                user_catalog
+                    .furniture_provenance
+                    .get(&item.model.resource)
+                    .map(|provenance| (catalog_content_property(&item.model).0, provenance.clone()))
+            })
+            .collect::<BTreeMap<_, _>>();
         let catalog_texture_provenance = user_catalog.texture_provenance;
         let user_catalog_furniture = user_catalog.furniture;
         let user_catalog_textures = user_catalog.textures;
         let mut texture_catalog = built_in_textures;
         let mut catalog_warning = None;
         let library_import_controller = shell.paths().cloned().and_then(|paths| {
-            match LibraryImportController::new(paths, CatalogLocale::en_us()) {
+            match LibraryImportController::new(paths, locale.clone()) {
                 Ok(controller) => Some(controller),
                 Err(error) => {
                     catalog_warning = Some(error.to_string());
@@ -2496,6 +2887,14 @@ impl Default for SweetHome3dApp {
         if let Some(controller) = library_import_controller.as_ref() {
             match controller.refresh(LibraryImportKind::Furniture) {
                 Ok(ImportedLibraryCatalog::Furniture(external)) => {
+                    for item in &external.items {
+                        if let Some(provenance) =
+                            sh3d_app::fab_library::library_asset_provenance(item)
+                        {
+                            catalog_asset_provenance
+                                .insert(catalog_content_property(&item.model).0, provenance);
+                        }
+                    }
                     replace_external_and_user_furniture(
                         &mut catalog,
                         built_in_catalog_item_count,
@@ -2577,7 +2976,7 @@ impl Default for SweetHome3dApp {
         );
         let unreal_3d = Self::viewport_from_preferences(&shell);
         Self {
-            home: Home::default(),
+            home: Home::new(shell.state().new_wall_height),
             catalog,
             built_in_catalog_item_count,
             built_in_texture_count,
@@ -2603,6 +3002,7 @@ impl Default for SweetHome3dApp {
             furniture_lead_selection: None,
             furniture_selection_anchor: None,
             status,
+            terrain_ui: terrain_ui::TerrainUi::default(),
             level_dialog: None,
             home_furniture_dialog: None,
             site_editor: None,
@@ -2617,9 +3017,13 @@ impl Default for SweetHome3dApp {
             print_preview_dialog: None,
             furniture_import_dialog: None,
             archive_model_choice: None,
+            fab_library_conversion: None,
             furniture_workshop: None,
             texture_import_dialog: None,
             native_print_job: None,
+            pending_print_capture: None,
+            captured_print_3d_page: None,
+            print_3d_fallback: None,
             background_image_dialog: None,
             temporary_background_images: TemporaryBackgroundImageStore::default(),
             temporary_import_content: TemporaryImportContentStore::default(),
@@ -2637,12 +3041,17 @@ impl Default for SweetHome3dApp {
             photo_render_job: None,
             rendered_photo: None,
             photo_render_progress: 0.0,
+            photo_render_detail: String::new(),
+            photo_render_error: None,
+            rendered_photo_renderer: None,
             photo_preview_texture: None,
             video_dialog: None,
             video_render_job: None,
             rendered_video: None,
             rendered_video_file: None,
+            rendered_video_renderer: None,
             video_render_error: None,
+            video_render_notice: None,
             video_render_progress: 0.0,
             obj_export_job: None,
             help: None,
@@ -2666,6 +3075,7 @@ impl Default for SweetHome3dApp {
             actions: ActionStates::new(),
             icons,
             undo_history: ContextUndoHistory::new(),
+            materials_panel: Default::default(),
             save_undo_level: 0,
             not_undoable_modifications: false,
             current_path: None,
@@ -2717,6 +3127,7 @@ impl Default for SweetHome3dApp {
             plan_assets: None,
             plan_assets_job: None,
             plan_assets_due: None,
+            plan_pattern_textures: BTreeMap::new(),
             plan_assets_generation: 0,
             plan_revision: 0,
             scene_plan_revision: 0,
@@ -2731,6 +3142,9 @@ impl Default for SweetHome3dApp {
             plan_overlay_rebuild_count: 0,
             plan_hit_test_rebuild_count: 0,
             plan_pan_start: None,
+            plan_middle_gesture: None,
+            plan_view_offset_px: Vec2::ZERO,
+            plan_rotation_radians: 0.0,
             plan_move_drag: None,
             plan_handle_drag: None,
             plan_handle_drag_cursor: None,
@@ -2748,6 +3162,9 @@ impl Default for SweetHome3dApp {
             last_plan_scale_base: 0.5,
             pending_show_selection: false,
             view_3d_attached: true,
+            wall_view_mode: Default::default(),
+            wall_view_state: Default::default(),
+            wall_view_topology: None,
             detached_3d_generation: 0,
             detached_3d_view_initialized: false,
             detached_3d_initial_bounds_pending: false,
@@ -3101,14 +3518,8 @@ impl SweetHome3dApp {
                         .walls
                         .iter()
                         .find(|wall| &wall.id == drag.target_id())
-                        && wall.arc_extent.unwrap_or_default().abs() <= f32::EPSILON
                     {
-                        return vec![line(
-                            glam::Vec2::new(wall.x_start, wall.y_start),
-                            glam::Vec2::new(wall.x_end, wall.y_end),
-                            20.0 / viewport.pixels_per_centimeter.max(f32::EPSILON),
-                            "wall-length",
-                        )];
+                        return wall_side_dimension_lines(&self.home, wall, viewport);
                     }
                 }
                 PlanHandleTargetKind::Room => {
@@ -3137,6 +3548,17 @@ impl SweetHome3dApp {
                 }
                 _ => {}
             }
+        }
+        if self.mode == PlanMode::Select
+            && self.plan_handle_drag.is_none()
+            && self.home.selected_item_ids().len() == 1
+            && let Some(wall) = self
+                .home
+                .walls
+                .iter()
+                .find(|wall| wall.id == self.home.selected_item_ids()[0])
+        {
+            return wall_side_dimension_lines(&self.home, wall, viewport);
         }
 
         let Some(snap) = self
@@ -3346,6 +3768,10 @@ impl SweetHome3dApp {
         if delta == Vec2::ZERO {
             return false;
         }
+        if self.plan_rotation_radians != 0.0 || self.plan_view_offset_px != Vec2::ZERO {
+            self.plan_view_offset_px -= delta;
+            return true;
+        }
         let Some((bounds_min, bounds_max)) = self.home_plan_bounds() else {
             return false;
         };
@@ -3485,16 +3911,11 @@ impl SweetHome3dApp {
         self.detached_3d_view_initialized = true;
         let bounds = WindowRect::new(bounds.min.x, bounds.min.y, bounds.width(), bounds.height());
         if self.detached_3d_initial_bounds_pending {
-            let target = self.detached_3d_placement;
-            let position_matches = target.location_by_platform
-                || ((bounds.x - target.bounds.x).abs() <= 1.0
-                    && (bounds.y - target.bounds.y).abs() <= 1.0);
-            let size_matches = (bounds.width - target.bounds.width).abs() <= 1.0
-                && (bounds.height - target.bounds.height).abs() <= 1.0;
-            if !position_matches || !size_matches {
-                return;
-            }
+            // The root applies the initial outer bounds once after this first
+            // viewport callback. Windows may round or constrain them, so an
+            // exact-match retry would keep fighting every native move/resize.
             self.detached_3d_initial_bounds_pending = false;
+            return;
         }
         self.detached_3d_placement.bounds = bounds;
         detached_view::persist_bounds(&mut self.home, bounds);
@@ -3527,6 +3948,8 @@ impl SweetHome3dApp {
         self.page_setup_dialog = None;
         self.print_preview_dialog = None;
         self.furniture_import_dialog = None;
+        self.archive_model_choice = None;
+        self.fab_library_conversion = None;
         self.asset_licence_manifest = None;
         self.asset_licence_review = None;
         self.pending_portable_save = None;
@@ -3561,6 +3984,9 @@ impl SweetHome3dApp {
         self.context_select_target = None;
         self.top_camera_pan = TopCameraPan::ZERO;
         self.plan_pan_start = None;
+        self.plan_middle_gesture = None;
+        self.plan_view_offset_px = Vec2::ZERO;
+        self.plan_rotation_radians = 0.0;
         self.plan_move_drag = None;
         self.plan_handle_drag = None;
         self.plan_handle_drag_cursor = None;
@@ -3569,6 +3995,7 @@ impl SweetHome3dApp {
     }
 
     fn install_home(&mut self, mut home: Home, current_path: Option<PathBuf>) {
+        self.materials_panel.home_changed();
         self.saved_content_baseline = None;
         self.replace_recovery_home();
         self.clear_home_session_state();
@@ -3747,7 +4174,36 @@ impl SweetHome3dApp {
         }
     }
 
+    fn reload_catalog_language(&mut self) {
+        let locale = catalog_locale(&self.shell.state().language);
+        let mut catalog = load_builtin_catalog(self.shell.source_root(), &locale)
+            .expect("bundled catalog language");
+        for item in load_bundled_bed_catalog().items {
+            append_user_furniture(&mut catalog, item);
+        }
+        let external = self.catalog.items[self.built_in_catalog_item_count..].to_vec();
+        self.built_in_catalog_item_count = catalog.items.len();
+        for item in external {
+            append_user_furniture(&mut catalog, item);
+        }
+        let external_textures = self.texture_catalog[self.built_in_texture_count..].to_vec();
+        self.texture_catalog = load_builtin_textures_catalog(self.shell.source_root(), &locale)
+            .expect("bundled textures language")
+            .textures;
+        self.built_in_texture_count = self.texture_catalog.len();
+        self.texture_catalog.extend(external_textures);
+        self.catalog = catalog;
+        self.catalog_nav = CatalogLevel::Categories;
+        self.catalog_header_selection = None;
+        self.selected_catalog_item = None;
+        self.catalog_taxonomy_signature = None;
+        if let Some(paths) = self.shell.paths().cloned() {
+            self.library_import_controller = LibraryImportController::new(paths, locale).ok();
+        }
+    }
+
     fn apply_preferences_dialog(&mut self, state: &mut PreferencesDialogState) -> bool {
+        let previous = self.shell.state().clone();
         match self.shell.apply_preferences(state.draft.clone()) {
             Ok(()) => {
                 self.plan_dialog_strings = PlanDialogLocalization::load(
@@ -3767,6 +4223,22 @@ impl SweetHome3dApp {
                 )
                 .expect("applied preference locale must have plan dialog resources");
                 self.example_icon_textures.clear();
+                if let Some(recovery) = self.recovery.as_mut() {
+                    recovery.set_interval(Duration::from_millis(u64::from(
+                        self.shell.state().auto_save_delay_for_recovery_ms,
+                    )));
+                }
+                self.next_recovery_tick = Instant::now() + DESKTOP_RECOVERY_TICK;
+                self.catalog_slide = None;
+                if previous.language != state.draft.language {
+                    self.reload_catalog_language();
+                }
+                if previous.furniture_viewed_from_top != state.draft.furniture_viewed_from_top
+                    || previous.furniture_model_icon_size != state.draft.furniture_model_icon_size
+                {
+                    self.invalidate_plan_assets();
+                }
+                self.invalidate_furniture_table_cache();
                 self.clipboard
                     .set_editing_in_3d_view_enabled(self.shell.state().editing_in_3d_view_enabled);
                 self.invalidate_plan_display_cache();
@@ -3861,6 +4333,9 @@ impl SweetHome3dApp {
         }
         self.rendered_photo = None;
         self.photo_render_progress = 0.0;
+        self.photo_render_detail.clear();
+        self.photo_render_error = None;
+        self.rendered_photo_renderer = None;
         self.photo_preview_texture = None;
     }
 
@@ -3877,7 +4352,9 @@ impl SweetHome3dApp {
         }
         self.rendered_video = None;
         self.rendered_video_file = None;
+        self.rendered_video_renderer = None;
         self.video_render_error = None;
+        self.video_render_notice = None;
         self.video_render_progress = 0.0;
     }
 
@@ -3932,10 +4409,17 @@ impl SweetHome3dApp {
                     .materials
                     .iter()
                     .enumerate()
-                    .filter(|(slot, _)| asset.parts.iter().any(|part| part.material_slot == *slot && !part.indices.is_empty()))
+                    .filter(|(slot, _)| {
+                        asset
+                            .parts
+                            .iter()
+                            .any(|part| part.material_slot == *slot && !part.indices.is_empty())
+                    })
                     .map(|(_, material)| material)
                     .map(|material| material.name.clone())
-                    .collect::<BTreeSet<_>>().into_iter().collect()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect()
             })
             .unwrap_or_default()
     }
@@ -3948,36 +4432,89 @@ impl SweetHome3dApp {
         };
         let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
         let names = self.selected_model_material_names(selected_ids);
-        let default_colors = names.iter().filter_map(|name| asset.materials.iter().find(|material| &material.name == name))
+        let default_colors = names
+            .iter()
+            .filter_map(|name| {
+                asset
+                    .materials
+                    .iter()
+                    .find(|material| &material.name == name)
+            })
             .map(|material| {
                 channel(material.diffuse[0]) << 16
                     | channel(material.diffuse[1]) << 8
                     | channel(material.diffuse[2])
             })
             .collect();
-        let default_shininess = names.iter().filter_map(|name| asset.materials.iter().find(|material| &material.name == name))
-            .map(|material| (material.shininess / 128.0).clamp(0.0, 1.0)).collect();
-        let default_ambient = names.iter().filter_map(|name| asset.materials.iter().find(|material| &material.name == name))
-            .map(|material| material.ambient).collect();
-        let default_specular = names.iter().filter_map(|name| asset.materials.iter().find(|material| &material.name == name))
-            .map(|material| material.specular).collect();
-        let model_content = self.background_content_ref(&asset.locator).ok();
-        let default_textures = names.iter().map(|name| {
-            let material = asset.materials.iter().find(|material| &material.name == name)?;
-            let texture_name = material.diffuse_texture.as_ref()?;
-            let content = model_content.as_ref()?;
-            let locator = sh3d_app::texture_images::model_texture_locator(content, texture_name)?;
-            Some(HomeTexture {
-                catalog_id: None, name: material.name.clone(), creator: None,
-                image: ContentProperty(locator), width: -1.0, height: -1.0,
-                x_offset: 0.0, y_offset: 0.0, angle: 0.0, scale: 1.0,
-                fitting_area: false, left_to_right_oriented: false,
+        let default_shininess = names
+            .iter()
+            .filter_map(|name| {
+                asset
+                    .materials
+                    .iter()
+                    .find(|material| &material.name == name)
             })
-        }).collect();
+            .map(|material| (material.shininess / 128.0).clamp(0.0, 1.0))
+            .collect();
+        let default_ambient = names
+            .iter()
+            .filter_map(|name| {
+                asset
+                    .materials
+                    .iter()
+                    .find(|material| &material.name == name)
+            })
+            .map(|material| material.ambient)
+            .collect();
+        let default_specular = names
+            .iter()
+            .filter_map(|name| {
+                asset
+                    .materials
+                    .iter()
+                    .find(|material| &material.name == name)
+            })
+            .map(|material| material.specular)
+            .collect();
+        let model_content = self.background_content_ref(&asset.locator).ok();
+        let default_textures = names
+            .iter()
+            .map(|name| {
+                let material = asset
+                    .materials
+                    .iter()
+                    .find(|material| &material.name == name)?;
+                let texture_name = material.diffuse_texture.as_ref()?;
+                let content = model_content.as_ref()?;
+                let locator =
+                    sh3d_app::texture_images::model_texture_locator(content, texture_name)?;
+                Some(HomeTexture {
+                    catalog_id: None,
+                    name: material.name.clone(),
+                    creator: None,
+                    image: ContentProperty(locator),
+                    width: -1.0,
+                    height: -1.0,
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    angle: 0.0,
+                    scale: 1.0,
+                    fitting_area: false,
+                    left_to_right_oriented: false,
+                })
+            })
+            .collect();
         // Java previews the model rotation and edited proportions, independent
         // of the piece's location and orientation in the floor plan.
-        let preview_transform = self.furniture_models.as_ref()
-            .and_then(|models| models.instances.iter().find(|instance| selected_ids.first() == Some(&instance.source_id)))
+        let preview_transform = self
+            .furniture_models
+            .as_ref()
+            .and_then(|models| {
+                models
+                    .instances
+                    .iter()
+                    .find(|instance| selected_ids.first() == Some(&instance.source_id))
+            })
             .map(|instance| glam::Mat4::from_scale(instance.piece_size_cm) * instance.normalization)
             .unwrap_or(glam::Mat4::IDENTITY);
         let mut triangles = Vec::new();
@@ -3994,24 +4531,53 @@ impl SweetHome3dApp {
                     continue;
                 };
                 triangles.push(MaterialPreviewTriangle {
-                    normals: vertices.iter().map(|vertex| vertex.normal.map(|normal| {
-                        preview_transform.inverse().transpose().transform_vector3(normal).normalize_or_zero().to_array()
-                    })).collect::<Option<Vec<_>>>().map(|normals| [normals[0], normals[1], normals[2]]),
-                    positions: [
-                        preview_transform.transform_point3(vertices[0].position).to_array(),
-                        preview_transform.transform_point3(vertices[1].position).to_array(),
-                        preview_transform.transform_point3(vertices[2].position).to_array(),
-                    ],
-                    texture_coordinates: (!part.generated_texture_coordinates).then(|| vertices
+                    normals: vertices
                         .iter()
                         .map(|vertex| {
-                            vertex
-                                .texture_coordinate
-                                .map(|coordinate| coordinate.to_array())
+                            vertex.normal.map(|normal| {
+                                preview_transform
+                                    .inverse()
+                                    .transpose()
+                                    .transform_vector3(normal)
+                                    .normalize_or_zero()
+                                    .to_array()
+                            })
                         })
                         .collect::<Option<Vec<_>>>()
-                        .map(|coordinates| [coordinates[0], coordinates[1], coordinates[2]])).flatten(),
-                    material_slot: names.iter().position(|name| asset.materials.get(part.material_slot).is_some_and(|material| &material.name == name)).unwrap_or(0),
+                        .map(|normals| [normals[0], normals[1], normals[2]]),
+                    positions: [
+                        preview_transform
+                            .transform_point3(vertices[0].position)
+                            .to_array(),
+                        preview_transform
+                            .transform_point3(vertices[1].position)
+                            .to_array(),
+                        preview_transform
+                            .transform_point3(vertices[2].position)
+                            .to_array(),
+                    ],
+                    texture_coordinates: (!part.generated_texture_coordinates)
+                        .then(|| {
+                            vertices
+                                .iter()
+                                .map(|vertex| {
+                                    vertex
+                                        .texture_coordinate
+                                        .map(|coordinate| coordinate.to_array())
+                                })
+                                .collect::<Option<Vec<_>>>()
+                                .map(|coordinates| [coordinates[0], coordinates[1], coordinates[2]])
+                        })
+                        .flatten(),
+                    material_slot: names
+                        .iter()
+                        .position(|name| {
+                            asset
+                                .materials
+                                .get(part.material_slot)
+                                .is_some_and(|material| &material.name == name)
+                        })
+                        .unwrap_or(0),
                 });
             }
         }
@@ -4065,10 +4631,139 @@ impl SweetHome3dApp {
     /// Keep the last complete asset set visible while an edit is projected.
     /// Clearing it would publish a proxy-only scene and reupload every model.
     fn refresh_scene_assets(&mut self) {
-        self.scene_assets_generation = self.scene_assets_generation.wrapping_add(1);
-        self.scene_assets_source_path = None;
         self.invalidate_plan_display_cache();
         self.invalidate_scene_geometry();
+        if self.try_update_furniture_state() {
+            return;
+        }
+        self.scene_assets_generation = self.scene_assets_generation.wrapping_add(1);
+        self.scene_assets_source_path = None;
+    }
+
+    fn try_update_furniture_state(&mut self) -> bool {
+        let Some(previous) = &self.scene_geometry_furniture else {
+            return false;
+        };
+        if self.scene_assets_source_path.as_ref() != Some(&self.current_path)
+            || self
+                .furniture_models
+                .as_ref()
+                .is_none_or(|models| !Arc::ptr_eq(models, &previous.models))
+            || self
+                .unreal_furniture_models
+                .as_ref()
+                .is_none_or(|models| !Arc::ptr_eq(models, &previous.unreal_models))
+            || self.raster_scene_cache.is_none()
+            || self.unreal_raster_scene_cache.is_none()
+            || self.scene_graph_cache.is_none()
+            || !furniture_update::state_only(&previous.home, &self.home)
+        {
+            return false;
+        }
+        if self.raster_scene_cache.as_ref().unwrap().key.selection_hash
+            != self.raster_geometry_request_key().selection_hash
+        {
+            return false;
+        }
+        for node in self
+            .scene_graph_cache
+            .as_ref()
+            .unwrap()
+            .scene
+            .nodes_depth_first()
+        {
+            let Some(id) = &node.source_id else {
+                continue;
+            };
+            let (Some(before), Some(after)) = (
+                find_table_furniture(&previous.home.furniture, id),
+                find_table_furniture(&self.home.furniture, id),
+            ) else {
+                continue;
+            };
+            if (before.color != after.color
+                || before.shininess != after.shininess
+                || before.materials != after.materials)
+                && !previous
+                    .models
+                    .instances
+                    .iter()
+                    .any(|instance| &instance.source_id == id)
+            {
+                return false;
+            }
+        }
+        for instance in &previous.models.instances {
+            let Some(before) = find_table_furniture(&previous.home.furniture, &instance.source_id)
+            else {
+                return false;
+            };
+            let Some(after) = find_table_furniture(&self.home.furniture, &instance.source_id)
+            else {
+                return false;
+            };
+            if before == after {
+                continue;
+            }
+            let asset = &previous.models.assets[instance.asset_index];
+            let appearance_changed =
+                before.color != after.color || before.materials != after.materials;
+            if asset
+                .parts
+                .iter()
+                .any(|part| part.primitive == ModelPrimitive::LineStrips)
+                || (appearance_changed && self.shell.state().editing_in_3d_view_enabled)
+                || (appearance_changed
+                    && asset
+                        .materials
+                        .iter()
+                        .filter_map(|material| material.diffuse_texture_index)
+                        .any(|index| previous.models.textures[index].has_alpha))
+            {
+                return false;
+            }
+        }
+        let models = Arc::new(previous.models.with_cached_state(&self.home));
+        let unreal_models = if Arc::ptr_eq(&previous.models, &previous.unreal_models) {
+            Arc::clone(&models)
+        } else {
+            Arc::new(previous.unreal_models.with_cached_state(&self.home))
+        };
+        let graph = Arc::new(
+            self.scene_graph_cache
+                .as_ref()
+                .unwrap()
+                .scene
+                .with_furniture_state(&self.home),
+        );
+        self.furniture_models = Some(Arc::clone(&models));
+        self.unreal_furniture_models = Some(Arc::clone(&unreal_models));
+        // Keys are revisions, not content identities. Visual Asset identities
+        // remain unchanged and no large vertex/texture hash is needed here.
+        self.furniture_models_hash = self.furniture_models_hash.wrapping_add(1);
+        self.unreal_furniture_models_hash = self.unreal_furniture_models_hash.wrapping_add(1);
+        let semantic_hash = graph.semantic_hash64();
+        self.scene_graph_cache = Some(SceneGraphCache {
+            scene_revision: self.scene_revision,
+            plan_revision: self.scene_plan_revision,
+            semantic_hash,
+            scene: graph,
+        });
+        let key = self.raster_geometry_key();
+        let unreal_key = self.unreal_raster_geometry_key();
+        self.raster_scene_cache.as_mut().unwrap().key = key;
+        self.raster_scene_cache.as_mut().unwrap().state_overrides = true;
+        self.unreal_raster_scene_cache.as_mut().unwrap().key = unreal_key;
+        self.unreal_raster_scene_cache
+            .as_mut()
+            .unwrap()
+            .state_overrides = true;
+        self.scene_geometry_furniture = Some(SceneGeometryFurniture {
+            home: RasterHomeSnapshot::from_home(&self.home).into_home(),
+            models,
+            unreal_models,
+        });
+        true
     }
 
     fn invalidate_plan_display_cache(&mut self) {
@@ -4177,14 +4872,18 @@ impl SweetHome3dApp {
         {
             return Arc::clone(&cache.display_list);
         }
-        let display_list = Arc::new(PlanDisplayList::from_home_with_background_assets_and_text_metrics(
-            &self.home,
-            viewport,
-            options,
-            None,
-            self.plan_assets.as_ref().map(|cache| &cache.resolved),
-            sh3d_app::system_fonts::installed(),
-        ));
+        let presentation_home = self.terrain_presentation_home();
+        let home = presentation_home.as_ref().unwrap_or(&self.home);
+        let display_list = Arc::new(
+            PlanDisplayList::from_home_with_background_assets_and_text_metrics(
+                home,
+                viewport,
+                options,
+                None,
+                self.plan_assets.as_ref().map(|cache| &cache.resolved),
+                sh3d_app::system_fonts::installed(),
+            ),
+        );
         let text_hit_regions = PlanTextHitRegion::from_display_list(&display_list);
         self.plan_display_rebuild_count = self.plan_display_rebuild_count.wrapping_add(1);
         self.plan_display_cache = Some(PlanDisplayCache {
@@ -4322,9 +5021,12 @@ impl SweetHome3dApp {
     fn update_recovery(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         if now >= self.next_recovery_tick {
+            let committed_home = self.materials_panel.committed_home(&self.home);
             self.next_recovery_tick = now + DESKTOP_RECOVERY_TICK;
-            if let Some(recovery) = self.recovery.as_mut() {
-                match recovery.tick(&self.home, self.current_path.as_deref()) {
+            if self.shell.state().auto_save_delay_for_recovery_ms > 0
+                && let Some(recovery) = self.recovery.as_mut()
+            {
+                match recovery.tick(&committed_home, self.current_path.as_deref()) {
                     Ok(TickResult::Queued { dirty, .. }) => {
                         self.recovery_worker_running = dirty > 0;
                     }
@@ -4531,7 +5233,7 @@ impl SweetHome3dApp {
             strings.user_category.clone(),
         ) {
             Ok(prepared) => {
-                self.show_prepared_downloaded_furniture(prepared, strings);
+                self.show_prepared_downloaded_furniture(prepared);
                 true
             }
             Err(error) => {
@@ -4541,8 +5243,8 @@ impl SweetHome3dApp {
         }
     }
 
-    /// Unpacks a downloaded archive, going straight into the wizard when it
-    /// holds a single model and asking which to import when it holds several.
+    /// Unpacks a downloaded archive, offering library conversion for a single
+    /// model and asking which model to import when it holds several.
     fn open_downloaded_archive(&mut self, path: &Path) -> bool {
         let archive = match FabFurnitureImportWorkflow::default().open_downloaded_archive(path) {
             Ok(archive) => archive,
@@ -4562,7 +5264,7 @@ impl SweetHome3dApp {
         true
     }
 
-    /// Prepares one model out of an unpacked archive and opens the wizard on it.
+    /// Prepares one model out of an unpacked archive for library conversion.
     fn prepare_archive_model(&mut self, archive: &DownloadedArchive, index: usize) -> bool {
         let strings = ImportWizardStrings::load(&self.shell, true);
         match archive.prepare(
@@ -4571,7 +5273,13 @@ impl SweetHome3dApp {
             strings.user_category.clone(),
         ) {
             Ok(prepared) => {
-                self.show_prepared_downloaded_furniture(prepared, strings);
+                self.show_prepared_downloaded_furniture(prepared);
+                if !archive.rejected_models().is_empty() {
+                    self.status = format!(
+                        "Opened a compatible model. Skipped {} unusable models in the download.",
+                        archive.rejected_models().len()
+                    );
+                }
                 true
             }
             Err(error) => {
@@ -4591,7 +5299,19 @@ impl SweetHome3dApp {
         }
     }
 
-    fn show_prepared_downloaded_furniture(
+    fn show_prepared_downloaded_furniture(&mut self, prepared: PreparedFabFurniture) {
+        let count = prepared.library_entries().len();
+        self.mode = PlanMode::Select;
+        self.fab_library_conversion = Some(FabLibraryConversionDialog {
+            prepared,
+            selected: vec![true; count],
+            previews: vec![None; count],
+            category: "Fab furniture".to_owned(),
+            error: None,
+        });
+    }
+
+    fn show_downloaded_furniture_wizard(
         &mut self,
         prepared: PreparedFabFurniture,
         strings: ImportWizardStrings,
@@ -4609,7 +5329,7 @@ impl SweetHome3dApp {
 
     fn open_furniture_workshop(&mut self) {
         if let Some(dialog) = self.furniture_workshop.as_mut() {
-            dialog.open = true;
+            dialog.window.open = true;
             return;
         }
         let category = ImportWizardStrings::load(&self.shell, true).user_category;
@@ -4619,21 +5339,27 @@ impl SweetHome3dApp {
         }
         self.furniture_workshop = Some(FurnitureWorkshopDialog {
             controller,
-            preview_texture: None,
-            photo_textures: Vec::new(),
+            window: WorkshopWindow::new(),
             photo_picker: None,
             photo_picker_viewport: None,
-            open: true,
         });
     }
 
     fn confirm_workshop_model_download(controller: &FurnitureWorkshopController) -> bool {
+        let setup = if controller.backend == sh3d_workshop::BackendKind::NativeTrellis2 {
+            "TRELLIS.2 downloads about 16.5 GB of full-precision weights and builds its Windows CUDA runtime."
+        } else if controller.backend == sh3d_workshop::BackendKind::NativeHunyuan3d {
+            "Full Hunyuan multiview and Paint downloads about 14.4 GB of weights, plus a portable Python runtime if needed."
+        } else {
+            "The legacy Hunyuan mini runtime and its weights will be installed locally."
+        };
         matches!(
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Info)
                 .set_title("Furniture Workshop models")
                 .set_description(format!(
-                    "The Furniture Workshop runs image-to-3D inference locally. Its runtime and model weights need to be downloaded once before the first use.\n\nHunyuan3D uses the Tencent Community Licence, which isn't licensed for use in the EU, UK, or South Korea and requires a separate licence above 1 million monthly active users.\n\nThe files will be stored in:\n{}\n\nDownload them now?",
+                    "{setup} Visual Studio C++ Build Tools and a CUDA toolkit are required. TRELLIS also uses CMake and Git.\n\n{}\n\nFiles will be stored in:\n{}\n\nSet up now?",
+                    controller.backend.license_note(),
                     controller.runtime_root().display()
                 ))
                 .set_buttons(rfd::MessageButtons::YesNo)
@@ -4671,38 +5397,11 @@ impl SweetHome3dApp {
                 if let Some(directory) = initial_directory {
                     chooser = chooser.set_directory(directory);
                 }
-                let _ = sender.send(chooser.pick_file().map(|path| vec![path]));
+                let _ = sender.send(chooser.pick_files());
             })
             .ok();
         dialog.photo_picker = Some(receiver);
         dialog.photo_picker_viewport = Some(viewport);
-    }
-
-    fn finish_furniture_workshop(&mut self) -> bool {
-        // Compute the identifiers before borrowing the dialog, so the catalog
-        // lookup and the dialog don't borrow `self` at the same time.
-        let id = format!("furniture-{}", self.next_id);
-        let catalog_index = self.next_catalog_index();
-        let Some(mut dialog) = self.furniture_workshop.take() else {
-            return false;
-        };
-        let outcome = dialog.controller.finish(id, catalog_index);
-        let name = dialog.controller.name.trim().to_owned();
-        let result = match outcome {
-            Ok(result) => result,
-            Err(error) => {
-                dialog.controller.error = Some(error.to_string());
-                self.furniture_workshop = Some(dialog);
-                return false;
-            }
-        };
-        dialog.controller.error = None;
-        self.furniture_workshop = Some(dialog);
-        let applied = self.apply_furniture_import_result(result);
-        if applied {
-            self.status = format!("{name} was added to the catalog by the Furniture Workshop");
-        }
-        applied
     }
 
     fn open_texture_import_dialog(&mut self) {
@@ -4850,7 +5549,7 @@ impl SweetHome3dApp {
             }
             if let Some(provenance) = provenance.as_ref() {
                 self.catalog_asset_provenance
-                    .insert(item.model.resource.clone(), provenance.clone());
+                    .insert(catalog_content_property(&item.model).0, provenance.clone());
             }
             self.user_catalog_furniture.push(item.clone());
             append_user_furniture(&mut self.catalog, item);
@@ -4867,7 +5566,7 @@ impl SweetHome3dApp {
             .expect("appending imported furniture doesn't require a before-piece");
             self.save_undo_level += 1;
             self.home.modified = true;
-            self.invalidate_scene_assets();
+            self.refresh_scene_assets();
             self.invalidate_plan_assets();
             self.status = format!("Imported {name}");
         } else if !self.status.starts_with("Furniture imported,") {
@@ -4885,20 +5584,36 @@ impl SweetHome3dApp {
     }
 
     fn delete_user_catalog_texture(&mut self, texture: &CatalogTexture) -> bool {
-        let preferences = sh3d_app::import_wizard::without_user_texture(self.shell.portable_preferences(), texture.index);
+        let preferences = sh3d_app::import_wizard::without_user_texture(
+            self.shell.portable_preferences(),
+            texture.index,
+        );
         if let Some(paths) = self.shell.paths()
-            && let Err(error) = preferences.write_folder_atomic(&paths.preferences_folder) {
+            && let Err(error) = preferences.write_folder_atomic(&paths.preferences_folder)
+        {
             self.status = format!("Couldn't update the texture catalog: {error}");
             return false;
         }
         self.shell.replace_portable_preferences(preferences);
         let image = catalog_home_texture(texture).image;
-        self.user_catalog_textures.retain(|candidate| catalog_home_texture(candidate).image != image);
-        self.texture_catalog.retain(|candidate| catalog_home_texture(candidate).image != image);
+        self.user_catalog_textures
+            .retain(|candidate| catalog_home_texture(candidate).image != image);
+        self.texture_catalog
+            .retain(|candidate| catalog_home_texture(candidate).image != image);
         for candidate in &mut self.user_catalog_textures {
-            if candidate.index > texture.index { candidate.index -= 1; }
+            if candidate.index > texture.index {
+                candidate.index -= 1;
+            }
         }
-        if let Some(dialog) = self.home_furniture_dialog.as_mut() { dialog.remove_catalog_texture(&image); }
+        if let Some(dialog) = self.home_furniture_dialog.as_mut() {
+            dialog.remove_catalog_texture(&image);
+        }
+        if let Some(dialog) = self.room_dialog.as_mut() {
+            dialog.remove_catalog_texture(&image);
+        }
+        if let Some(dialog) = self.wall_dialog.as_mut() {
+            dialog.remove_catalog_texture(&image);
+        }
         true
     }
 
@@ -4944,7 +5659,24 @@ impl SweetHome3dApp {
         }
         self.user_catalog_textures.push(texture.clone());
         if let Some(dialog) = self.home_furniture_dialog.as_mut() {
-            dialog.texture_catalog_labels.insert(catalog_home_texture(&texture).image.0.clone(), format!("{} - {}", texture.category, texture.name));
+            dialog.texture_catalog_labels.insert(
+                catalog_home_texture(&texture).image.0.clone(),
+                format!("{} - {}", texture.category, texture.name),
+            );
+            dialog.add_imported_texture(catalog_home_texture(&texture));
+        }
+        if let Some(dialog) = self.room_dialog.as_mut() {
+            dialog.texture_catalog_labels.insert(
+                catalog_home_texture(&texture).image.0.clone(),
+                format!("{} - {}", texture.category, texture.name),
+            );
+            dialog.add_imported_texture(catalog_home_texture(&texture));
+        }
+        if let Some(dialog) = self.wall_dialog.as_mut() {
+            dialog.texture_catalog_labels.insert(
+                catalog_home_texture(&texture).image.0.clone(),
+                format!("{} - {}", texture.category, texture.name),
+            );
             dialog.add_imported_texture(catalog_home_texture(&texture));
         }
         self.texture_catalog.push(texture);
@@ -4975,6 +5707,10 @@ impl SweetHome3dApp {
             self.last_library_directory = Some(directory.to_owned());
             self.last_content_directory = Some(directory.to_owned());
         }
+        self.import_library_path(kind, &path)
+    }
+
+    fn import_library_path(&mut self, kind: LibraryImportKind, path: &Path) -> bool {
         let controller = match self.library_import_controller.clone() {
             Some(controller) => controller,
             None => match LibraryImportController::platform_default(CatalogLocale::en_us()) {
@@ -5001,6 +5737,14 @@ impl SweetHome3dApp {
                 let loaded_entries = outcome.catalog.entry_count();
                 let visible_entries = match outcome.catalog {
                     ImportedLibraryCatalog::Furniture(catalog) => {
+                        for item in &catalog.items {
+                            if let Some(provenance) =
+                                sh3d_app::fab_library::library_asset_provenance(item)
+                            {
+                                self.catalog_asset_provenance
+                                    .insert(catalog_content_property(&item.model).0, provenance);
+                            }
+                        }
                         replace_external_and_user_furniture(
                             &mut self.catalog,
                             self.built_in_catalog_item_count,
@@ -5120,9 +5864,11 @@ impl SweetHome3dApp {
             path.set_extension("csv");
         }
         let mut options = CsvOptions::from_home(&self.home);
-        // The current desktop profile uses Java's INCH preference. Furniture
-        // CSV intentionally forces INCH_DECIMALS instead of screen fractions.
-        options.length_format = CsvLengthFormat::DecimalInches;
+        options.length_format = if self.shell.state().unit == PreferenceLengthUnit::Inch {
+            CsvLengthFormat::DecimalInches
+        } else {
+            self.pdf_units().furniture_lengths
+        };
         let report = export_furniture_csv(&self.home, &options);
         match std::fs::write(&path, report.bytes) {
             Ok(()) => {
@@ -5177,7 +5923,9 @@ impl SweetHome3dApp {
             &PlanDisplayOptions {
                 grid_visible: false,
                 length_unit,
-                measurement_format: Some(PlanMeasurementFormat::for_unit_system(length_unit)),
+                measurement_format: Some(self.pdf_units().measurement_format()),
+                default_font_name: self.shell.state().default_font_name.clone(),
+                room_floor_colored_or_textured: self.shell.state().room_floor_colored_or_textured,
                 compass: CompassDisplay::from(&self.home.compass),
                 ..PlanDisplayOptions::default()
             },
@@ -5405,7 +6153,99 @@ impl SweetHome3dApp {
         {
             path.set_extension("pdf");
         }
-        match self.print_to_pdf_path(&path) {
+        self.begin_print(PrintJobKind::Pdf(path))
+    }
+
+    /// Starts a print job. With Unreal on, the printed 3D page is the
+    /// viewer's own still, so the job waits for it without blocking the UI;
+    /// the built-in renderer draws the page when Unreal can't supply it.
+    fn begin_print(&mut self, job: PrintJobKind) -> bool {
+        if self.pending_print_capture.is_some() {
+            self.status = "Already preparing a print job…".to_owned();
+            return false;
+        }
+        self.captured_print_3d_page = None;
+        self.print_3d_fallback = None;
+        if self.unreal_enabled() && self.view_3d_printed() {
+            match self.unreal_3d.print_still_unavailable_reason() {
+                None => match self.unreal_3d.request_print_still() {
+                    Ok(sequence) => {
+                        self.pending_print_capture = Some(PendingPrintCapture {
+                            job,
+                            sequence,
+                            deadline: Instant::now() + PRINT_CAPTURE_TIMEOUT,
+                        });
+                        self.status =
+                            "Capturing the Unreal Engine 3D view for printing…".to_owned();
+                        return true;
+                    }
+                    Err(error) => {
+                        self.print_3d_fallback =
+                            Some(format!("Unreal Engine couldn't be asked for it: {error}"));
+                    }
+                },
+                Some(reason) => self.print_3d_fallback = Some(reason.to_owned()),
+            }
+        }
+        self.run_print_job(job)
+    }
+
+    fn view_3d_printed(&self) -> bool {
+        self.home
+            .print
+            .as_ref()
+            .is_none_or(|print| print.view_3d_printed)
+    }
+
+    fn poll_print_capture(&mut self, context: &egui::Context) {
+        let Some(pending) = self.pending_print_capture.as_ref() else {
+            return;
+        };
+        let outcome = match self.unreal_3d.poll_print_still(pending.sequence) {
+            Some(outcome) => outcome.map_err(|error| error.to_string()),
+            None if Instant::now() >= pending.deadline => {
+                Err("Unreal Engine didn't capture it in time".to_owned())
+            }
+            None => {
+                context.request_repaint_after(PRINT_CAPTURE_POLL_INTERVAL);
+                return;
+            }
+        };
+        let Some(pending) = self.pending_print_capture.take() else {
+            return;
+        };
+        match outcome.and_then(|still| {
+            rgba8_to_pdf_raster(still.width, still.height, &still.rgba)
+                .map_err(|error| error.to_string())
+        }) {
+            Ok(page) => self.captured_print_3d_page = Some(page),
+            Err(error) => {
+                self.print_3d_fallback =
+                    Some(format!("Unreal Engine couldn't capture it: {error}"));
+            }
+        }
+        self.run_print_job(pending.job);
+    }
+
+    fn run_print_job(&mut self, job: PrintJobKind) -> bool {
+        let started = match job {
+            PrintJobKind::Pdf(path) => self.print_to_pdf_file(&path),
+            PrintJobKind::Preview => self.open_print_preview(),
+            PrintJobKind::Native => self.print_native(),
+        };
+        self.captured_print_3d_page = None;
+        if let Some(reason) = self.print_3d_fallback.take()
+            && started
+        {
+            self.status.push_str(&format!(
+                " (3D view printed with the built-in renderer: {reason})"
+            ));
+        }
+        started
+    }
+
+    fn print_to_pdf_file(&mut self, path: &Path) -> bool {
+        match self.print_to_pdf_path(path) {
             Ok(report) => {
                 self.status = if report.warnings.is_empty() {
                     format!(
@@ -5447,43 +6287,113 @@ impl SweetHome3dApp {
         let now = chrono::Local::now();
         let date_text = now.format("%Y-%m-%d").to_string();
         let time_text = now.format("%H:%M").to_string();
+        let backgrounds = self.print_plan_backgrounds();
+        self.ensure_print_plan_assets();
         export_pdf_to_path(
             path,
             &self.home,
             self.current_path.as_deref(),
             bounds,
             PdfPlanResources {
-                background: self
-                    .plan_background
-                    .as_ref()
-                    .and_then(|cache| cache.resolved.clone()),
+                backgrounds,
                 assets: self.plan_assets.as_ref().map(|cache| &cache.resolved),
+                preferences: Some(self.shell.state()),
             },
             view_3d.as_ref(),
             PdfClockText {
                 date: &date_text,
                 time: &time_text,
             },
+            self.pdf_units(),
         )
         .map_err(|error| error.to_string())
     }
 
+    /// Printed plans and furniture tables use the home's preferred length
+    /// unit, like the plan and furniture views on screen.
+    fn pdf_units(&self) -> PdfUnits {
+        PdfUnits::for_preference(self.shell.state().unit)
+    }
+
+    /// Printing can't wait for the plan view's background loader: furniture
+    /// icons and floor textures must be on paper even when the plan hasn't
+    /// been painted since the home was opened or last edited.
+    fn ensure_print_plan_assets(&mut self) {
+        let source_path = self.current_path.clone();
+        let generation = self.plan_assets_generation;
+        if self
+            .plan_assets
+            .as_ref()
+            .is_some_and(|cache| cache.source_path == source_path && cache.generation == generation)
+        {
+            return;
+        }
+        let resolved = self.plan_asset_resolver().resolve_for_home(&self.home);
+        // The same resolution is now cached; a pending loader has nothing to add.
+        if self
+            .plan_assets_job
+            .as_ref()
+            .is_some_and(|job| job.source_path == source_path && job.generation == generation)
+        {
+            self.plan_assets_job = None;
+        }
+        self.install_plan_assets(source_path, generation, resolved);
+        self.invalidate_plan_only();
+    }
+
+    /// Background image of every printed level, like Java's plan print that
+    /// paints each level's own background. The plan's loaded image is reused
+    /// for the selected level; other levels are decoded for this print only.
+    fn print_plan_backgrounds(
+        &self,
+    ) -> std::collections::BTreeMap<Option<ObjectId>, ResolvedPlanBackgroundImage> {
+        let cached = self
+            .plan_background
+            .as_ref()
+            .and_then(|cache| cache.resolved.clone());
+        printed_plan_levels(&self.home)
+            .into_iter()
+            .filter_map(|level_id| {
+                let home = home_at_printed_level(&self.home, &level_id);
+                let (owner, background) = selected_background_image(&home)?;
+                let resolved = cached
+                    .clone()
+                    .filter(|cached| {
+                        cached.owner == owner
+                            && cached.content_key == background.image.0
+                            && cached.top_left_cm
+                                == glam::Vec2::new(-background.x_origin, -background.y_origin)
+                    })
+                    .or_else(|| self.temporary_background_images.resolve_for_home(&home))
+                    .or_else(|| {
+                        PlanBackgroundImageResolver::new(self.plan_background_source())
+                            .resolve_for_home(&home)
+                            .ok()
+                            .flatten()
+                    })?;
+                Some((level_id, resolved))
+            })
+            .collect()
+    }
+
     fn build_print_preview_document(&mut self) -> Result<PrintPreviewDocument, String> {
         let view_3d = self.render_pdf_3d_page()?;
+        let units = self.pdf_units();
         let bounds = self
             .home_plan_bounds()
             .map(|(min, max)| ModelRect::new(min, max))
             .unwrap_or_else(|| ModelRect::new(glam::Vec2::splat(-100.0), glam::Vec2::splat(100.0)));
-        let display = build_pdf_plan_display(
+        let backgrounds = self.print_plan_backgrounds();
+        self.ensure_print_plan_assets();
+        let levels = build_pdf_plan_levels(
             &self.home,
             bounds,
-            PdfPlanResources {
-                background: self
-                    .plan_background
-                    .as_ref()
-                    .and_then(|cache| cache.resolved.clone()),
+            &PdfPlanResources {
+                backgrounds,
                 assets: self.plan_assets.as_ref().map(|cache| &cache.resolved),
+                preferences: Some(self.shell.state()),
             },
+            units,
         );
         let now = chrono::Local::now();
         let date_text = now.format("%Y-%m-%d").to_string();
@@ -5491,7 +6401,7 @@ impl SweetHome3dApp {
         let report = build_pdf_report(
             &self.home,
             self.current_path.as_deref(),
-            &display,
+            &levels,
             bounds,
             view_3d.as_ref(),
             PdfClockText {
@@ -5499,10 +6409,25 @@ impl SweetHome3dApp {
                 time: &time_text,
             },
             "Print preview".to_owned(),
+            units,
         )
         .map_err(|error| error.to_string())?;
-        Ok(PrintPreviewDocument::new(
-            &self.home, report, display, bounds, view_3d,
+        Ok(PrintPreviewDocument::new_with_plan_levels(
+            &self.home,
+            report,
+            levels
+                .into_iter()
+                .map(|level| PrintPreviewPlanLevel {
+                    level_id: level.level_id,
+                    plan: level.display,
+                    bounds_cm: bounds,
+                })
+                .collect(),
+            view_3d,
+            &PrintPreviewOptions {
+                furniture_length_format: units.furniture_lengths,
+                ..PrintPreviewOptions::default()
+            },
         ))
     }
 
@@ -5654,13 +6579,11 @@ impl SweetHome3dApp {
     }
 
     fn render_pdf_3d_page(&mut self) -> Result<Option<PdfRasterPage>, String> {
-        if self
-            .home
-            .print
-            .as_ref()
-            .is_some_and(|print| !print.view_3d_printed)
-        {
+        if !self.view_3d_printed() {
             return Ok(None);
+        }
+        if let Some(page) = self.captured_print_3d_page.take() {
+            return Ok(Some(page));
         }
         let (width, height) = self.non_interactive_3d_raster_dimensions();
         let selection = self.home.selected_item_ids().to_vec();
@@ -5719,11 +6642,11 @@ impl SweetHome3dApp {
             .unwrap_or_default();
         let mut additions = Vec::new();
         for item in &self.catalog.items {
-            let locator = &item.model.resource;
-            if !locators.contains(locator) || existing.contains(locator) {
+            let locator = catalog_content_property(&item.model).0;
+            if !locators.contains(&locator) || existing.contains(&locator) {
                 continue;
             }
-            let Some(provenance) = self.catalog_asset_provenance.get(locator) else {
+            let Some(provenance) = self.catalog_asset_provenance.get(&locator) else {
                 continue;
             };
             let Some(entries) = catalog_content_entries(&item.model)
@@ -5786,6 +6709,9 @@ impl SweetHome3dApp {
     }
 
     fn save_to_path(&mut self, path: &Path, compression_level: u8) -> bool {
+        if self.materials_panel.cancel(&mut self.home) {
+            self.refresh_scene_assets();
+        }
         if !self.ensure_used_catalog_asset_manifests() {
             return false;
         }
@@ -5861,7 +6787,9 @@ impl SweetHome3dApp {
                 self.home.modified = false;
                 self.save_undo_level = 0;
                 self.not_undoable_modifications = false;
-                self.invalidate_scene_assets();
+                // Refresh canonical archive locators without publishing a
+                // temporary scene that drops terrain and detailed objects.
+                self.refresh_scene_assets();
                 self.plan_background = None;
                 self.invalidate_plan_assets();
                 self.status = format!("Saved {}", path.display());
@@ -5899,6 +6827,13 @@ impl SweetHome3dApp {
     fn catalog_content_sources(&self) -> BTreeMap<String, ContentRef> {
         let referenced = home_content_locators(&self.home);
         let mut sources = BTreeMap::new();
+        // Finish maps live in the persistent cache until they are embedded on save.
+        for locator in &referenced {
+            let path = Path::new(locator);
+            if path.is_absolute() {
+                sources.insert(locator.clone(), ContentRef::file(path));
+            }
+        }
         for item in &self.catalog.items {
             for (content, multi_part) in [(&item.icon, false), (&item.model, item.multi_part_model)]
                 .into_iter()
@@ -6290,7 +7225,8 @@ impl SweetHome3dApp {
         ]
         .into_iter()
         .any(|ids| selected_contains(ids))
-            || selected_furniture_present || selected_ids.contains(&self.home.compass.id);
+            || selected_furniture_present
+            || selected_ids.contains(&self.home.compass.id);
         let selection_has_text = [&room_ids, &dimension_line_ids, &label_ids]
             .into_iter()
             .any(|ids| selected_contains(ids))
@@ -6388,15 +7324,26 @@ impl SweetHome3dApp {
         );
         self.actions
             .set_enabled(ActionId::MODIFY_3D_ATTRIBUTES, true);
-        let has_plan_items = self.home.compass.visible || !self.home.furniture.is_empty()
-            || !self.home.walls.is_empty() || !self.home.rooms.is_empty()
-            || !self.home.polylines.is_empty() || !self.home.dimension_lines.is_empty()
+        let has_plan_items = self.home.compass.visible
+            || !self.home.furniture.is_empty()
+            || !self.home.walls.is_empty()
+            || !self.home.rooms.is_empty()
+            || !self.home.polylines.is_empty()
+            || !self.home.dimension_lines.is_empty()
             || !self.home.labels.is_empty();
-        self.actions.set_enabled(ActionId::SELECT_ALL, !plan_modification_in_progress &&
-            if self.clipboard.focus() == AppClipboardFocus::Furniture { !self.home.furniture.is_empty() }
-            else { has_plan_items });
-        self.actions.set_enabled(ActionId::SELECT_ALL_AT_ALL_LEVELS,
-            !plan_modification_in_progress && self.home.levels.len() > 1);
+        self.actions.set_enabled(
+            ActionId::SELECT_ALL,
+            !plan_modification_in_progress
+                && if self.clipboard.focus() == AppClipboardFocus::Furniture {
+                    !self.home.furniture.is_empty()
+                } else {
+                    has_plan_items
+                },
+        );
+        self.actions.set_enabled(
+            ActionId::SELECT_ALL_AT_ALL_LEVELS,
+            !plan_modification_in_progress && self.home.levels.len() > 1,
+        );
         self.actions.set_enabled(
             ActionId::DELETE_SELECTION,
             !plan_modification_in_progress && !selected_ids.is_empty(),
@@ -6419,7 +7366,7 @@ impl SweetHome3dApp {
         if self.native_print_job.is_some() {
             self.actions.set_enabled(ActionId::PRINT, false);
         }
-        if self.furniture_import_dialog.is_some() {
+        if self.furniture_import_dialog.is_some() || self.fab_library_conversion.is_some() {
             self.actions.set_enabled(ActionId::IMPORT_FURNITURE, false);
         }
         if self.texture_import_dialog.is_some() {
@@ -6498,6 +7445,50 @@ impl SweetHome3dApp {
         );
         self.last_plan_scale_base = new_scale;
         true
+    }
+
+    fn rotate_plan_view_to(&mut self, angle_radians: f32) {
+        let angle_radians = angle_radians.rem_euclid(std::f32::consts::TAU);
+        if let Some((min, max)) = self.cached_home_plan_bounds()
+            && self.last_plan_canvas_size.x > 0.0
+            && self.last_plan_canvas_size.y > 0.0
+        {
+            let canvas = Rect::from_min_size(Pos2::ZERO, self.last_plan_canvas_size);
+            let scale = visual_property_f32(&self.home, "PlanScale")
+                .unwrap_or(self.last_plan_scale_base)
+                * JAVA_REFERENCE_RESOLUTION_SCALE;
+            let (base, _) = plan_transform(&self.home, canvas, min, max, scale);
+            let center = glam::Vec2::new(canvas.center().x, canvas.center().y);
+            let offset = glam::Vec2::new(self.plan_view_offset_px.x, self.plan_view_offset_px.y);
+            let anchor = base
+                .with_view(self.plan_rotation_radians, center, offset)
+                .screen_to_model(center);
+            let rotated_anchor = base
+                .with_view(angle_radians, center, offset)
+                .model_to_screen(anchor);
+            let correction = center - rotated_anchor;
+            self.plan_view_offset_px += Vec2::new(correction.x, correction.y);
+        }
+        self.plan_rotation_radians = angle_radians;
+    }
+
+    fn current_plan_transform(&mut self, canvas: Rect) -> Option<PlanTransform> {
+        let (min, max) = self.cached_home_plan_bounds()?;
+        let base_scale = visual_property_f32(&self.home, "PlanScale")
+            .filter(|scale| (0.01..=10.0).contains(scale))
+            .unwrap_or(JAVA_DEFAULT_PLAN_SCALE);
+        let (base, _) = plan_transform(
+            &self.home,
+            canvas,
+            min,
+            max,
+            base_scale * JAVA_REFERENCE_RESOLUTION_SCALE,
+        );
+        Some(base.with_view(
+            self.plan_rotation_radians,
+            glam::Vec2::new(canvas.center().x, canvas.center().y),
+            glam::Vec2::new(self.plan_view_offset_px.x, self.plan_view_offset_px.y),
+        ))
     }
 
     fn apply_plan_wheel_event(
@@ -6584,6 +7575,16 @@ impl SweetHome3dApp {
             PlanItemKind::DimensionLine => ActionId::MODIFY_DIMENSION_LINE,
             PlanItemKind::Label => ActionId::MODIFY_LABEL,
             PlanItemKind::Compass => ActionId::MODIFY_COMPASS,
+            PlanItemKind::TerrainControl
+            | PlanItemKind::TerrainSurveyPoint
+            | PlanItemKind::TerrainSurveyContour
+            | PlanItemKind::TerrainSurveyBreakline
+            | PlanItemKind::TerrainSurveyRegion
+            | PlanItemKind::TerrainSurveyStep
+            | PlanItemKind::TerrainReferenceLine
+            | PlanItemKind::TerrainSketchPoint
+            | PlanItemKind::TerrainSketchLink
+            | PlanItemKind::SectionMarker => return false,
         };
         self.sync_action_states();
         self.execute_action(action)
@@ -6649,7 +7650,11 @@ impl SweetHome3dApp {
             | PlanEditionStep::PolylineStartPoint => {
                 vec![f64::from(point_cm.x), f64::from(point_cm.y)]
             }
-            PlanEditionStep::WallSegment => vec![f64::from(length), angle, 7.5],
+            PlanEditionStep::WallSegment => vec![
+                f64::from(length),
+                angle,
+                f64::from(self.new_wall_thickness_cm()),
+            ],
             PlanEditionStep::WallArc => vec![0.0],
             PlanEditionStep::RoomFirstSide
             | PlanEditionStep::DimensionSegment
@@ -6799,18 +7804,7 @@ impl SweetHome3dApp {
                 {
                     self.pending_plan_points_cm.push(point_cm);
                     self.pending_plan_snap_targets.push(None);
-                    let thickness = self
-                        .plan_edition
-                        .field_text(EditableProperty::Thickness)
-                        .filter(|text| {
-                            text.chars().all(|character| {
-                                character.is_ascii_digit() || matches!(character, '-' | '.' | ',')
-                            })
-                        })
-                        .map_or(7.5, |_| {
-                            plan_edition_value(&self.plan_edition, EditableProperty::Thickness)
-                                as f32
-                        });
+                    let thickness = self.current_pending_wall_thickness_cm();
                     self.pending_wall_thickness_cm.push(thickness);
                 }
                 Some(wall_next_step(step, false))
@@ -6903,9 +7897,110 @@ impl SweetHome3dApp {
         self.save_undo_level += 1;
         self.home.modified = true;
         self.invalidate_plan_display_cache();
-        self.invalidate_scene_assets();
+        self.refresh_scene_assets();
         self.status = "Move selection".to_owned();
         true
+    }
+
+    fn pending_plan_feedback(
+        &self,
+        mode: PlanCreationMode,
+        raw_point_cm: glam::Vec2,
+        snapping: PlanSnappingOptions,
+        viewport: PlanViewport,
+    ) -> PlanGestureFeedback {
+        creation_feedback(
+            &self.home,
+            mode,
+            &self.pending_plan_points_cm,
+            raw_point_cm,
+            snapping,
+            viewport,
+            &self.plan_dialog_strings,
+            self.current_pending_wall_thickness_cm(),
+        )
+    }
+
+    /// Thickness of the wall segment being drawn: the edited tooltip field
+    /// when it holds a number, otherwise Java's `newWallThickness` default.
+    fn current_pending_wall_thickness_cm(&self) -> f32 {
+        self.plan_edition
+            .field_text(EditableProperty::Thickness)
+            .filter(|text| {
+                text.chars().all(|character| {
+                    character.is_ascii_digit() || matches!(character, '-' | '.' | ',')
+                })
+            })
+            .map_or(self.new_wall_thickness_cm(), |_| {
+                plan_edition_value(&self.plan_edition, EditableProperty::Thickness) as f32
+            })
+    }
+
+    /// Java `UserPreferences.getNewWallThickness`.
+    fn new_wall_thickness_cm(&self) -> f32 {
+        self.shell.state().new_wall_thickness
+    }
+
+    /// Java `UserPreferences.getNewWallPattern`, applied to walls drawn in plan.
+    fn new_wall_pattern(&self) -> Option<String> {
+        Some(self.shell.state().new_wall_pattern.clone())
+    }
+
+    /// The walls a wall gesture would commit right now, joined to each other
+    /// like `WallDrawingState` keeps its `newWalls`. Java adds those walls to
+    /// the home while drawing, so the plan shows them with their pattern.
+    fn pending_wall_preview(&self, current_point_cm: Option<glam::Vec2>) -> Vec<Wall> {
+        if self.mode != PlanMode::Walls || self.pending_plan_points_cm.is_empty() {
+            return Vec::new();
+        }
+        let mut points = self.pending_plan_points_cm.clone();
+        if let Some(current) = current_point_cm {
+            points.push(current);
+        }
+        let current_thickness = self.current_pending_wall_thickness_cm();
+        let new_wall_pattern = self.new_wall_pattern();
+        let mut walls = points
+            .windows(2)
+            .enumerate()
+            .filter(|(_, pair)| pair[0].distance_squared(pair[1]) > f32::EPSILON)
+            .map(|(index, pair)| Wall {
+                id: ObjectId::from(format!("pending-wall-{index}")),
+                properties: Default::default(),
+                x_start: pair[0].x,
+                y_start: pair[0].y,
+                x_end: pair[1].x,
+                y_end: pair[1].y,
+                thickness: self
+                    .pending_wall_thickness_cm
+                    .get(index)
+                    .copied()
+                    .unwrap_or(current_thickness),
+                height: Some(self.shell.state().new_wall_height),
+                height_at_end: None,
+                arc_extent: None,
+                level_id: None,
+                wall_at_start_id: None,
+                wall_at_end_id: None,
+                left_side_color: None,
+                left_side_texture: None,
+                left_side_shininess: 0.0,
+                left_side_baseboard: None,
+                right_side_color: None,
+                right_side_texture: None,
+                right_side_shininess: 0.0,
+                right_side_baseboard: None,
+                symmetric: false,
+                pattern: new_wall_pattern.clone(),
+                top_color: None,
+            })
+            .collect::<Vec<_>>();
+        for index in 1..walls.len() {
+            let previous = walls[index - 1].id.clone();
+            let next = walls[index].id.clone();
+            walls[index - 1].wall_at_end_id = Some(next);
+            walls[index].wall_at_start_id = Some(previous);
+        }
+        walls
     }
 
     fn finish_pending_plan_creation(&mut self) -> bool {
@@ -6914,6 +8009,9 @@ impl SweetHome3dApp {
         let points = std::mem::take(&mut self.pending_plan_points_cm);
         let snap_targets = std::mem::take(&mut self.pending_plan_snap_targets);
         let wall_thicknesses = std::mem::take(&mut self.pending_wall_thickness_cm);
+        let new_wall_thickness = self.new_wall_thickness_cm();
+        let new_wall_height = self.shell.state().new_wall_height;
+        let new_wall_pattern = self.new_wall_pattern();
         let result = match self.mode {
             PlanMode::Walls if points.len() >= 2 => {
                 let mut previous = None;
@@ -6949,8 +8047,11 @@ impl SweetHome3dApp {
                                 y_start: pair[0].y,
                                 x_end: pair[1].x,
                                 y_end: pair[1].y,
-                                thickness: wall_thicknesses.get(index).copied().unwrap_or(7.5),
-                                height: Some(self.home.wall_height),
+                                thickness: wall_thicknesses
+                                    .get(index)
+                                    .copied()
+                                    .unwrap_or(new_wall_thickness),
+                                height: Some(new_wall_height),
                                 height_at_end: None,
                                 arc_extent: None,
                                 level_id: None,
@@ -6965,7 +8066,7 @@ impl SweetHome3dApp {
                                 right_side_shininess: 0.0,
                                 right_side_baseboard: None,
                                 symmetric: false,
-                                pattern: None,
+                                pattern: new_wall_pattern.clone(),
                                 top_color: None,
                             },
                             join_start_to,
@@ -7095,7 +8196,7 @@ impl SweetHome3dApp {
                 self.save_undo_level += 1;
                 self.home.modified = true;
                 self.invalidate_plan_assets();
-                self.invalidate_scene_assets();
+                self.refresh_scene_assets();
                 true
             }
             Ok(false) => false,
@@ -7107,17 +8208,18 @@ impl SweetHome3dApp {
     }
 
     fn create_walls_around_room(&mut self, room_id: &ObjectId) -> bool {
+        let wall_thickness = self.new_wall_thickness_cm();
         match PlanEditController::create_walls_around_room(
             &mut self.home,
             &mut self.undo_history,
             room_id,
-            7.5,
+            wall_thickness,
         ) {
             Ok(count) if count > 0 => {
                 self.save_undo_level += 1;
                 self.home.modified = true;
                 self.invalidate_plan_assets();
-                self.invalidate_scene_assets();
+                self.refresh_scene_assets();
                 self.status = format!("Created {count} walls around room");
                 true
             }
@@ -7130,6 +8232,14 @@ impl SweetHome3dApp {
     }
 
     fn cancel_pending_plan_creation(&mut self) -> bool {
+        // Java WallDrawingState.escape discards only the moving endpoint.
+        // Pending points contain confirmed endpoints, so keep their walls.
+        if self.mode == PlanMode::Walls && self.pending_plan_points_cm.len() >= 2 {
+            if self.finish_pending_plan_creation() {
+                self.status = "Created walls".to_owned();
+            }
+            return true;
+        }
         let edition_was_active = self.plan_edition.is_active();
         self.plan_edition.escape();
         self.plan_edition_point_cm = None;
@@ -7170,16 +8280,20 @@ impl SweetHome3dApp {
         };
         let addition = LevelAddition {
             id: ObjectId::generated("level"),
-            name: self.plan_dialog_strings.format_text(PLAN_CONTROLLER, "levelName", &[sh3d_i18n::FormatArg::Integer(number as i64)]),
+            name: self.plan_dialog_strings.format_text(
+                PLAN_CONTROLLER,
+                "levelName",
+                &[sh3d_i18n::FormatArg::Integer(number as i64)],
+            ),
             same_elevation,
             initial_level_id: ObjectId::generated("level"),
-            initial_level_name: self.plan_dialog_strings.format_text(PLAN_CONTROLLER, "levelName", &[sh3d_i18n::FormatArg::Integer(0)]),
-            new_floor_thickness: self.shell.portable_preferences().get("newFloorThickness")
-                .and_then(|value| value.parse::<f32>().ok()).filter(|value| value.is_finite() && *value >= 0.0)
-                .unwrap_or(DEFAULT_NEW_FLOOR_THICKNESS_CM),
-            new_wall_height: self.shell.portable_preferences().get("newHomeWallHeight")
-                .and_then(|value| value.parse::<f32>().ok()).filter(|value| value.is_finite() && *value > 0.0)
-                .unwrap_or(DEFAULT_WALL_HEIGHT_CM),
+            initial_level_name: self.plan_dialog_strings.format_text(
+                PLAN_CONTROLLER,
+                "levelName",
+                &[sh3d_i18n::FormatArg::Integer(0)],
+            ),
+            new_floor_thickness: self.shell.state().new_floor_thickness,
+            new_wall_height: self.shell.state().new_wall_height,
         };
         match LevelController::add(&mut self.home, &mut self.undo_history, addition) {
             Ok(_) => {
@@ -7702,6 +8816,9 @@ impl SweetHome3dApp {
         if !self.actions[id].enabled {
             return false;
         }
+        if self.materials_panel.cancel(&mut self.home) {
+            self.refresh_scene_assets();
+        }
         let mut mark_recovery_clean = false;
         let text_style_operation = if id == ActionId::TOGGLE_BOLD_STYLE {
             Some(FurnitureTextStyleOperation::ToggleBold)
@@ -7724,14 +8841,17 @@ impl SweetHome3dApp {
                 return false;
             }
             let status = format!("Modified text style on {count} item(s)");
-            if self.text_style_affects_3d() { self.finish_label_edit(status); }
-            else { self.finish_plan_only_edit(status); }
+            if self.text_style_affects_3d() {
+                self.finish_label_edit(status);
+            } else {
+                self.finish_plan_only_edit(status);
+            }
         } else if let Some(executed) = self.execute_furniture_action(id) {
             if !executed {
                 return false;
             }
         } else if id == ActionId::NEW_HOME {
-            self.install_home(Home::default(), None);
+            self.install_home(Home::new(self.shell.state().new_wall_height), None);
         } else if id == ActionId::NEW_HOME_FROM_EXAMPLE {
             self.new_example_dialog = Some(NewExampleDialogState { selected: 0 });
         } else if id == ActionId::CLOSE {
@@ -7763,9 +8883,9 @@ impl SweetHome3dApp {
         } else if id == ActionId::PAGE_SETUP {
             self.page_setup_dialog = Some(PageSetupDialogState::from_home(&self.home));
         } else if id == ActionId::PRINT_PREVIEW {
-            return self.open_print_preview();
+            return self.begin_print(PrintJobKind::Preview);
         } else if id == ActionId::PRINT {
-            return self.print_native();
+            return self.begin_print(PrintJobKind::Native);
         } else if id == ActionId::PREFERENCES {
             self.preferences_dialog = Some(self.shell.preferences_dialog());
         } else if id == ActionId::EXIT {
@@ -7807,8 +8927,13 @@ impl SweetHome3dApp {
                         bold: style.is_some_and(|style| style.bold),
                         italic: style.is_some_and(|style| style.italic),
                     };
-                    let layout = sh3d_render::PlanTextLayout::java(text, &request,
-                        sh3d_render::TextAlign::Center, false, sh3d_app::system_fonts::installed());
+                    let layout = sh3d_render::PlanTextLayout::java(
+                        text,
+                        &request,
+                        sh3d_render::TextAlign::Center,
+                        false,
+                        sh3d_app::system_fonts::installed(),
+                    );
                     (layout.bounds[3].y + layout.bounds[0].y) / 2.0
                 },
             );
@@ -7819,8 +8944,7 @@ impl SweetHome3dApp {
         } else if id == ActionId::MODIFY_COMPASS {
             self.compass_dialog = Some(CompassDialogState::from_home(&self.home));
         } else if id == ActionId::MODIFY_WALL {
-            self.wall_dialog = WallDialogState::from_home(&self.home);
-            if self.wall_dialog.is_none() {
+            if !self.open_wall_dialog() {
                 return false;
             }
         } else if id == ActionId::JOIN_WALLS {
@@ -7845,10 +8969,29 @@ impl SweetHome3dApp {
             }
             self.finish_plan_property_edit("Split wall");
         } else if id == ActionId::MODIFY_ROOM {
-            self.room_dialog = RoomDialogState::from_home(&self.home);
-            if self.room_dialog.is_none() {
+            let Some(mut dialog) = RoomDialogState::from_home(&self.home) else {
+                self.room_dialog = None;
                 return false;
+            };
+            for texture in &self.texture_catalog {
+                let home_texture = catalog_home_texture(texture);
+                dialog.texture_catalog_labels.insert(
+                    home_texture.image.0.clone(),
+                    format!("{} - {}", texture.category, texture.name),
+                );
+                if !dialog.available_textures.contains(&home_texture) {
+                    dialog.available_textures.push(home_texture);
+                }
             }
+            dialog.editable_texture_images = self
+                .user_catalog_textures
+                .iter()
+                .map(|texture| catalog_home_texture(texture).image)
+                .collect();
+            dialog
+                .texture_images
+                .set_home_path(self.current_path.clone());
+            self.room_dialog = Some(dialog);
         } else if id == ActionId::ADD_ROOM_POINT {
             let Some(point) = self.plan_context_point_cm else {
                 return false;
@@ -8041,7 +9184,10 @@ impl SweetHome3dApp {
                 return false;
             };
             for texture in &self.texture_catalog {
-                dialog.texture_catalog_labels.insert(catalog_home_texture(texture).image.0.clone(), format!("{} - {}", texture.category, texture.name));
+                dialog.texture_catalog_labels.insert(
+                    catalog_home_texture(texture).image.0.clone(),
+                    format!("{} - {}", texture.category, texture.name),
+                );
                 let texture = catalog_home_texture(texture);
                 if !dialog
                     .available_textures
@@ -8051,26 +9197,64 @@ impl SweetHome3dApp {
                     dialog.available_textures.push(texture);
                 }
             }
-            dialog.editable_texture_images = self.user_catalog_textures.iter().map(|texture| catalog_home_texture(texture).image).collect();
+            dialog.editable_texture_images = self
+                .user_catalog_textures
+                .iter()
+                .map(|texture| catalog_home_texture(texture).image)
+                .collect();
             dialog
                 .texture_images
                 .set_home_path(self.current_path.clone());
             let material_names = self.selected_model_material_names(dialog.selected_ids());
             dialog.materials_preview = self.selected_materials_preview(dialog.selected_ids());
             if let Some(asset) = self.selected_model_asset(dialog.selected_ids())
-                && let Some(piece) = dialog.selected_ids().first().and_then(|id| find_table_furniture(&self.home.furniture, id)) {
-                dialog.deformation_model = sh3d_app::door_window_deformation::DeformationDialogState::from_model(asset, &piece.transformations);
+                && let Some(piece) = dialog
+                    .selected_ids()
+                    .first()
+                    .and_then(|id| find_table_furniture(&self.home.furniture, id))
+            {
+                dialog.deformation_model =
+                    sh3d_app::door_window_deformation::DeformationDialogState::from_model(
+                        asset,
+                        &piece.transformations,
+                    );
                 if let Some(deformation) = &mut dialog.deformation_model {
-                    deformation.set_back_face_shown(piece.model_flags.map_or(piece.back_face_shown, |flags| flags & 1 != 0));
+                    deformation.set_back_face_shown(
+                        piece
+                            .model_flags
+                            .map_or(piece.back_face_shown, |flags| flags & 1 != 0),
+                    );
                 }
                 if let Some(deformation) = &mut dialog.deformation_model
-                    && let Some(item) = self.catalog.items.iter().find(|item| item.id.is_some() && item.id == piece.catalog_id) {
-                    deformation.presets = item.model_transformation_presets.iter().map(|preset| {
-                        (preset.name.clone(), preset.transformations.iter().map(|transform| sh3d_core::Transformation {
-                            name: transform.name.clone(),
-                            matrix: transform.matrix.into_iter().flatten().collect::<Vec<_>>().try_into().expect("3 by 4 transformation"),
-                        }).collect())
-                    }).collect();
+                    && let Some(item) = self
+                        .catalog
+                        .items
+                        .iter()
+                        .find(|item| item.id.is_some() && item.id == piece.catalog_id)
+                {
+                    deformation.presets = item
+                        .model_transformation_presets
+                        .iter()
+                        .map(|preset| {
+                            (
+                                preset.name.clone(),
+                                preset
+                                    .transformations
+                                    .iter()
+                                    .map(|transform| sh3d_core::Transformation {
+                                        name: transform.name.clone(),
+                                        matrix: transform
+                                            .matrix
+                                            .into_iter()
+                                            .flatten()
+                                            .collect::<Vec<_>>()
+                                            .try_into()
+                                            .expect("3 by 4 transformation"),
+                                    })
+                                    .collect(),
+                            )
+                        })
+                        .collect();
                 }
             }
             dialog.set_model_material_names(&material_names);
@@ -8135,6 +9319,18 @@ impl SweetHome3dApp {
             // place: it never touches the plan mode or reveals a selection.
             self.finish_clipboard_mutation(false, false);
         } else if id == ActionId::DELETE || id == ActionId::DELETE_SELECTION {
+            if let Some(result) = self.delete_selected_terrain() {
+                match result {
+                    Ok(()) => {
+                        self.finish_terrain_change("Delete terrain selection");
+                        return true;
+                    }
+                    Err(error) => {
+                        self.status = format!("Couldn't delete terrain selection: {error}");
+                        return false;
+                    }
+                }
+            }
             if self.clipboard.focus() == AppClipboardFocus::Furniture {
                 let deleted = match HomeFurnitureEditController::delete_selected(
                     &mut self.home,
@@ -8164,14 +9360,40 @@ impl SweetHome3dApp {
                 self.refresh_scene_assets();
             }
         } else if id == ActionId::UNDO {
-            let text_style_edit = self.undo_history.undo_presentation_key() == Some("PlanController.undoModifyTextStyleName");
-            let label_edit = self.undo_history.undo_presentation_key().is_some_and(|key| matches!(key,
-                "LabelController.undoCreateLabelName" | "LabelController.undoModifyLabelsName"));
-            let labels_3d_before = label_edit.then(|| self.home.labels.iter().filter(|label| label.pitch.is_some()).cloned().collect::<Vec<_>>());
-            let mut plan_only = self.undo_history.undo_presentation_key().is_some_and(|key| {
-                matches!(key, "PlanController.undoLockBasePlan" | "PlanController.undoUnlockBasePlan")
-                    || key == "PlanController.undoModifyTextStyleName" && !self.text_style_affects_3d()
+            let terrain_edit = self
+                .undo_history
+                .undo_presentation_key()
+                .is_some_and(terrain_ui::is_elevation_sketch_undo_key);
+            let text_style_edit = self.undo_history.undo_presentation_key()
+                == Some("PlanController.undoModifyTextStyleName");
+            let label_edit = self
+                .undo_history
+                .undo_presentation_key()
+                .is_some_and(|key| {
+                    matches!(
+                        key,
+                        "LabelController.undoCreateLabelName"
+                            | "LabelController.undoModifyLabelsName"
+                    )
+                });
+            let labels_3d_before = label_edit.then(|| {
+                self.home
+                    .labels
+                    .iter()
+                    .filter(|label| label.pitch.is_some())
+                    .cloned()
+                    .collect::<Vec<_>>()
             });
+            let mut plan_only = self
+                .undo_history
+                .undo_presentation_key()
+                .is_some_and(|key| {
+                    matches!(
+                        key,
+                        "PlanController.undoLockBasePlan" | "PlanController.undoUnlockBasePlan"
+                    ) || key == "PlanController.undoModifyTextStyleName"
+                        && !self.text_style_affects_3d()
+                });
             let reveal_selection = self
                 .undo_history
                 .undo_presentation_key()
@@ -8183,22 +9405,65 @@ impl SweetHome3dApp {
             synchronize_selected_level(&mut self.home, &selected_level_before);
             self.save_undo_level -= 1;
             self.restore_saved_baseline_content();
-            plan_only |= labels_3d_before.is_some_and(|before| before == self.home.labels.iter().filter(|label| label.pitch.is_some()).cloned().collect::<Vec<_>>());
+            plan_only |= labels_3d_before.is_some_and(|before| {
+                before
+                    == self
+                        .home
+                        .labels
+                        .iter()
+                        .filter(|label| label.pitch.is_some())
+                        .cloned()
+                        .collect::<Vec<_>>()
+            });
             self.home.modified = self.save_undo_level != 0 || self.not_undoable_modifications;
-            if plan_only { self.invalidate_plan_only(); }
-            else if label_edit || text_style_edit { self.invalidate_label_scene(); }
-            else { self.refresh_scene_assets(); self.invalidate_plan_assets(); }
+            if plan_only {
+                self.invalidate_plan_only();
+            } else if label_edit || text_style_edit {
+                self.invalidate_label_scene();
+            } else if terrain_edit {
+                self.invalidate_plan_display_cache();
+                self.refresh_terrain_geometry();
+            } else {
+                self.refresh_scene_assets();
+                self.invalidate_plan_assets();
+            }
             self.pending_show_selection |= reveal_selection;
             mark_recovery_clean = !self.home.modified;
         } else if id == ActionId::REDO {
-            let text_style_edit = self.undo_history.redo_presentation_key() == Some("PlanController.undoModifyTextStyleName");
-            let label_edit = self.undo_history.redo_presentation_key().is_some_and(|key| matches!(key,
-                "LabelController.undoCreateLabelName" | "LabelController.undoModifyLabelsName"));
-            let labels_3d_before = label_edit.then(|| self.home.labels.iter().filter(|label| label.pitch.is_some()).cloned().collect::<Vec<_>>());
-            let mut plan_only = self.undo_history.redo_presentation_key().is_some_and(|key| {
-                matches!(key, "PlanController.undoLockBasePlan" | "PlanController.undoUnlockBasePlan")
-                    || key == "PlanController.undoModifyTextStyleName" && !self.text_style_affects_3d()
+            let terrain_edit = self
+                .undo_history
+                .redo_presentation_key()
+                .is_some_and(terrain_ui::is_elevation_sketch_undo_key);
+            let text_style_edit = self.undo_history.redo_presentation_key()
+                == Some("PlanController.undoModifyTextStyleName");
+            let label_edit = self
+                .undo_history
+                .redo_presentation_key()
+                .is_some_and(|key| {
+                    matches!(
+                        key,
+                        "LabelController.undoCreateLabelName"
+                            | "LabelController.undoModifyLabelsName"
+                    )
+                });
+            let labels_3d_before = label_edit.then(|| {
+                self.home
+                    .labels
+                    .iter()
+                    .filter(|label| label.pitch.is_some())
+                    .cloned()
+                    .collect::<Vec<_>>()
             });
+            let mut plan_only = self
+                .undo_history
+                .redo_presentation_key()
+                .is_some_and(|key| {
+                    matches!(
+                        key,
+                        "PlanController.undoLockBasePlan" | "PlanController.undoUnlockBasePlan"
+                    ) || key == "PlanController.undoModifyTextStyleName"
+                        && !self.text_style_affects_3d()
+                });
             let reveal_selection = self
                 .undo_history
                 .redo_presentation_key()
@@ -8210,11 +9475,28 @@ impl SweetHome3dApp {
             synchronize_selected_level(&mut self.home, &selected_level_before);
             self.save_undo_level += 1;
             self.restore_saved_baseline_content();
-            plan_only |= labels_3d_before.is_some_and(|before| before == self.home.labels.iter().filter(|label| label.pitch.is_some()).cloned().collect::<Vec<_>>());
+            plan_only |= labels_3d_before.is_some_and(|before| {
+                before
+                    == self
+                        .home
+                        .labels
+                        .iter()
+                        .filter(|label| label.pitch.is_some())
+                        .cloned()
+                        .collect::<Vec<_>>()
+            });
             self.home.modified = self.save_undo_level != 0 || self.not_undoable_modifications;
-            if plan_only { self.invalidate_plan_only(); }
-            else if label_edit || text_style_edit { self.invalidate_label_scene(); }
-            else { self.refresh_scene_assets(); self.invalidate_plan_assets(); }
+            if plan_only {
+                self.invalidate_plan_only();
+            } else if label_edit || text_style_edit {
+                self.invalidate_label_scene();
+            } else if terrain_edit {
+                self.invalidate_plan_display_cache();
+                self.refresh_terrain_geometry();
+            } else {
+                self.refresh_scene_assets();
+                self.invalidate_plan_assets();
+            }
             self.pending_show_selection |= reveal_selection;
             mark_recovery_clean = !self.home.modified;
         } else if id == ActionId::ZOOM_IN {
@@ -8255,16 +9537,25 @@ impl SweetHome3dApp {
     }
 
     fn paint_video_path_preview(ui: &mut egui::Ui, home: &Home, state: &VideoDialogState) {
-        let preview_size = Vec2::new(400.0, 430.0);
+        let preview_size = Vec2::new(ui.available_width().max(320.0), 320.0);
         let (rect, _) = ui.allocate_exact_size(preview_size, Sense::hover());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::WHITE);
         painter.rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.0, Color32::from_gray(160)),
+            Stroke::new(1.0, dialog_theme::palette().field_border),
             StrokeKind::Inside,
         );
+        if state.camera_path.is_empty() {
+            painter.text(
+                Pos2::new(rect.center().x, rect.bottom() - 14.0),
+                Align2::CENTER_BOTTOM,
+                "No camera location recorded yet — move in the 3D view and press the red button",
+                FontId::proportional(dialog_theme::FONT_SIZE),
+                dialog_theme::palette().disabled_text,
+            );
+        }
 
         let mut bounds_points = home
             .walls
@@ -8390,8 +9681,11 @@ impl SweetHome3dApp {
         let Some(job) = self.photo_render_job.as_ref() else {
             return;
         };
-        while let Ok(progress) = job.progress_receiver.try_recv() {
-            self.photo_render_progress = progress.clamp(0.0, 1.0);
+        while let Ok(report) = job.progress_receiver.try_recv() {
+            self.photo_render_progress = report.fraction;
+            if !report.detail.is_empty() {
+                self.photo_render_detail = report.detail;
+            }
         }
         let outcome = match job.receiver.try_recv() {
             Ok(result) => Some(result),
@@ -8401,26 +9695,75 @@ impl SweetHome3dApp {
             )),
         };
         if let Some(outcome) = outcome {
+            let renderer_label = job.renderer_label();
+            let fallback_reason = job.fallback_reason();
             self.photo_render_job = None;
+            self.photo_render_detail.clear();
             match outcome {
                 Ok(photo) => {
                     self.photo_render_progress = 1.0;
+                    self.photo_render_error = fallback_reason;
                     self.status = format!(
-                        "Created {}x{} photo; choose Save to keep it",
+                        "Created {}x{} photo with {renderer_label}; choose Save to keep it",
                         photo.width, photo.height
                     );
                     self.rendered_photo = Some(photo);
+                    self.rendered_photo_renderer = Some(renderer_label);
                     self.photo_preview_texture = None;
                 }
                 Err(error) => {
                     self.photo_render_progress = 0.0;
-                    self.status = if error.contains("cancelled") {
-                        "Photo creation stopped".to_owned()
+                    if error.contains("cancelled") {
+                        self.status = "Photo creation stopped".to_owned();
                     } else {
-                        format!("Couldn't create photo: {error}")
-                    };
+                        self.status = format!("Couldn't create photo: {error}");
+                        self.photo_render_error = Some(match fallback_reason {
+                            Some(reason) => {
+                                format!("{reason}\nThe CPU renderer then failed: {error}")
+                            }
+                            None => error,
+                        });
+                    }
                 }
             }
+        }
+    }
+
+    /// The Unreal capture session photos and video frames render through, or
+    /// the CPU renderer's name and why the viewer isn't used for `lens`.
+    fn cinematic_capture_for_lens(
+        &self,
+        lens: CameraLens,
+    ) -> Result<CinematicCaptureSession, String> {
+        let session = self
+            .unreal_3d
+            .cinematic_capture_session()
+            .map_err(str::to_owned)?;
+        match lens {
+            CameraLens::Fisheye => {
+                Err("Unreal Engine can't render a fisheye image; using the CPU renderer".to_owned())
+            }
+            CameraLens::Spherical => Err(
+                "Unreal Engine can't render a spherical image; using the CPU renderer".to_owned(),
+            ),
+            CameraLens::Pinhole | CameraLens::Normal => Ok(session),
+        }
+    }
+
+    /// Which renderer the next photo or video frame will use, and why Unreal
+    /// Engine isn't it when it isn't.
+    fn cinematic_renderer_status(&self, lens: CameraLens) -> RendererStatus {
+        match self.cinematic_capture_for_lens(lens) {
+            Ok(session) => RendererStatus {
+                label: session.renderer_label().to_owned(),
+                unreal: true,
+                reason: None,
+            },
+            Err(reason) => RendererStatus {
+                label: "SunFlow-compatible CPU".to_owned(),
+                unreal: false,
+                reason: Some(reason),
+            },
         }
     }
 
@@ -8431,10 +9774,13 @@ impl SweetHome3dApp {
         // Java PhotoPanel renders a clone so edits may continue safely while
         // the worker owns its immutable snapshot. XML round-tripping gives the
         // same isolation without sharing any UI or archive handles.
-        let home_xml = match write_home_xml(&self.home) {
+        let terrain_presentation_home = self.terrain_presentation_home();
+        let scene_home = terrain_presentation_home.as_ref().unwrap_or(&self.home);
+        let home_xml = match write_home_xml(scene_home) {
             Ok(xml) => xml,
             Err(error) => {
                 self.status = format!("Couldn't prepare photo: {error}");
+                self.photo_render_error = Some(format!("Couldn't prepare the photo: {error}"));
                 return false;
             }
         };
@@ -8450,20 +9796,34 @@ impl SweetHome3dApp {
             .unwrap_or_default();
         let environment = self.environment_3d.as_deref().cloned().unwrap_or_default();
         let options = state.render_options();
+        let cinematic = self.cinematic_capture_for_lens(state.lens).ok();
+        let cinematic_frame = CinematicFrameRequest {
+            width: options.width,
+            height: options.height,
+            render: cinematic_photo_render_settings(state.quality),
+        };
+        let renderer_status = self.cinematic_renderer_status(state.lens);
+        let renderer_label = Arc::new(Mutex::new(renderer_status.label.clone()));
+        let worker_renderer_label = Arc::clone(&renderer_label);
+        let fallback_reason = Arc::new(Mutex::new(None));
+        let worker_fallback_reason = Arc::clone(&fallback_reason);
         let cancellation = Arc::new(CancellationToken::default());
         let worker_cancellation = Arc::clone(&cancellation);
         let (sender, receiver) = mpsc::channel();
-        let (progress_sender, progress_receiver) = mpsc::sync_channel(1);
+        let (progress_sender, progress_receiver) = mpsc::channel::<RenderProgressReport>();
         let repaint = ctx.clone();
         let spawn = thread::Builder::new()
             .name("sh3d-photo-render".to_owned())
             .spawn(move || {
+                let report = |report: RenderProgressReport| {
+                    if progress_sender.send(report).is_ok() {
+                        repaint.request_repaint();
+                    }
+                };
                 let result = (|| {
                     let decoded =
                         read_home_xml(Cursor::new(home_xml)).map_err(|error| error.to_string())?;
                     let graph = SceneGraph::from_home(&decoded.home);
-                    let scene =
-                        PhotoScene::from_projections(&graph, &furniture, &surfaces, &environment);
                     let camera = PhotoCamera::from_scene(&graph);
                     let home_camera = match decoded.home.active_camera {
                         CameraKind::Top => &decoded.home.top_camera,
@@ -8471,6 +9831,49 @@ impl SweetHome3dApp {
                     };
                     let sun_sky = PhotoSunSky::from_home_camera(&decoded.home, home_camera)
                         .map_err(|error| error.to_string())?;
+                    if let Some(session) = cinematic.as_ref() {
+                        let unavailable = cinematic_camera_unavailable_reason(&camera);
+                        if let Some(reason) = unavailable {
+                            note_photo_cpu_fallback(
+                                &worker_renderer_label,
+                                &worker_fallback_reason,
+                                &report,
+                                format!("Unreal Engine can't render this camera: {reason}"),
+                            );
+                        } else {
+                            report(RenderProgressReport::new(0.0, "Preparing the scene"));
+                            let rendered = render_cinematic_photo(
+                                session,
+                                &camera,
+                                Some(&sun_sky),
+                                cinematic_frame,
+                                Some(&worker_cancellation),
+                                &mut |progress| {
+                                    report(RenderProgressReport::new(
+                                        progress.fraction,
+                                        cinematic_progress_detail(progress),
+                                    ));
+                                },
+                            );
+                            match rendered {
+                                Ok(photo) => return Ok(photo),
+                                Err(error) if !cinematic_error_allows_cpu_fallback(&error) => {
+                                    return Err(error.to_string());
+                                }
+                                Err(error) => {
+                                    eprintln!("Unreal Engine photo render failed: {error}");
+                                    note_photo_cpu_fallback(
+                                        &worker_renderer_label,
+                                        &worker_fallback_reason,
+                                        &report,
+                                        format!("Unreal Engine couldn't render the photo: {error}"),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    let scene =
+                        PhotoScene::from_projections(&graph, &furniture, &surfaces, &environment);
                     render_photo(
                         &scene,
                         &camera,
@@ -8478,9 +9881,10 @@ impl SweetHome3dApp {
                         &options,
                         Some(&worker_cancellation),
                         |progress| {
-                            if progress_sender.try_send(progress.fraction).is_ok() {
-                                repaint.request_repaint();
-                            }
+                            report(RenderProgressReport::new(
+                                progress.fraction,
+                                cpu_progress_detail(&progress),
+                            ));
                         },
                     )
                     .map_err(|error| error.to_string())
@@ -8491,18 +9895,33 @@ impl SweetHome3dApp {
         match spawn {
             Ok(_) => {
                 self.rendered_photo = None;
+                self.rendered_photo_renderer = None;
                 self.photo_preview_texture = None;
                 self.photo_render_progress = 0.0;
+                self.photo_render_detail = if renderer_status.unreal {
+                    "Preparing the scene".to_owned()
+                } else {
+                    "Rendering on the CPU".to_owned()
+                };
+                self.photo_render_error = None;
                 self.photo_render_job = Some(PhotoRenderJob {
                     receiver,
                     progress_receiver,
                     cancellation,
+                    started_at: Instant::now(),
+                    renderer_label,
+                    fallback_reason,
                 });
-                self.status = format!("Creating {}x{} photo", state.width, state.height);
+                self.status = format!(
+                    "Creating {}x{} photo with {}",
+                    state.width, state.height, renderer_status.label
+                );
                 true
             }
             Err(error) => {
                 self.status = format!("Couldn't start photo renderer: {error}");
+                self.photo_render_error =
+                    Some(format!("Couldn't start the photo renderer: {error}"));
                 false
             }
         }
@@ -8570,41 +9989,49 @@ impl SweetHome3dApp {
         }
     }
 
+    fn video_renderer_label(renderer: &str) -> &'static str {
+        match renderer {
+            "Unreal" => "Unreal Engine cinematic",
+            "GPU" => "GPU accelerated",
+            _ => "SunFlow-compatible CPU",
+        }
+    }
+
+    /// Paints the photo (or a placeholder of the requested proportions) in a
+    /// frame that keeps the image's aspect ratio, centered in the dialog.
     fn paint_photo_preview(
         ui: &mut egui::Ui,
         texture: Option<&egui::TextureHandle>,
         image_size: Option<(u32, u32)>,
+        requested_size: (u32, u32),
+        placeholder: &str,
     ) {
-        let preview_size = Vec2::new(ui.available_width().clamp(320.0, 520.0), 320.0);
-        let (rect, _) = ui.allocate_exact_size(preview_size, Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::from_rgb(242, 242, 242));
-        painter.rect_stroke(
-            rect,
-            0.0,
-            Stroke::new(1.0, Color32::from_gray(155)),
-            StrokeKind::Inside,
-        );
-        if let (Some(texture), Some((width, height))) = (texture, image_size) {
-            let scale =
-                (rect.width() / width.max(1) as f32).min(rect.height() / height.max(1) as f32);
-            let size = Vec2::new(width as f32 * scale, height as f32 * scale);
-            let image_rect = Rect::from_center_size(rect.center(), size);
-            painter.image(
-                texture.id(),
-                image_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else {
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                "Photo preview",
-                FontId::proportional(14.0),
-                Color32::from_gray(105),
-            );
-        }
+        let (width, height) = image_size.unwrap_or(requested_size);
+        let bounds = Vec2::new(ui.available_width().max(200.0), 300.0);
+        let preview_size = fit_preview_size(width, height, bounds, 140.0);
+        ui.vertical_centered(|ui| {
+            let (rect, _) = dialog_theme::viewport_frame(ui, preview_size, Sense::hover());
+            match (texture, image_size) {
+                (Some(texture), Some((width, height))) => {
+                    let scale = (rect.width() / width.max(1) as f32)
+                        .min(rect.height() / height.max(1) as f32);
+                    let size = Vec2::new(width as f32 * scale, height as f32 * scale);
+                    let image_rect = Rect::from_center_size(rect.center(), size);
+                    ui.painter().image(
+                        texture.id(),
+                        image_rect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+                _ => dialog_theme::centered_text(
+                    ui,
+                    rect,
+                    placeholder,
+                    dialog_theme::palette().disabled_text,
+                ),
+            }
+        });
     }
 
     fn show_photo_dialog(&mut self, ctx: &egui::Context) {
@@ -8643,10 +10070,27 @@ impl SweetHome3dApp {
                 && self.surface_textures.is_some()
                 && self.environment_3d.is_some());
         let can_save = self.rendered_photo.is_some() && !rendering;
+        let renderer = match self.photo_render_job.as_ref() {
+            Some(job) => RendererStatus {
+                label: job.renderer_label(),
+                unreal: job.renderer_label().starts_with("Unreal Engine"),
+                reason: job.fallback_reason(),
+            },
+            None => self.cinematic_renderer_status(state.lens),
+        };
+        let quality_stops = photo_quality_stops(renderer.unreal, cinematic_photo_render_settings);
+        let daylight = state.is_daylight(&self.home);
         let image_size = self
             .rendered_photo
             .as_ref()
             .map(|photo| (photo.width, photo.height));
+        let elapsed = self
+            .photo_render_job
+            .as_ref()
+            .map(|job| job.started_at.elapsed());
+        if rendering {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         let mut open = true;
         let mut close_clicked = false;
         let mut create_clicked = false;
@@ -8656,179 +10100,338 @@ impl SweetHome3dApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_width(440.0)
+            .default_width(560.0)
+            .min_width(480.0)
             .show(ctx, |ui| {
                 dialog_theme::apply(ui);
+                let placeholder = if rendering {
+                    format!("Rendering {} × {} pixels…", state.width, state.height)
+                } else {
+                    format!("{} × {} pixels", state.width, state.height)
+                };
                 Self::paint_photo_preview(
                     ui,
                     self.photo_preview_texture.as_ref(),
                     image_size,
+                    (state.width, state.height),
+                    &placeholder,
                 );
+                ui.add_space(4.0);
                 if rendering {
                     ui.add(
                         egui::ProgressBar::new(self.photo_render_progress)
+                            .desired_height(14.0)
                             .show_percentage()
                             .animate(true),
                     );
-                }
-                ui.add_enabled_ui(!rendering, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Width (pixel):");
-                        let mut width = state.width;
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut width)
-                                    .range(10..=10_000)
-                                    .speed(10),
-                            )
-                            .changed()
-                        {
-                            state.set_width(width);
-                        }
-                        ui.label("Height (pixel):");
-                        let mut height = state.height;
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut height)
-                                    .range(10..=10_000)
-                                    .speed(10),
-                            )
-                            .changed()
-                        {
-                            state.set_height(height);
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        let proportions_enabled = state.proportions_choice_enabled();
-                        let mut apply_proportions = state.aspect_ratio != AspectRatio::FreeRatio;
-                        if ui
-                            .add_enabled(
-                                proportions_enabled,
-                                egui::Checkbox::new(&mut apply_proportions, "Apply proportions:"),
-                            )
-                            .changed()
-                        {
-                            state.set_aspect_ratio(if apply_proportions {
-                                AspectRatio::View3dRatio
-                            } else {
-                                AspectRatio::FreeRatio
-                            });
-                        }
-                        ui.add_enabled_ui(apply_proportions && proportions_enabled, |ui| {
-                            egui::ComboBox::from_id_salt("photo-aspect-ratio")
-                                .selected_text(Self::photo_aspect_ratio_label(state.aspect_ratio))
-                                .show_ui(ui, |ui| {
-                                    for ratio in [
-                                        AspectRatio::View3dRatio,
-                                        AspectRatio::Ratio4To3,
-                                        AspectRatio::Ratio3To2,
-                                        AspectRatio::Ratio16To9,
-                                        AspectRatio::Ratio2To1,
-                                        AspectRatio::Ratio24To10,
-                                        AspectRatio::SquareRatio,
-                                    ] {
-                                        if ui
-                                            .selectable_label(
-                                                ratio == state.aspect_ratio,
-                                                Self::photo_aspect_ratio_label(ratio),
-                                            )
-                                            .clicked()
-                                        {
-                                            state.set_aspect_ratio(ratio);
-                                        }
-                                    }
-                                });
+                        let detail = if self.photo_render_detail.is_empty() {
+                            format!("Rendering with {}", renderer.label)
+                        } else {
+                            self.photo_render_detail.clone()
+                        };
+                        dialog_theme::label(ui, detail);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            dialog_theme::label(
+                                ui,
+                                elapsed_label(elapsed.unwrap_or_default()),
+                            );
                         });
                     });
-                    ui.horizontal(|ui| {
-                        ui.label("Quality:");
-                        ui.vertical(|ui| {
-                            let mut quality = state.quality;
-                            if ui
-                                .add_sized(
-                                    [240.0, 18.0],
-                                    egui::Slider::new(&mut quality, 0..=3).show_value(false),
+                } else if let (Some((width, height)), Some(renderer_label)) =
+                    (image_size, self.rendered_photo_renderer.as_deref())
+                {
+                    dialog_theme::label(
+                        ui,
+                        format!(
+                            "{width} × {height} pixels rendered with {renderer_label}; choose Save to keep it"
+                        ),
+                    );
+                }
+                if let Some(error) = self.photo_render_error.as_deref() {
+                    dialog_theme::error_label(ui, error);
+                }
+                ui.add_space(2.0);
+                ui.add_enabled_ui(!rendering, |ui| {
+                    dialog_theme::fieldset(ui, "Image size", |ui| {
+                        ui.horizontal(|ui| {
+                            dialog_theme::label_sized(ui, 44.0, "Width:");
+                            let mut width = state.width as f32;
+                            if dialog_theme::spinner_decimals(
+                                ui,
+                                84.0,
+                                &mut width,
+                                JAVA_MIN_PHOTO_DIMENSION as f32..=JAVA_MAX_PHOTO_DIMENSION as f32,
+                                10.0,
+                                Some(0),
+                            )
+                            .changed()
+                            {
+                                state.set_width(width.round() as u32);
+                            }
+                            dialog_theme::label(ui, "×");
+                            dialog_theme::label(ui, "Height:");
+                            let mut height = state.height as f32;
+                            if dialog_theme::spinner_decimals(
+                                ui,
+                                84.0,
+                                &mut height,
+                                JAVA_MIN_PHOTO_DIMENSION as f32..=JAVA_MAX_PHOTO_DIMENSION as f32,
+                                10.0,
+                                Some(0),
+                            )
+                            .changed()
+                            {
+                                state.set_height(height.round() as u32);
+                            }
+                            dialog_theme::label(ui, "pixels");
+                        });
+                        ui.horizontal(|ui| {
+                            dialog_theme::label_sized(ui, 44.0, "Presets:");
+                            ui.add_enabled_ui(state.proportions_choice_enabled(), |ui| {
+                                for preset in PHOTO_SIZE_PRESETS {
+                                    let response = dialog_theme::button(ui, preset.label)
+                                        .on_hover_text(format!(
+                                            "{} × {}",
+                                            preset.width, preset.height
+                                        ));
+                                    if response.clicked() {
+                                        state.set_aspect_ratio(preset.aspect_ratio);
+                                        state.set_width(preset.width);
+                                        state.set_height(preset.height);
+                                    }
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            let proportions_enabled = state.proportions_choice_enabled();
+                            let mut apply_proportions =
+                                state.aspect_ratio != AspectRatio::FreeRatio;
+                            ui.add_enabled_ui(proportions_enabled, |ui| {
+                                if dialog_theme::checkbox(
+                                    ui,
+                                    &mut apply_proportions,
+                                    "Keep proportions:",
                                 )
                                 .changed()
-                            {
-                                state.set_quality(quality);
-                            }
-                            ui.horizontal(|ui| {
-                                ui.label("Fast");
-                                ui.add_space(190.0);
-                                ui.label("Best");
+                                {
+                                    state.set_aspect_ratio(if apply_proportions {
+                                        AspectRatio::View3dRatio
+                                    } else {
+                                        AspectRatio::FreeRatio
+                                    });
+                                }
+                            });
+                            ui.add_enabled_ui(apply_proportions && proportions_enabled, |ui| {
+                                egui::ComboBox::from_id_salt("photo-aspect-ratio")
+                                    .width(110.0)
+                                    .selected_text(Self::photo_aspect_ratio_label(
+                                        state.aspect_ratio,
+                                    ))
+                                    .show_ui(ui, |ui| {
+                                        for ratio in [
+                                            AspectRatio::View3dRatio,
+                                            AspectRatio::Ratio4To3,
+                                            AspectRatio::Ratio3To2,
+                                            AspectRatio::Ratio16To9,
+                                            AspectRatio::Ratio2To1,
+                                            AspectRatio::Ratio24To10,
+                                            AspectRatio::SquareRatio,
+                                        ] {
+                                            if ui
+                                                .selectable_label(
+                                                    ratio == state.aspect_ratio,
+                                                    Self::photo_aspect_ratio_label(ratio),
+                                                )
+                                                .clicked()
+                                            {
+                                                state.set_aspect_ratio(ratio);
+                                            }
+                                        }
+                                    });
                             });
                         });
                     });
-                    if state.advanced_controls_visible() {
-                        ui.separator();
+                    dialog_theme::fieldset(ui, "Quality", |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Date / time:");
-                            ui.add(
-                                egui::DragValue::new(&mut state.time_millis)
-                                    .speed(60_000)
-                                    .suffix(" ms UTC"),
-                            )
-                            .on_hover_text(
-                                "Camera time in UTC milliseconds; used with the home's compass time zone",
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Lens:");
-                            let mut lens = state.lens;
-                            egui::ComboBox::from_id_salt("photo-lens")
-                                .selected_text(Self::photo_lens_label(lens))
-                                .show_ui(ui, |ui| {
-                                    for candidate in [
-                                        CameraLens::Pinhole,
-                                        CameraLens::Normal,
-                                        CameraLens::Fisheye,
-                                        CameraLens::Spherical,
-                                    ] {
-                                        ui.selectable_value(
-                                            &mut lens,
-                                            candidate,
-                                            Self::photo_lens_label(candidate),
-                                        );
-                                    }
-                                });
-                            if lens != state.lens {
-                                state.set_lens(lens);
+                            for (quality, stop) in quality_stops.iter().enumerate() {
+                                let quality = quality as u32;
+                                if dialog_theme::radio(ui, state.quality == quality, stop.label)
+                                    .on_hover_text(stop.hint.as_str())
+                                    .clicked()
+                                {
+                                    state.set_quality(quality);
+                                }
+                                ui.add_space(10.0);
                             }
-                            ui.checkbox(
-                                &mut state.ceiling_light_enabled,
-                                "Add ceiling lights",
+                        });
+                        let hint = &quality_stops[state.quality.min(3) as usize].hint;
+                        ui.label(RichText::new(hint).small().color(dialog_theme::palette().label_text));
+                    });
+                    if state.advanced_controls_visible() {
+                        dialog_theme::fieldset(ui, "Advanced", |ui| {
+                            ui.horizontal(|ui| {
+                                dialog_theme::label_sized(ui, 44.0, "Date:");
+                                let (year, month, day) = state.date_parts();
+                                let mut date = [year as f32, month as f32, day as f32];
+                                let mut changed = false;
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    72.0,
+                                    &mut date[0],
+                                    1970.0..=2100.0,
+                                    1.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                dialog_theme::label(ui, "-");
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    56.0,
+                                    &mut date[1],
+                                    1.0..=12.0,
+                                    1.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                dialog_theme::label(ui, "-");
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    56.0,
+                                    &mut date[2],
+                                    1.0..=31.0,
+                                    1.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                if changed {
+                                    state.set_date_parts(
+                                        date[0].round() as i32,
+                                        date[1].round() as u32,
+                                        date[2].round() as u32,
+                                    );
+                                }
+                                ui.add_space(10.0);
+                                dialog_theme::label(ui, "Time:");
+                                let (hour, minute) = state.time_parts();
+                                let mut time = [hour as f32, minute as f32];
+                                let mut changed = false;
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    56.0,
+                                    &mut time[0],
+                                    0.0..=23.0,
+                                    1.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                dialog_theme::label(ui, ":");
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    56.0,
+                                    &mut time[1],
+                                    0.0..=59.0,
+                                    5.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                if changed {
+                                    state.set_time_parts(
+                                        time[0].round() as u32,
+                                        time[1].round() as u32,
+                                    );
+                                }
+                                ui.add_space(6.0);
+                                dialog_theme::label(
+                                    ui,
+                                    if daylight { "☀ Daylight" } else { "☾ Night" },
+                                )
+                                .on_hover_text(
+                                    "Camera time in UTC; the sun follows the home's compass",
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                dialog_theme::label_sized(ui, 44.0, "Lens:");
+                                let mut lens = state.lens;
+                                egui::ComboBox::from_id_salt("photo-lens")
+                                    .width(110.0)
+                                    .selected_text(Self::photo_lens_label(lens))
+                                    .show_ui(ui, |ui| {
+                                        for candidate in [
+                                            CameraLens::Pinhole,
+                                            CameraLens::Normal,
+                                            CameraLens::Fisheye,
+                                            CameraLens::Spherical,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut lens,
+                                                candidate,
+                                                Self::photo_lens_label(candidate),
+                                            );
+                                        }
+                                    });
+                                if lens != state.lens {
+                                    state.set_lens(lens);
+                                }
+                                ui.add_space(10.0);
+                                dialog_theme::checkbox(
+                                    ui,
+                                    &mut state.ceiling_light_enabled,
+                                    "Add ceiling lights",
+                                );
+                            });
+                        });
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        dialog_theme::label_sized(ui, 56.0, "Renderer:");
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(renderer.label.as_str())
+                                    .color(dialog_theme::palette().text)
+                                    .strong(),
                             );
+                            let hint = match renderer.reason.as_deref() {
+                                Some(reason) => reason.to_owned(),
+                                None if renderer.unreal => {
+                                    "Hyper-realistic capture from the Live 3D Viewport".to_owned()
+                                }
+                                None => "Start the Live 3D Viewport to render with Unreal Engine"
+                                    .to_owned(),
+                            };
+                            ui.label(RichText::new(hint).small().color(dialog_theme::palette().label_text));
                         });
-                        ui.horizontal(|ui| {
-                            ui.label("Renderer:");
-                            ui.add_enabled(false, egui::Button::new("SunFlow-compatible CPU"));
-                        });
-                    }
+                    });
                 });
-                ui.add_space(8.0);
-                ui.horizontal_centered(|ui| {
-                    if rendering {
-                        if ui.button("Stop").clicked() {
-                            cancel_clicked = true;
+                dialog_theme::footer(
+                    ui,
+                    |ui| {
+                        if dialog_theme::button(ui, "Close").clicked() {
+                            close_clicked = true;
                         }
-                    } else if ui
-                        .add_enabled(scene_assets_ready, egui::Button::new("Create"))
-                        .on_disabled_hover_text("Detailed 3D assets are still loading")
-                        .clicked()
-                    {
-                        create_clicked = true;
-                    }
-                    if ui
-                        .add_enabled(can_save, egui::Button::new("Save..."))
-                        .clicked()
-                    {
-                        save_clicked = true;
-                    }
-                    if ui.button("Close").clicked() {
-                        close_clicked = true;
-                    }
-                });
+                    },
+                    |ui| {
+                        if rendering {
+                            if dialog_theme::primary_button(ui, "Stop").clicked() {
+                                cancel_clicked = true;
+                            }
+                        } else {
+                            ui.add_enabled_ui(scene_assets_ready, |ui| {
+                                if dialog_theme::primary_button(ui, "Create")
+                                    .on_disabled_hover_text("Detailed 3D assets are still loading")
+                                    .clicked()
+                                {
+                                    create_clicked = true;
+                                }
+                            });
+                        }
+                        ui.add_enabled_ui(can_save, |ui| {
+                            if dialog_theme::button(ui, "Save…").clicked() {
+                                save_clicked = true;
+                            }
+                        });
+                    },
+                );
             });
 
         state.apply_to_home(&mut self.home);
@@ -8892,6 +10495,7 @@ impl SweetHome3dApp {
                 .video_render_job
                 .take()
                 .expect("the completed video job must still be present");
+            let fallback_reason = job.fallback_reason();
             match outcome {
                 Ok(video) => {
                     let elapsed = job.started_at.elapsed();
@@ -8912,11 +10516,13 @@ impl SweetHome3dApp {
                                 movie.bytes.len() as f64 / (1024.0 * 1024.0),
                                 elapsed.as_secs_f64(),
                                 movie.frame_count as f64 / elapsed.as_secs_f64().max(0.001),
-                                job.renderer_label,
+                                job.renderer_label(),
                             );
                             self.rendered_video = Some(video);
+                            self.rendered_video_renderer = Some(job.renderer_label());
                             self.rendered_video_file = Some(job.temporary_output);
                             self.video_render_error = None;
+                            self.video_render_notice = fallback_reason;
                         }
                         Err(error) => {
                             let error = format!("couldn't write temporary video: {error}");
@@ -8933,9 +10539,54 @@ impl SweetHome3dApp {
                     self.rendered_video = None;
                     self.rendered_video_file = None;
                     self.video_render_error = Some(error.clone());
+                    self.video_render_notice = fallback_reason;
                     self.status = format!("Couldn't create video: {error}");
                 }
             }
+        }
+    }
+
+    /// Which renderer the next video will use for `renderer` (one of
+    /// [`VIDEO_RENDERERS`]), and why a fallback stands in when one does.
+    fn video_renderer_status(
+        &self,
+        renderer: &str,
+        lens: CameraLens,
+        gpu_adapter_name: Option<&str>,
+    ) -> RendererStatus {
+        let gpu_label = gpu_adapter_name.map_or_else(
+            || "CPU fallback (GPU unavailable)".to_owned(),
+            |adapter| format!("GPU ({adapter})"),
+        );
+        match renderer {
+            "Unreal" => match self.cinematic_capture_for_lens(lens) {
+                Ok(session) => RendererStatus {
+                    label: session.renderer_label().to_owned(),
+                    unreal: true,
+                    reason: None,
+                },
+                Err(reason) => RendererStatus {
+                    reason: Some(if gpu_adapter_name.is_some() {
+                        format!("{reason}; the hardware renderer will be used")
+                    } else {
+                        format!("{reason}; no GPU is available, so the CPU renderer will be used")
+                    }),
+                    label: gpu_label,
+                    unreal: false,
+                },
+            },
+            "GPU" => RendererStatus {
+                label: gpu_label,
+                unreal: false,
+                reason: gpu_adapter_name
+                    .is_none()
+                    .then(|| "No GPU is available; the CPU renderer will be used".to_owned()),
+            },
+            _ => RendererStatus {
+                label: "SunFlow-compatible CPU".to_owned(),
+                unreal: false,
+                reason: None,
+            },
         }
     }
 
@@ -8943,7 +10594,9 @@ impl SweetHome3dApp {
         if self.video_render_job.is_some() || !state.can_create() {
             return false;
         }
-        let home_xml = match write_home_xml(&self.home) {
+        let terrain_presentation_home = self.terrain_presentation_home();
+        let scene_home = terrain_presentation_home.as_ref().unwrap_or(&self.home);
+        let home_xml = match write_home_xml(scene_home) {
             Ok(xml) => xml,
             Err(error) => {
                 let error = format!("Couldn't prepare video: {error}");
@@ -8970,14 +10623,32 @@ impl SweetHome3dApp {
         let requested_renderer = state.renderer.clone();
         let gpu_video = self.gpu_3d.video_context();
         let gpu_adapter_name = gpu_video.as_ref().map(|context| context.adapter_name());
-        let renderer_label = if state.renderer == "GPU" {
-            gpu_adapter_name
-                .clone()
-                .map(|adapter| format!("GPU ({adapter})"))
-                .unwrap_or_else(|| "CPU fallback (GPU unavailable)".to_owned())
+        let gpu_renderer_label = gpu_adapter_name
+            .clone()
+            .map(|adapter| format!("GPU ({adapter})"))
+            .unwrap_or_else(|| "CPU fallback (GPU unavailable)".to_owned());
+        let path_lens = self
+            .home
+            .environment
+            .camera_path
+            .first()
+            .map_or(CameraLens::Pinhole, |camera| camera.lens);
+        let renderer_status =
+            self.video_renderer_status(&state.renderer, path_lens, gpu_adapter_name.as_deref());
+        let cinematic = if state.renderer == "Unreal" {
+            self.cinematic_capture_for_lens(path_lens).ok()
         } else {
-            "SunFlow-compatible CPU".to_owned()
+            None
         };
+        let cinematic_frame = CinematicFrameRequest {
+            width: preset.width,
+            height: preset.height,
+            render: cinematic_video_render_settings(quality),
+        };
+        let renderer_label = Arc::new(Mutex::new(renderer_status.label.clone()));
+        let worker_renderer_label = Arc::clone(&renderer_label);
+        let fallback_reason = Arc::new(Mutex::new(None));
+        let worker_fallback_reason = Arc::clone(&fallback_reason);
         let clear_color = Self::scene_vec4(self.home.environment.sky_color, 1.0);
         let mut options = HomeVideoExportOptions::default();
         options.video.photo = video_photo_options(preset, quality);
@@ -9020,6 +10691,7 @@ impl SweetHome3dApp {
                 fraction: 0.0,
             },
             first_frame_completed_at: None,
+            frame_detail: String::new(),
         }));
         let worker_progress = Arc::clone(&progress);
         let (progress_sender, progress_receiver) = mpsc::sync_channel(1);
@@ -9029,8 +10701,9 @@ impl SweetHome3dApp {
             .name("sh3d-video-render".to_owned())
             .spawn(move || {
                 let result = (|| {
-                    let decoded =
+                    let mut decoded =
                         read_home_xml(Cursor::new(home_xml)).map_err(|error| error.to_string())?;
+                    make_walls_opaque_for_video(&mut decoded.home);
                     let graph = SceneGraph::from_home(&decoded.home);
                     let path =
                         VideoPath::from_home(&decoded.home, options.video.quicktime.max_frames)
@@ -9056,7 +10729,74 @@ impl SweetHome3dApp {
                             repaint.request_repaint();
                         }
                     };
-                    if renderer == "GPU" {
+                    if renderer == "Unreal"
+                        && let Some(session) = cinematic.as_ref()
+                    {
+                        let mut sun_sky_hashes = Vec::new();
+                        let encoded = export_mjpeg_video_with_frame_renderer(
+                            &path,
+                            &options.video,
+                            Some(&worker_cancellation),
+                            &report_progress,
+                            |frame, photo_progress| {
+                                let sun_sky =
+                                    PhotoSunSky::from_home_camera(&decoded.home, &frame.0)
+                                        .map_err(|error| VideoError::Unreal(error.to_string()))?;
+                                sun_sky_hashes.push(sun_sky.semantic_hash64());
+                                render_cinematic_photo(
+                                    session,
+                                    &frame.photo_camera(),
+                                    Some(&sun_sky),
+                                    cinematic_frame,
+                                    Some(&worker_cancellation),
+                                    &mut |progress| {
+                                        if let Ok(mut snapshot) = worker_progress.lock() {
+                                            snapshot.frame_detail =
+                                                cinematic_progress_detail(progress);
+                                        }
+                                        photo_progress(PhotoProgress {
+                                            completed_rows: 0,
+                                            total_rows: 0,
+                                            fraction: progress.fraction,
+                                        });
+                                    },
+                                )
+                                .map_err(|error| match error {
+                                    CinematicCaptureError::Cancelled => VideoError::Cancelled,
+                                    other => VideoError::Unreal(other.to_string()),
+                                })
+                            },
+                        );
+                        match encoded {
+                            Ok(encoded) => {
+                                return Ok(HomeEncodedVideo {
+                                    encoded,
+                                    sun_sky_hashes,
+                                });
+                            }
+                            Err(VideoError::Unreal(error)) => {
+                                // The viewer stopped or refused mid-way: start
+                                // over on the hardware renderer.
+                                eprintln!("Unreal Engine video render failed: {error}");
+                                if let Ok(mut label) = worker_renderer_label.lock() {
+                                    *label = gpu_renderer_label.clone();
+                                }
+                                if let Ok(mut reason) = worker_fallback_reason.lock() {
+                                    *reason = Some(format!(
+                                        "Unreal Engine couldn't render the video: {error}. \
+                                         Started over with {gpu_renderer_label}."
+                                    ));
+                                }
+                                if let Ok(mut snapshot) = worker_progress.lock() {
+                                    snapshot.first_frame_completed_at = None;
+                                    snapshot.frame_detail.clear();
+                                }
+                                repaint.request_repaint();
+                            }
+                            Err(error) => return Err(error.to_string()),
+                        }
+                    }
+                    if renderer == "GPU" || renderer == "Unreal" {
                         if let Some(gpu_video) = gpu_video {
                             let mut scene =
                                 RasterScene::from_scene_with_surface_textures_and_environment(
@@ -9079,7 +10819,7 @@ impl SweetHome3dApp {
                                     &path,
                                     &options,
                                     Some(&worker_cancellation),
-                                    report_progress,
+                                    &report_progress,
                                 )
                                 .map_err(|error| error.to_string())
                         } else {
@@ -9092,7 +10832,7 @@ impl SweetHome3dApp {
                                 &path,
                                 &options,
                                 Some(&worker_cancellation),
-                                report_progress,
+                                &report_progress,
                             )
                             .map_err(|error| error.to_string())
                         }
@@ -9106,7 +10846,7 @@ impl SweetHome3dApp {
                             &path,
                             &options,
                             Some(&worker_cancellation),
-                            report_progress,
+                            &report_progress,
                         )
                         .map_err(|error| error.to_string())
                     }
@@ -9119,6 +10859,7 @@ impl SweetHome3dApp {
                 self.rendered_video = None;
                 self.rendered_video_file = None;
                 self.video_render_error = None;
+                self.video_render_notice = None;
                 self.video_render_progress = 0.0;
                 self.video_render_job = Some(VideoRenderJob {
                     receiver,
@@ -9126,7 +10867,8 @@ impl SweetHome3dApp {
                     progress,
                     cancellation,
                     started_at,
-                    renderer_label: renderer_label.clone(),
+                    renderer_label,
+                    fallback_reason,
                     temporary_output,
                 });
                 self.status = format!(
@@ -9134,7 +10876,7 @@ impl SweetHome3dApp {
                     preset.width,
                     preset.height,
                     state.camera_path.len(),
-                    renderer_label
+                    renderer_status.label,
                 );
                 true
             }
@@ -9300,41 +11042,83 @@ impl SweetHome3dApp {
             .gpu_3d
             .video_context()
             .map(|context| context.adapter_name());
+        let unreal_video_lens = state
+            .camera_path
+            .first()
+            .map_or(current_camera.lens, |camera| camera.lens);
+        let renderer = match self.video_render_job.as_ref() {
+            Some(job) => {
+                let label = job.renderer_label();
+                RendererStatus {
+                    unreal: label.starts_with("Unreal Engine"),
+                    label,
+                    reason: job.fallback_reason(),
+                }
+            }
+            None => self.video_renderer_status(
+                &state.renderer,
+                unreal_video_lens,
+                gpu_adapter_name.as_deref(),
+            ),
+        };
+        let quality_stops = video_quality_stops(&state.renderer, cinematic_video_render_settings);
         let progress = self.video_render_progress;
-        let progress_label = self
+        let snapshot = self
             .video_render_job
             .as_ref()
-            .and_then(|job| job.progress.lock().ok().map(|snapshot| *snapshot))
-            .map_or_else(String::new, |snapshot| {
-                video_progress_label(
-                    snapshot.progress.completed_frames,
-                    snapshot.progress.total_frames,
-                    state.preset().frame_rate,
-                    snapshot
-                        .first_frame_completed_at
-                        .map(|instant| instant.elapsed()),
-                )
-            });
-        let renderer_progress_label = self.video_render_job.as_ref().map(|job| {
-            let elapsed = job.started_at.elapsed().as_secs_f64();
-            let completed = job
-                .progress
-                .lock()
-                .ok()
-                .map_or(0, |snapshot| snapshot.progress.completed_frames);
-            let fps = completed as f64 / elapsed.max(0.001);
-            format!(
-                "{} · {:.1}s elapsed · {:.1} frames/s",
-                job.renderer_label, elapsed, fps
+            .and_then(VideoRenderJob::progress_snapshot);
+        let progress_label = snapshot.as_ref().map_or_else(String::new, |snapshot| {
+            video_progress_label(
+                snapshot.progress.completed_frames,
+                snapshot.progress.total_frames,
+                state.preset().frame_rate,
+                snapshot
+                    .first_frame_completed_at
+                    .map(|instant| instant.elapsed()),
             )
         });
+        let frame_detail = snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.frame_detail.clone())
+            .unwrap_or_default();
+        let render_elapsed = self
+            .video_render_job
+            .as_ref()
+            .map(|job| job.started_at.elapsed());
+        let renderer_progress_label = self.video_render_job.as_ref().map(|job| {
+            let elapsed = job.started_at.elapsed().as_secs_f64();
+            let completed = snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.progress.completed_frames);
+            format!(
+                "{} · {:.1} frames/s",
+                job.renderer_label(),
+                completed as f64 / elapsed.max(0.001)
+            )
+        });
+        let rendered_summary = self.rendered_video.as_ref().map(|video| {
+            let movie = &video.encoded.movie;
+            format!(
+                "{} frames, {} × {} pixels, {:.1} MiB rendered with {}; choose Save to keep it",
+                movie.frame_count,
+                movie.width,
+                movie.height,
+                movie.bytes.len() as f64 / (1024.0 * 1024.0),
+                self.rendered_video_renderer
+                    .as_deref()
+                    .unwrap_or("the selected renderer"),
+            )
+        });
+        let daylight = state.is_daylight(&self.home);
+        if rendering {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         dialog_theme::window("Create video")
             .open(&mut open)
             .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .default_width(416.0)
-            .min_width(416.0)
+            .resizable(true)
+            .default_width(540.0)
+            .min_width(480.0)
             .show(ctx, |ui| {
                 dialog_theme::apply(ui);
                 Self::paint_video_path_preview(ui, &self.home, &state);
@@ -9394,154 +11178,269 @@ impl SweetHome3dApp {
                         ctx.request_repaint();
                     }
                 });
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 if rendering {
-                    ui.add(egui::ProgressBar::new(progress).animate(true));
-                    ui.label(progress_label);
-                    if let Some(label) = renderer_progress_label.as_deref() {
-                        ui.small(label);
+                    ui.add(
+                        egui::ProgressBar::new(progress)
+                            .desired_height(14.0)
+                            .show_percentage()
+                            .animate(true),
+                    );
+                    ui.horizontal(|ui| {
+                        dialog_theme::label(
+                            ui,
+                            if progress_label.is_empty() {
+                                "Preparing the frames…".to_owned()
+                            } else {
+                                progress_label.clone()
+                            },
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            dialog_theme::label(
+                                ui,
+                                elapsed_label(render_elapsed.unwrap_or_default()),
+                            );
+                        });
+                    });
+                    if !frame_detail.is_empty() {
+                        ui.label(
+                            RichText::new(frame_detail.as_str())
+                                .small()
+                                .color(dialog_theme::palette().label_text),
+                        );
                     }
+                    if let Some(label) = renderer_progress_label.as_deref() {
+                        ui.label(
+                            RichText::new(label)
+                                .small()
+                                .color(dialog_theme::palette().label_text),
+                        );
+                    }
+                } else if let Some(summary) = rendered_summary.as_deref() {
+                    dialog_theme::label(ui, summary);
                 } else {
-                    ui.label(
-                        "Move in the 3D view and click on the red button at the main locations\n\
-                         where the camera should pass by during the video. Then click on\n\
-                         Create and Save to generate a video file from the path you drew.",
+                    dialog_theme::label(
+                        ui,
+                        "Move in the 3D view and click the red button at the main locations \
+                         the camera should pass by. Then click Create, and Save to keep the video.",
                     );
                 }
-                ui.add_space(8.0);
+                if let Some(notice) = self.video_render_notice.as_deref() {
+                    dialog_theme::error_label(ui, notice);
+                }
+                if let Some(error) = self.video_render_error.as_deref() {
+                    dialog_theme::error_label(ui, &format!("Couldn't create the video: {error}"));
+                }
+                ui.add_space(2.0);
                 ui.add_enabled_ui(!rendering, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Video format:");
-                        egui::ComboBox::from_id_salt("video-format")
-                            .selected_text(state.preset().label())
-                            .width(260.0)
-                            .show_ui(ui, |ui| {
-                                for (index, preset) in VIDEO_PRESETS.into_iter().enumerate() {
-                                    if ui
-                                        .selectable_label(
-                                            index == state.preset_index,
-                                            preset.label(),
-                                        )
-                                        .clicked()
-                                    {
-                                        state.select_preset(index);
+                    dialog_theme::fieldset(ui, "Video format", |ui| {
+                        ui.horizontal(|ui| {
+                            dialog_theme::label_sized(ui, 60.0, "Format:");
+                            egui::ComboBox::from_id_salt("video-format")
+                                .selected_text(state.preset().label())
+                                .width(ui.available_width().max(200.0))
+                                .show_ui(ui, |ui| {
+                                    for (index, preset) in VIDEO_PRESETS.into_iter().enumerate() {
+                                        if ui
+                                            .selectable_label(
+                                                index == state.preset_index,
+                                                preset.label(),
+                                            )
+                                            .clicked()
+                                        {
+                                            state.select_preset(index);
+                                        }
                                     }
+                                });
+                        });
+                    });
+                    dialog_theme::fieldset(ui, "Quality", |ui| {
+                        ui.horizontal(|ui| {
+                            for (quality, stop) in quality_stops.iter().enumerate() {
+                                let quality = quality as u32;
+                                if dialog_theme::radio(ui, state.quality == quality, stop.label)
+                                    .on_hover_text(stop.hint.as_str())
+                                    .clicked()
+                                {
+                                    state.set_quality(quality);
                                 }
-                            });
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Quality:");
-                        ui.vertical(|ui| {
-                            let mut quality = state.quality;
-                            if ui
-                                .add(egui::Slider::new(&mut quality, 0..=3).show_value(false))
-                                .changed()
-                            {
-                                state.set_quality(quality);
+                                ui.add_space(10.0);
                             }
-                            ui.horizontal(|ui| {
-                                ui.label("Fast");
-                                ui.add_space(180.0);
-                                ui.label("Best");
-                            });
                         });
+                        let hint = &quality_stops[state.quality.min(3) as usize].hint;
+                        ui.label(
+                            RichText::new(hint)
+                                .small()
+                                .color(dialog_theme::palette().label_text),
+                        );
                     });
-                    if state.advanced_controls_visible() {
-                        ui.separator();
+                    dialog_theme::fieldset(ui, "Renderer", |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Date:");
-                            let (mut year, mut month, mut day) = state.date_parts();
-                            let mut changed = ui
-                                .add(egui::DragValue::new(&mut year).range(1..=9999))
-                                .changed();
-                            ui.label("-");
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut month).range(1..=12))
-                                .changed();
-                            ui.label("-");
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut day).range(1..=31))
-                                .changed();
-                            if changed {
-                                state.set_date_parts(year, month, day);
-                            }
-
-                            ui.label("Time:");
-                            let (mut hour, mut minute) = state.time_parts();
-                            let mut changed = ui
-                                .add(egui::DragValue::new(&mut hour).range(0..=23))
-                                .changed();
-                            ui.label(":");
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut minute).range(0..=59))
-                                .changed();
-                            if changed {
-                                state.set_time_parts(hour, minute);
-                            }
-                            let daylight = state.is_daylight(&self.home);
-                            ui.label(RichText::new(if daylight { "☀" } else { "☾" }).size(20.0))
-                                .on_hover_text(if daylight { "Day" } else { "Night" });
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Renderer:");
                             egui::ComboBox::from_id_salt("video-renderer")
-                                .selected_text(if state.renderer == "GPU" {
-                                    "GPU accelerated"
-                                } else {
-                                    "SunFlow-compatible CPU"
-                                })
+                                .width(200.0)
+                                .selected_text(Self::video_renderer_label(&state.renderer))
                                 .show_ui(ui, |ui| {
                                     for renderer in VIDEO_RENDERERS {
                                         ui.selectable_value(
                                             &mut state.renderer,
                                             renderer.to_owned(),
-                                            if renderer == "GPU" {
-                                                "GPU accelerated"
-                                            } else {
-                                                "SunFlow-compatible CPU"
-                                            },
+                                            Self::video_renderer_label(renderer),
                                         );
                                     }
                                 });
-                            ui.checkbox(&mut state.ceiling_light_enabled, "Add ceiling lights");
+                            ui.label(
+                                RichText::new(renderer.label.as_str())
+                                    .color(dialog_theme::palette().text)
+                                    .strong(),
+                            );
                         });
-                        if state.renderer == "GPU" {
-                            ui.small(match gpu_adapter_name.as_deref() {
-                                Some(adapter) => {
-                                    format!("Hardware rendering: {adapter} · Best uses 4x MSAA")
+                        let hint = match renderer.reason.as_deref() {
+                            Some(reason) => reason.to_owned(),
+                            None if renderer.unreal => {
+                                "Hyper-realistic frames captured from the Live 3D Viewport"
+                                    .to_owned()
+                            }
+                            None if state.renderer == "Unreal" => {
+                                "Start the Live 3D Viewport to render with Unreal Engine".to_owned()
+                            }
+                            None => String::new(),
+                        };
+                        if !hint.is_empty() {
+                            ui.label(
+                                RichText::new(hint)
+                                    .small()
+                                    .color(dialog_theme::palette().label_text),
+                            );
+                        }
+                    });
+                    if state.advanced_controls_visible() {
+                        dialog_theme::fieldset(ui, "Advanced", |ui| {
+                            ui.horizontal(|ui| {
+                                dialog_theme::label_sized(ui, 44.0, "Date:");
+                                let (year, month, day) = state.date_parts();
+                                let mut date = [year as f32, month as f32, day as f32];
+                                let mut changed = false;
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    72.0,
+                                    &mut date[0],
+                                    1970.0..=2100.0,
+                                    1.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                dialog_theme::label(ui, "-");
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    56.0,
+                                    &mut date[1],
+                                    1.0..=12.0,
+                                    1.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                dialog_theme::label(ui, "-");
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    56.0,
+                                    &mut date[2],
+                                    1.0..=31.0,
+                                    1.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                if changed {
+                                    state.set_date_parts(
+                                        date[0].round() as i32,
+                                        date[1].round() as u32,
+                                        date[2].round() as u32,
+                                    );
                                 }
-                                None => "GPU unavailable; CPU fallback will be used".to_owned(),
+                                ui.add_space(10.0);
+                                dialog_theme::label(ui, "Time:");
+                                let (hour, minute) = state.time_parts();
+                                let mut time = [hour as f32, minute as f32];
+                                let mut changed = false;
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    56.0,
+                                    &mut time[0],
+                                    0.0..=23.0,
+                                    1.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                dialog_theme::label(ui, ":");
+                                changed |= dialog_theme::spinner_decimals(
+                                    ui,
+                                    56.0,
+                                    &mut time[1],
+                                    0.0..=59.0,
+                                    5.0,
+                                    Some(0),
+                                )
+                                .changed();
+                                if changed {
+                                    state.set_time_parts(
+                                        time[0].round() as u32,
+                                        time[1].round() as u32,
+                                    );
+                                }
+                                ui.add_space(6.0);
+                                dialog_theme::label(
+                                    ui,
+                                    if daylight {
+                                        "☀ Daylight"
+                                    } else {
+                                        "☾ Night"
+                                    },
+                                )
+                                .on_hover_text(
+                                    "Camera time in UTC; the sun follows the home's compass",
+                                );
+                            });
+                            dialog_theme::checkbox(
+                                ui,
+                                &mut state.ceiling_light_enabled,
+                                "Add ceiling lights",
+                            );
+                        });
+                    }
+                });
+                dialog_theme::footer(
+                    ui,
+                    |ui| {
+                        if dialog_theme::button(ui, "Close").clicked() {
+                            close_clicked = true;
+                        }
+                    },
+                    |ui| {
+                        if rendering {
+                            if dialog_theme::primary_button(ui, "Stop").clicked() {
+                                cancel_clicked = true;
+                            }
+                        } else {
+                            let can_create = state.can_create() && scene_assets_ready;
+                            ui.add_enabled_ui(can_create, |ui| {
+                                if dialog_theme::primary_button(ui, "Create")
+                                    .on_disabled_hover_text(if scene_assets_ready {
+                                        "Record at least one camera location first"
+                                    } else {
+                                        "Detailed 3D assets are still loading"
+                                    })
+                                    .clicked()
+                                {
+                                    create_clicked = true;
+                                }
                             });
                         }
-                    }
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(((ui.available_width() - 180.0) * 0.5).max(0.0));
-                    if rendering {
-                        if ui.button("Stop").clicked() {
-                            cancel_clicked = true;
-                        }
-                    } else if ui
-                        .add_enabled(
-                            state.can_create() && scene_assets_ready,
-                            egui::Button::new("Create"),
-                        )
-                        .on_disabled_hover_text("Detailed 3D assets are still loading")
-                        .clicked()
-                    {
-                        create_clicked = true;
-                    }
-                    if ui
-                        .add_enabled(can_save, egui::Button::new("Save..."))
-                        .clicked()
-                    {
-                        save_clicked = true;
-                    }
-                    if ui.button("Close").clicked() {
-                        close_clicked = true;
-                    }
-                });
+                        ui.add_enabled_ui(can_save, |ui| {
+                            if dialog_theme::button(ui, "Save…").clicked() {
+                                save_clicked = true;
+                            }
+                        });
+                    },
+                );
             });
 
         if !open || close_clicked {
@@ -9550,25 +11449,6 @@ impl SweetHome3dApp {
         if let Some(camera) = playback_camera {
             state.time_millis = camera.time;
             self.apply_video_playback_camera(&camera);
-        }
-
-        let mut dismiss_error = false;
-        if let Some(error) = self.video_render_error.as_deref() {
-            dialog_theme::window("Error")
-                .id(egui::Id::new("video-render-error"))
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    dialog_theme::apply(ui);
-                    ui.label("Couldn't create the video");
-                    ui.small(error);
-                    if dialog_theme::primary_button(ui, "OK").clicked() {
-                        dismiss_error = true;
-                    }
-                });
-        }
-        if dismiss_error {
-            self.video_render_error = None;
         }
 
         let old_ceiling_light_color = self.home.environment.ceiling_light_color;
@@ -9620,6 +11500,11 @@ impl SweetHome3dApp {
     }
 
     fn handle_shortcuts(&mut self, context: &egui::Context, detached_window: bool) {
+        // Docked editors share this viewport with the plan. Let a focused
+        // height field consume Select All, Delete and Undo as text editing.
+        if context.text_edit_focused() {
+            return;
+        }
         if !detached_window
             && (self.plan_handle_drag.is_some()
                 || self.plan_move_drag.is_some()
@@ -9704,14 +11589,22 @@ impl SweetHome3dApp {
         self.command_menu_item_with_popup(ui, action, false);
     }
 
-    fn command_menu_item_with_popup(&mut self, ui: &mut egui::Ui, action: &MenuAction, popup: bool) {
+    fn command_menu_item_with_popup(
+        &mut self,
+        ui: &mut egui::Ui,
+        action: &MenuAction,
+        popup: bool,
+    ) {
         let state = self.actions[action.id];
         let mut label = if popup && !matches!(action.id, ActionId::UNDO | ActionId::REDO) {
-            self.plan_dialog_strings.action(action.id.as_str())
+            self.plan_dialog_strings
+                .action(action.id.as_str())
                 .and_then(|strings| strings.popup.clone())
                 .or_else(|| action.id.metadata().popup_name.map(str::to_owned))
                 .unwrap_or_else(|| self.action_label(action.id))
-        } else { self.action_label(action.id) };
+        } else {
+            self.action_label(action.id)
+        };
         if state.selected {
             label = match action.presentation {
                 "radio" => format!("● {label}"),
@@ -9848,8 +11741,8 @@ impl SweetHome3dApp {
     }
 
     fn header_title_row(&mut self, ui: &mut egui::Ui) {
-        /// Room for the renderer, theme, ribbon and window controls.
-        const CONTROLS_WIDTH: f32 = 400.0;
+        /// Room for wall visibility, renderer, theme, ribbon and window controls.
+        const CONTROLS_WIDTH: f32 = 400.0 + WALL_VIEW_BUTTON_WIDTH + 6.0;
         /// Smallest band the document title is willing to be centred in.
         const MINIMUM_TITLE_WIDTH: f32 = 140.0;
 
@@ -9877,9 +11770,13 @@ impl SweetHome3dApp {
         );
         menus_ui.add_space(HEADER_PADDING);
         let (logo, _) = menus_ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-        paint_app_logo(menus_ui.painter(), logo);
+        egui::Image::new(APP_LOGO).paint_at(&menus_ui, logo);
         menus_ui.add_space(6.0);
-        self.menu_bar(&mut menus_ui);
+        egui::ScrollArea::horizontal()
+            .id_salt("header_menus")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink([false, false])
+            .show(&mut menus_ui, |ui| self.menu_bar(ui));
 
         let mut controls_ui = ui.new_child(
             egui::UiBuilder::new()
@@ -9896,6 +11793,8 @@ impl SweetHome3dApp {
         self.ribbon_collapse_toggle(&mut controls_ui);
         controls_ui.add_space(6.0);
         self.unreal_toggle(&mut controls_ui);
+        controls_ui.add_space(6.0);
+        self.wall_view_button(&mut controls_ui);
 
         // The document title is centred in what the menus and the controls
         // leave over, like the mock-up; a narrow window drops it instead of
@@ -9918,6 +11817,94 @@ impl SweetHome3dApp {
         ui.advance_cursor_after_rect(row);
     }
 
+    fn wall_view_button(&mut self, ui: &mut egui::Ui) {
+        use sh3d_render::wall_view::WallViewMode;
+
+        let mode = self.wall_view_mode;
+        let palette = theme::palette();
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(WALL_VIEW_BUTTON_WIDTH, 20.0), Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                true,
+                format!("Walls cutaway: {}", mode.label()),
+            )
+        });
+        let painter = ui.painter();
+        painter.rect_filled(
+            rect,
+            10,
+            if response.is_pointer_button_down_on() {
+                palette.button_active
+            } else if response.hovered() {
+                palette.button_hovered
+            } else {
+                palette.button
+            },
+        );
+        painter.rect_stroke(
+            rect,
+            10,
+            Stroke::new(
+                1.0,
+                if response.hovered() || response.has_focus() {
+                    palette.accent
+                } else {
+                    palette.button_border
+                },
+            ),
+            StrokeKind::Inside,
+        );
+
+        // An isometric room: all walls up, rear walls up, or just a low outline.
+        let origin = Pos2::new(rect.left() + 8.0, rect.center().y - 8.0);
+        let floor = [(8.0, 7.0), (16.0, 11.0), (8.0, 15.0), (0.0, 11.0)]
+            .map(|(x, y)| origin + Vec2::new(x, y));
+        for (start, end, rear) in [(3, 0, true), (0, 1, true), (1, 2, false), (2, 3, false)] {
+            let height = match mode {
+                WallViewMode::Full => 7.0,
+                WallViewMode::Cutaway if rear => 7.0,
+                _ => 1.5,
+            };
+            let rise = Vec2::new(0.0, height);
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    floor[start],
+                    floor[end],
+                    floor[end] - rise,
+                    floor[start] - rise,
+                ],
+                palette.icon.gamma_multiply(if rear { 0.25 } else { 0.45 }),
+                Stroke::new(1.0, palette.icon),
+            ));
+        }
+        painter.text(
+            Pos2::new(rect.left() + 30.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "Walls cutaway",
+            FontId::proportional(11.0),
+            palette.text,
+        );
+        if response
+            .on_hover_text(format!(
+                "Walls: {}. Click for {}. Cycle Down → Cutaway → Full. Shadows and bounced light keep the full walls.",
+                mode.label(), mode.next().label(),
+            ))
+            .clicked()
+        {
+            self.wall_view_mode = mode.next();
+            if let Some(preview) = &mut self.raster_preview {
+                preview.valid = false;
+            }
+            self.raster_render_request = None;
+            if let Some(worker) = &self.raster_worker {
+                worker.cancel();
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn viewport_from_preferences(shell: &ActionShell) -> Unreal3dViewport {
         if shell.portable_preferences().get(UNREAL_ENABLED_PREFERENCE) == Some("true") {
             Unreal3dViewport::default()
@@ -9927,7 +11914,10 @@ impl SweetHome3dApp {
     }
 
     fn unreal_enabled(&self) -> bool {
-        self.shell.portable_preferences().get(UNREAL_ENABLED_PREFERENCE) == Some("true")
+        self.shell
+            .portable_preferences()
+            .get(UNREAL_ENABLED_PREFERENCE)
+            == Some("true")
     }
 
     fn set_unreal_enabled(&mut self, enabled: bool) {
@@ -9985,7 +11975,11 @@ impl SweetHome3dApp {
         painter.rect_filled(
             track,
             6,
-            if enabled { palette.accent } else { palette.border },
+            if enabled {
+                palette.accent
+            } else {
+                palette.border
+            },
         );
         painter.circle_filled(
             Pos2::new(
@@ -10028,7 +12022,7 @@ impl SweetHome3dApp {
         for name in menus
             .iter()
             .map(|menu| menu.definition.name)
-            .chain(std::iter::once(WORKSHOP_MENU_NAME))
+            .chain(std::iter::once("Surroundings"))
         {
             let label =
                 ui.painter()
@@ -10220,80 +12214,7 @@ impl SweetHome3dApp {
                     self.render_menu_entries(ui, &menu.entries)
                 });
             }
-            ui.menu_button("Surroundings", |ui| {
-                if ui.button(if self.home.site.is_some() { "Edit Site..." } else { "Define Site..." }).clicked() {
-                    self.begin_site_editor(); ui.close();
-                }
-                ui.separator();
-                let selected = self.home.environment.surroundings_preset().to_owned();
-                for (preset, label) in [("default", "Default"), ("subron", "subron")] {
-                    if ui.selectable_label(selected == preset, label).clicked() {
-                        if selected != preset {
-                            self.select_surroundings(preset);
-                        }
-                        ui.close();
-                    }
-                }
-                if selected == "subron" {
-                    ui.separator();
-                    let area = self.home.environment.surroundings_clear_area();
-                    if let Some(site) = &self.home.site {
-                        ui.label(format!("Site: {:.2} × {:.2} m",site.width/100.0,site.depth/100.0));
-                    } else {
-                        ui.label(format!("Clear area: {:.0} × {:.0} m", area[2] / 100.0, area[3] / 100.0));
-                    }
-                    if ui.add_enabled(self.home.site.is_none(), egui::Button::new("Fit around home")).on_hover_text(
-                        "Recenter the neighborhood and reserve space around the home without scaling the scenery"
-                    ).clicked() {
-                        self.select_surroundings("subron");
-                        ui.close();
-                    }
-                }
-            });
-            // The Furniture Workshop has no Java counterpart, so it lives in
-            // its own menu instead of being injected into a source-derived one.
-            ui.menu_button(WORKSHOP_MENU_NAME, |ui| {
-                if ui
-                    .button("Get assets from Fab")
-                    .on_hover_text("Open Fab in the system browser")
-                    .clicked()
-                {
-                    let workflow = FabFurnitureImportWorkflow::default();
-                    let _ = workflow.open_fab(|url| {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        Ok::<(), std::convert::Infallible>(())
-                    });
-                    ui.close();
-                }
-                if ui
-                    .button("Import downloaded asset…")
-                    .on_hover_text("Choose a downloaded GLB or glTF static model")
-                    .clicked()
-                {
-                    self.open_downloaded_furniture_import_dialog();
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(
-                        self.asset_licence_manifest.is_some(),
-                        egui::Button::new("Review asset licences…"),
-                    )
-                    .on_hover_text("Revisit local accept or decline decisions for this home")
-                    .clicked()
-                {
-                    self.reopen_asset_licence_review();
-                    ui.close();
-                }
-                ui.separator();
-                if ui
-                    .button("Furniture Workshop…")
-                    .on_hover_text("Generate a catalog piece from photographs")
-                    .clicked()
-                {
-                    self.open_furniture_workshop();
-                    ui.close();
-                }
-            });
+            self.terrain_menu_ui(ui);
         });
     }
 
@@ -10372,6 +12293,19 @@ impl SweetHome3dApp {
         runs
     }
 
+    fn ribbon_run_entries(run: &[ToolbarAction]) -> Vec<Option<ToolbarAction>> {
+        let mut entries = run.iter().copied().map(Some).collect::<Vec<_>>();
+        if let Some(index) = run.iter().position(|action| {
+            matches!(
+                action.id,
+                ActionId::ENABLE_MAGNETISM | ActionId::DISABLE_MAGNETISM
+            )
+        }) {
+            entries.insert(index + 1, None);
+        }
+        entries
+    }
+
     fn ribbon_group_width(&mut self, ui: &egui::Ui, items: &[ToolbarAction]) -> f32 {
         let runs = Self::ribbon_runs(items);
         let mut width = 0.0;
@@ -10390,15 +12324,158 @@ impl SweetHome3dApp {
         kind: RibbonButtonKind,
         run: &[ToolbarAction],
     ) -> f32 {
-        let widths: Vec<f32> = run
+        let widths: Vec<f32> = Self::ribbon_run_entries(run)
             .iter()
-            .map(|action| self.ribbon_button_width(ui, kind, action.id))
+            .map(|action| {
+                action.map_or(RIBBON_BUTTON_SIZE, |action| {
+                    self.ribbon_button_width(ui, kind, action.id)
+                })
+            })
             .collect();
         let (first, second) = ribbon_run_rows(kind, widths.len());
         let row_width = |row: &[f32]| {
             row.iter().sum::<f32>() + (row.len().saturating_sub(1)) as f32 * RIBBON_BUTTON_GAP
         };
-        row_width(&widths[..first]).max(row_width(&widths[first..first + second]))
+        let width = row_width(&widths[..first]).max(row_width(&widths[first..first + second]));
+        if Self::ribbon_run_hosts_workshop(kind, run) {
+            width.max(Self::ribbon_workshop_width(ui))
+        } else {
+            width
+        }
+    }
+
+    /// `true` for the run that carries the Workshop dropdown in its free
+    /// second row: the lone "Add to home" pill of the Furniture group.
+    fn ribbon_run_hosts_workshop(kind: RibbonButtonKind, run: &[ToolbarAction]) -> bool {
+        kind == RibbonButtonKind::Pill
+            && run.len() == 1
+            && run[0].id == ActionId::ADD_HOME_FURNITURE
+    }
+
+    fn ribbon_workshop_width(ui: &egui::Ui) -> f32 {
+        let label = ui.painter().layout_no_wrap(
+            WORKSHOP_MENU_NAME.to_owned(),
+            FontId::proportional(RIBBON_LABEL_FONT_SIZE),
+            theme::palette().text,
+        );
+        RIBBON_PILL_PADDING * 2.0 + RIBBON_PILL_ICON + 5.0 + label.size().x + 14.0
+    }
+
+    /// The Workshop dropdown under "Add to home": this port's own furniture
+    /// sources (Fab, downloaded assets, the Furniture Workshop), which have no
+    /// Java toolbar counterpart.
+    fn ribbon_workshop_button(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let palette = theme::palette();
+        let response = ui.interact(rect, ui.id().with("ribbon_workshop"), Sense::click());
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        let (fill, border) = if open || response.is_pointer_button_down_on() {
+            (palette.button_active, palette.active_indicator)
+        } else if response.hovered() {
+            (palette.button_hovered, palette.accent)
+        } else {
+            (palette.button, palette.button_border)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, theme::button_radius(), fill);
+        painter.rect_stroke(
+            rect,
+            theme::button_radius(),
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+        let icon_rect = Rect::from_center_size(
+            Pos2::new(
+                rect.left() + RIBBON_PILL_PADDING + RIBBON_PILL_ICON * 0.5,
+                rect.center().y,
+            ),
+            Vec2::splat(RIBBON_PILL_ICON),
+        );
+        if let Some(image) = self.icons.action_image(ActionId::IMPORT_FURNITURE, true) {
+            image.paint_at(ui, icon_rect);
+        }
+        ui.painter().with_clip_rect(rect.shrink(2.0)).text(
+            Pos2::new(
+                rect.left() + RIBBON_PILL_PADDING + RIBBON_PILL_ICON + 5.0,
+                rect.center().y,
+            ),
+            Align2::LEFT_CENTER,
+            WORKSHOP_MENU_NAME,
+            FontId::proportional(RIBBON_LABEL_FONT_SIZE),
+            palette.text,
+        );
+        let chevron = Pos2::new(
+            rect.right() - RIBBON_PILL_PADDING - 3.5,
+            rect.center().y + 1.0,
+        );
+        ui.painter().add(egui::Shape::line(
+            vec![
+                chevron + Vec2::new(-3.5, -2.0),
+                chevron + Vec2::new(0.0, 1.5),
+                chevron + Vec2::new(3.5, -2.0),
+            ],
+            Stroke::new(1.3, palette.icon),
+        ));
+        let response =
+            response.on_hover_text("Fab assets, downloaded models and the Furniture Workshop");
+        egui::Popup::menu(&response)
+            .align(egui::RectAlign::BOTTOM_START)
+            .gap(2.0)
+            .show(|ui| self.workshop_menu_items(ui));
+    }
+
+    /// Entries of the Workshop dropdown.
+    fn workshop_menu_items(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .button("Get assets from Fab")
+            .on_hover_text("Browse Fab furniture with GLB or GLTF downloads. Each file is checked before import.")
+            .clicked()
+        {
+            let workflow = FabFurnitureImportWorkflow::default();
+            let _ = workflow.open_fab(|url| {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                Ok::<(), std::convert::Infallible>(())
+            });
+            self.status = FAB_DOWNLOAD_GUIDANCE.to_owned();
+            ui.close();
+        }
+        if ui
+            .button("Import downloaded asset…")
+            .on_hover_text("Choose a downloaded ZIP, GLB or glTF static model. Keep extracted glTF buffers and textures beside the model.")
+            .clicked()
+        {
+            self.open_downloaded_furniture_import_dialog();
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                self.asset_licence_manifest.is_some(),
+                egui::Button::new("Review asset licences…"),
+            )
+            .on_hover_text("Revisit local accept or decline decisions for this home")
+            .clicked()
+        {
+            self.reopen_asset_licence_review();
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .button("Materials & Finishes…")
+            .on_hover_text(
+                "Browse PBR materials and finish selected walls, floors, ceilings or furniture",
+            )
+            .clicked()
+        {
+            self.materials_panel.open = true;
+            ui.close();
+        }
+        if ui
+            .button("Furniture Workshop…")
+            .on_hover_text("Generate a catalog piece from photographs")
+            .clicked()
+        {
+            self.open_furniture_workshop();
+            ui.close();
+        }
     }
 
     fn ribbon_button_width(&self, ui: &egui::Ui, kind: RibbonButtonKind, id: ActionId) -> f32 {
@@ -10474,7 +12551,9 @@ impl SweetHome3dApp {
         run: &[ToolbarAction],
         rect: Rect,
     ) {
-        let (first, second) = ribbon_run_rows(kind, run.len());
+        let entries = Self::ribbon_run_entries(run);
+        let (first, second) = ribbon_run_rows(kind, entries.len());
+        let hosts_workshop = Self::ribbon_run_hosts_workshop(kind, run);
         let row_height = match kind {
             RibbonButtonKind::Large => RIBBON_LARGE_SIZE,
             _ => RIBBON_BUTTON_SIZE,
@@ -10483,18 +12562,85 @@ impl SweetHome3dApp {
         let mut top = rect.top();
         for count in [first, second] {
             let mut left = rect.left();
-            for action in &run[index..index + count] {
-                let width = self.ribbon_button_width(ui, kind, action.id);
-                self.ribbon_button(
-                    ui,
-                    *action,
-                    kind,
-                    Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, row_height)),
-                );
+            for action in &entries[index..index + count] {
+                let width = if hosts_workshop {
+                    rect.width()
+                } else {
+                    action.map_or(RIBBON_BUTTON_SIZE, |action| {
+                        self.ribbon_button_width(ui, kind, action.id)
+                    })
+                };
+                let button_rect =
+                    Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, row_height));
+                if let Some(action) = action {
+                    self.ribbon_button(ui, *action, kind, button_rect);
+                } else {
+                    self.ribbon_rotate_plan_button(ui, button_rect);
+                }
                 left += width + RIBBON_BUTTON_GAP;
             }
             index += count;
             top += row_height + RIBBON_BUTTON_GAP;
+        }
+        if hosts_workshop {
+            let workshop = Rect::from_min_size(
+                Pos2::new(
+                    rect.left(),
+                    rect.top() + RIBBON_BUTTON_SIZE + RIBBON_BUTTON_GAP,
+                ),
+                Vec2::new(rect.width(), RIBBON_BUTTON_SIZE),
+            );
+            self.ribbon_workshop_button(ui, workshop);
+        }
+    }
+
+    fn ribbon_rotate_plan_button(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let palette = theme::palette();
+        let response = ui.interact(rect, ui.id().with("rotate_plan_view"), Sense::click());
+        let (fill, border) = if response.is_pointer_button_down_on() {
+            (palette.button_active, palette.active_indicator)
+        } else if response.hovered() {
+            (palette.button_hovered, palette.accent)
+        } else {
+            (palette.button, palette.button_border)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, theme::button_radius(), fill);
+        painter.rect_stroke(
+            rect,
+            theme::button_radius(),
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+        let center = rect.center();
+        let radius = 5.5;
+        let ink = palette.text;
+        // A clockwise circular arrow (↻) with an open gap on the right side
+        // and a filled arrowhead where the arc ends.
+        let (start, end) = (40.0_f32.to_radians(), 320.0_f32.to_radians());
+        let points = (0..=24)
+            .map(|index| {
+                let angle = start + (end - start) * index as f32 / 24.0;
+                center + Vec2::angled(angle) * radius
+            })
+            .collect::<Vec<_>>();
+        painter.add(egui::Shape::line(points, Stroke::new(1.6, ink)));
+        let normal = Vec2::angled(end);
+        let tangent = normal.rot90();
+        let tip = center + normal * radius;
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                tip + tangent * 3.2,
+                tip - normal * 3.2 - tangent * 1.2,
+                tip + normal * 3.2 - tangent * 1.2,
+            ],
+            ink,
+            Stroke::NONE,
+        ));
+        let response = response.on_hover_text("rotate plan view");
+        if response.clicked() {
+            self.rotate_plan_view_to(next_clockwise_plan_quarter_turn(self.plan_rotation_radians));
+            ui.ctx().request_repaint();
         }
     }
 
@@ -10674,88 +12820,21 @@ impl SweetHome3dApp {
         };
         let strings = self.shell.strings().clone();
         let supported_languages = self.shell.supported_languages().to_vec();
-        let mut open = true;
-        let mut accept = false;
-        let mut cancel = false;
-        dialog_theme::window(&strings.preferences_title)
-            .id(egui::Id::new("preferences_dialog"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(390.0)
-            .show(context, |ui| {
-                dialog_theme::apply(ui);
-                egui::Grid::new("preferences_grid")
-                    .num_columns(2)
-                    .spacing(Vec2::new(18.0, 8.0))
-                    .show(ui, |ui| {
-                        ui.label(&strings.language_label);
-                        egui::ComboBox::from_id_salt("preferences_language")
-                            .selected_text(&state.draft.language)
-                            .show_ui(ui, |ui| {
-                                for language in &supported_languages {
-                                    ui.selectable_value(
-                                        &mut state.draft.language,
-                                        language.clone(),
-                                        language,
-                                    );
-                                }
-                            });
-                        ui.end_row();
-
-                        ui.label(&strings.unit_label);
-                        egui::ComboBox::from_id_salt("preferences_unit")
-                            .selected_text(strings.unit_name(state.draft.unit))
-                            .show_ui(ui, |ui| {
-                                for unit in [
-                                    PreferenceLengthUnit::Millimeter,
-                                    PreferenceLengthUnit::Centimeter,
-                                    PreferenceLengthUnit::Meter,
-                                    PreferenceLengthUnit::Inch,
-                                    PreferenceLengthUnit::InchFraction,
-                                    PreferenceLengthUnit::InchDecimals,
-                                    PreferenceLengthUnit::FootDecimals,
-                                ] {
-                                    ui.selectable_value(
-                                        &mut state.draft.unit,
-                                        unit,
-                                        strings.unit_name(unit),
-                                    );
-                                }
-                            });
-                        ui.end_row();
-
-                        ui.label(&strings.magnetism_label);
-                        ui.checkbox(
-                            &mut state.draft.magnetism_enabled,
-                            &strings.magnetism_enabled,
-                        );
-                        ui.end_row();
-
-                        ui.label(&strings.rulers_label);
-                        ui.checkbox(&mut state.draft.rulers_visible, &strings.rulers_visible);
-                        ui.end_row();
-
-                        ui.label(&strings.grid_label);
-                        ui.checkbox(&mut state.draft.grid_visible, &strings.grid_visible);
-                        ui.end_row();
-                    });
-                if let Some(error) = state.error.as_deref() {
-                    ui.add_space(6.0);
-                    ui.colored_label(Color32::DARK_RED, error);
-                }
-                ui.add_space(10.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    cancel = dialog_theme::button_sized(ui, 70.0, &strings.cancel).clicked();
-                    accept = dialog_theme::primary_button(ui, &strings.ok).clicked();
-                });
-            });
-        cancel |= context.input(|input| input.key_pressed(egui::Key::Escape));
-        if accept {
+        let three_d_available =
+            self.unreal_3d.is_configured() || std::env::var_os("SH3D_DISABLE_GPU_3D").is_none();
+        let result = preferences_dialog::show(
+            context,
+            &mut state,
+            &strings,
+            &supported_languages,
+            three_d_available,
+        );
+        let cancel = result.cancel || context.input(|input| input.key_pressed(egui::Key::Escape));
+        if result.accept {
             if !self.apply_preferences_dialog(&mut state) {
                 self.preferences_dialog = Some(state);
             }
-        } else if open && !cancel {
+        } else if result.open && !cancel {
             self.preferences_dialog = Some(state);
         }
     }
@@ -11009,7 +13088,9 @@ impl SweetHome3dApp {
         );
         ui.allocate_rect(viewport, Sense::hover());
 
-        if !self.catalog_search.trim().is_empty() {
+        if !self.shell.state().furniture_catalog_viewed_in_tree
+            || !self.catalog_search.trim().is_empty()
+        {
             self.catalog_search_results(ui, viewport);
             return;
         }
@@ -11475,8 +13556,9 @@ impl SweetHome3dApp {
 
     fn add_catalog_piece(&mut self, item: &CatalogItem) {
         let piece = self.catalog_piece_for_home(item);
-        let manifest_entries = if let Some(provenance) =
-            self.catalog_asset_provenance.get(&item.model.resource)
+        let manifest_entries = if let Some(provenance) = self
+            .catalog_asset_provenance
+            .get(&catalog_content_property(&item.model).0)
         {
             match catalog_content_entries(&item.model)
                 .ok()
@@ -11510,7 +13592,7 @@ impl SweetHome3dApp {
         .expect("appending furniture doesn't require a before-piece");
         self.save_undo_level += 1;
         self.home.modified = true;
-        self.invalidate_scene_assets();
+        self.refresh_scene_assets();
         self.invalidate_plan_assets();
         self.status = format!("Added {}", item.name);
     }
@@ -11585,7 +13667,11 @@ impl SweetHome3dApp {
 
     fn text_style_affects_3d(&self) -> bool {
         self.home.labels.iter().any(|label| label.pitch.is_some())
-            || self.home.dimension_lines.iter().any(|line| line.visible_in_3d)
+            || self
+                .home
+                .dimension_lines
+                .iter()
+                .any(|line| line.visible_in_3d)
     }
 
     fn finish_plan_property_edit(&mut self, status: impl Into<String>) {
@@ -11737,11 +13823,15 @@ impl SweetHome3dApp {
     }
 
     fn apply_label_dialog(&mut self, state: &mut LabelDialogState) -> bool {
-        let affects_3d = state.visible_in_3d.value || self.home.labels.iter().any(|label|
-            self.home.selected_item_ids().contains(&label.id) && label.pitch.is_some());
+        let affects_3d = state.visible_in_3d.value
+            || self.home.labels.iter().any(|label| {
+                self.home.selected_item_ids().contains(&label.id) && label.pitch.is_some()
+            });
         if state.is_creation() {
             // Java accepts a blank creation dialog without adding an item.
-            if state.text.value.trim().is_empty() { return true; }
+            if state.text.value.trim().is_empty() {
+                return true;
+            }
             let label = match state.build_created_label(ObjectId::generated("label")) {
                 Ok(label) => label,
                 Err(error) => {
@@ -11751,8 +13841,11 @@ impl SweetHome3dApp {
             };
             match PlanEditController::create_label(&mut self.home, &mut self.undo_history, label) {
                 Ok(true) => {
-                    if affects_3d { self.finish_label_edit("Added text"); }
-                    else { self.finish_plan_only_edit("Added text"); }
+                    if affects_3d {
+                        self.finish_label_edit("Added text");
+                    } else {
+                        self.finish_plan_only_edit("Added text");
+                    }
                     return true;
                 }
                 Ok(false) => {
@@ -11785,8 +13878,11 @@ impl SweetHome3dApp {
                 false
             }
             Ok(count) => {
-                if affects_3d { self.finish_label_edit(format!("Modified {count} label(s)")); }
-                else { self.finish_plan_only_edit(format!("Modified {count} label(s)")); }
+                if affects_3d {
+                    self.finish_label_edit(format!("Modified {count} label(s)"));
+                } else {
+                    self.finish_plan_only_edit(format!("Modified {count} label(s)"));
+                }
                 true
             }
             Err(error) => {
@@ -12276,12 +14372,17 @@ impl SweetHome3dApp {
                             if response.secondary_clicked() {
                                 self.focus_furniture_table();
                                 if !self.home.selected_item_ids().contains(&piece.id) {
-                                    pending_selection = Some((piece.id.clone(), egui::Modifiers::NONE));
+                                    pending_selection =
+                                        Some((piece.id.clone(), egui::Modifiers::NONE));
                                 }
                             }
                             response.context_menu(|ui| {
-                                let label = self.plan_dialog_strings.action(ActionId::MODIFY_FURNITURE.as_str())
-                                    .and_then(|strings| strings.popup.as_deref().or(strings.name.as_deref()))
+                                let label = self
+                                    .plan_dialog_strings
+                                    .action(ActionId::MODIFY_FURNITURE.as_str())
+                                    .and_then(|strings| {
+                                        strings.popup.as_deref().or(strings.name.as_deref())
+                                    })
                                     .unwrap_or("Modify furniture...");
                                 if ui.button(label).clicked() {
                                     pending_modify = true;
@@ -12482,21 +14583,7 @@ impl SweetHome3dApp {
                 });
                 self.invalidate_plan_display_cache();
             } else {
-                let source = self.current_path.as_ref().map_or_else(
-                    || PlanContentSource::standalone("."),
-                    |source_path| {
-                        if source_path
-                            .extension()
-                            .is_some_and(|extension| extension.eq_ignore_ascii_case("sh3d"))
-                        {
-                            PlanContentSource::sh3d_archive(source_path)
-                        } else {
-                            PlanContentSource::standalone(
-                                source_path.parent().unwrap_or_else(|| Path::new(".")),
-                            )
-                        }
-                    },
-                );
+                let source = self.plan_background_source();
                 let home = RasterHomeSnapshot::from_home(&self.home);
                 let (sender, receiver) = mpsc::channel();
                 let repaint = ctx.clone();
@@ -12542,7 +14629,69 @@ impl SweetHome3dApp {
         }
     }
 
+    /// Where furniture plan icons and floor textures are read from: the saved
+    /// archive, the loose home folder, or the bundled catalog for a new home.
+    fn plan_assets_source(&self) -> PlanContentSource {
+        self.current_path.as_ref().map_or_else(
+            || {
+                let source_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../sweethome3d-code-r9047-trunk/SweetHome3D/src");
+                PlanContentSource::standalone(source_root)
+            },
+            |path| home_content_source(path),
+        )
+    }
+
+    fn plan_background_source(&self) -> PlanContentSource {
+        self.current_path.as_ref().map_or_else(
+            || PlanContentSource::standalone("."),
+            |path| home_content_source(path),
+        )
+    }
+
+    fn plan_asset_resolver(&self) -> PlanAssetCache {
+        PlanAssetCache::new(self.plan_assets_source())
+            .with_furniture_view(if self.shell.state().furniture_viewed_from_top {
+                sh3d_render::FurniturePlanView::Top
+            } else {
+                sh3d_render::FurniturePlanView::CatalogIcon
+            })
+            .with_limits(sh3d_render::PlanAssetLimits {
+                furniture_model_icon_size: self.shell.state().furniture_model_icon_size,
+                ..Default::default()
+            })
+    }
+
+    fn install_plan_assets(
+        &mut self,
+        source_path: Option<PathBuf>,
+        generation: u64,
+        resolved: ResolvedPlanAssets,
+    ) {
+        let mut pending_textures = pending_plan_textures(&resolved);
+        let required = pending_textures
+            .iter()
+            .map(|(image, repeat)| (image.semantic_hash64, *repeat))
+            .collect::<BTreeSet<_>>();
+        let mut textures = self
+            .plan_assets
+            .as_mut()
+            .map(|cache| std::mem::take(&mut cache.textures))
+            .unwrap_or_default();
+        textures.retain(|key, _| required.contains(key));
+        pending_textures
+            .retain(|(image, repeat)| !textures.contains_key(&(image.semantic_hash64, *repeat)));
+        self.plan_assets = Some(PlanAssetsCache {
+            source_path,
+            generation,
+            resolved,
+            textures,
+            pending_textures,
+        });
+    }
+
     fn ensure_plan_assets(&mut self, ctx: &egui::Context) {
+        self.ensure_plan_pattern_textures(ctx);
         let source_path = self.current_path.clone();
         let generation = self.plan_assets_generation;
         let mut cache_changed = false;
@@ -12565,20 +14714,7 @@ impl SweetHome3dApp {
                 match result {
                     Ok(resolved) => {
                         let issue_count = resolved.issues.len();
-                        let mut pending_textures = pending_plan_textures(&resolved);
-                        let required = pending_textures.iter()
-                            .map(|(image, repeat)| (image.semantic_hash64, *repeat)).collect::<BTreeSet<_>>();
-                        let mut textures = self.plan_assets.as_mut()
-                            .map(|cache| std::mem::take(&mut cache.textures)).unwrap_or_default();
-                        textures.retain(|key, _| required.contains(key));
-                        pending_textures.retain(|(image, repeat)| !textures.contains_key(&(image.semantic_hash64, *repeat)));
-                        self.plan_assets = Some(PlanAssetsCache {
-                            source_path: source_path.clone(),
-                            generation,
-                            resolved,
-                            textures,
-                            pending_textures,
-                        });
+                        self.install_plan_assets(source_path.clone(), generation, resolved);
                         cache_changed = true;
                         if issue_count > 0 {
                             self.status = format!(
@@ -12634,31 +14770,12 @@ impl SweetHome3dApp {
             }
             self.plan_assets_due = None;
             let home = RasterHomeSnapshot::from_home(&self.home);
-            let source = source_path.as_ref().map_or_else(
-                || {
-                    let source_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../../sweethome3d-code-r9047-trunk/SweetHome3D/src");
-                    PlanContentSource::standalone(source_root)
-                },
-                |path| {
-                    if path
-                        .extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("sh3d"))
-                    {
-                        PlanContentSource::sh3d_archive(path)
-                    } else {
-                        PlanContentSource::standalone(
-                            path.parent().unwrap_or_else(|| Path::new(".")),
-                        )
-                    }
-                },
-            );
+            let mut resolver = self.plan_asset_resolver();
             let (sender, receiver) = mpsc::channel();
             let repaint = ctx.clone();
             match thread::Builder::new()
                 .name("sh3d-plan-assets".to_owned())
                 .spawn(move || {
-                    let mut resolver = PlanAssetCache::new(source);
                     let home = home.into_home();
                     let _ = sender.send(Ok(resolver.resolve_for_home(&home)));
                     repaint.request_repaint();
@@ -12709,6 +14826,29 @@ impl SweetHome3dApp {
         }
     }
 
+    /// Uploads the eight 10x10 Java wall pattern tiles once. They are sampled
+    /// with nearest-neighbour repeat, like a `TexturePaint` without an
+    /// interpolation hint.
+    fn ensure_plan_pattern_textures(&mut self, ctx: &egui::Context) {
+        if !self.plan_pattern_textures.is_empty() {
+            return;
+        }
+        for (name, image) in sh3d_render::wall_pattern_images() {
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                [image.width_px as usize, image.height_px as usize],
+                &image.rgba8,
+            );
+            self.plan_pattern_textures.insert(
+                image.semantic_hash64,
+                ctx.load_texture(
+                    format!("plan-wall-pattern-{name}"),
+                    color_image,
+                    egui::TextureOptions::NEAREST_REPEAT,
+                ),
+            );
+        }
+    }
+
     fn ensure_scene_assets(&mut self, ctx: &egui::Context) {
         // Catalog pieces reference their library directly until the home is
         // saved, so an unsaved home still has models worth projecting.
@@ -12744,13 +14884,11 @@ impl SweetHome3dApp {
                         self.unreal_furniture_models = Some(result.unreal_models);
                         self.surface_textures_hash = result.hashes[2];
                         self.surface_textures = Some(result.surfaces);
-                        self.unreal_surface_textures_hash =
-                            result.hashes[3];
+                        self.unreal_surface_textures_hash = result.hashes[3];
                         self.unreal_surface_textures = Some(result.unreal_surfaces);
                         self.environment_3d_hash = result.hashes[4];
                         self.environment_3d = Some(result.environment);
-                        self.unreal_environment_3d_hash =
-                            result.hashes[5];
+                        self.unreal_environment_3d_hash = result.hashes[5];
                         self.unreal_environment_3d = Some(result.unreal_environment);
                         self.scene_assets_source_path = Some(source_path.clone());
                         self.invalidate_scene_geometry();
@@ -12828,7 +14966,9 @@ impl SweetHome3dApp {
             return;
         }
 
-        let home_xml = match write_home_xml(&self.home) {
+        let terrain_presentation_home = self.terrain_presentation_home();
+        let scene_home = terrain_presentation_home.as_ref().unwrap_or(&self.home);
+        let home_xml = match write_home_xml(scene_home) {
             Ok(home_xml) => home_xml,
             Err(error) => {
                 self.status = format!("Couldn't prepare detailed 3D assets: {error}");
@@ -12836,10 +14976,10 @@ impl SweetHome3dApp {
             }
         };
         let unreal_home = self.asset_licence_manifest.as_ref().map_or_else(
-            || self.home.clone(),
+            || scene_home.clone(),
             |manifest| {
                 self.asset_licence_review_workflow
-                    .presentation_homes(&self.home, manifest)
+                    .presentation_homes(scene_home, manifest)
                     .unreal
             },
         );
@@ -12929,9 +15069,14 @@ impl SweetHome3dApp {
                             &Environment3dOptions::default(),
                         ))
                     };
-                    let hashes = [models.semantic_hash64(), unreal_models.semantic_hash64(),
-                        surfaces.semantic_hash64(), unreal_surfaces.semantic_hash64(),
-                        environment.semantic_hash64(), unreal_environment.semantic_hash64()];
+                    let hashes = [
+                        models.semantic_hash64(),
+                        unreal_models.semantic_hash64(),
+                        surfaces.semantic_hash64(),
+                        unreal_surfaces.semantic_hash64(),
+                        environment.semantic_hash64(),
+                        unreal_environment.semantic_hash64(),
+                    ];
                     Ok(SceneAssetsResult {
                         hashes,
                         models,
@@ -12970,18 +15115,30 @@ impl SweetHome3dApp {
                 background.width_px as f32 * background.pixel_scale_cm,
                 background.height_px as f32 * background.pixel_scale_cm,
             );
-        let first = transform.model_to_screen(background.top_left_cm);
-        let opposite = transform.model_to_screen(opposite);
-        let image_rect = Rect::from_two_pos(
-            Pos2::new(first.x, first.y),
-            Pos2::new(opposite.x, opposite.y),
-        );
-        painter.image(
-            texture.id(),
-            image_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::from_white_alpha((background.opacity * 255.0).round() as u8),
-        );
+        let corners = [
+            background.top_left_cm,
+            glam::Vec2::new(opposite.x, background.top_left_cm.y),
+            opposite,
+            glam::Vec2::new(background.top_left_cm.x, opposite.y),
+        ];
+        let uv = [
+            Pos2::new(0.0, 0.0),
+            Pos2::new(1.0, 0.0),
+            Pos2::new(1.0, 1.0),
+            Pos2::new(0.0, 1.0),
+        ];
+        let tint = Color32::from_white_alpha((background.opacity * 255.0).round() as u8);
+        let mut mesh = egui::Mesh::with_texture(texture.id());
+        for (corner, uv) in corners.into_iter().zip(uv) {
+            let screen = transform.model_to_screen(corner);
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: Pos2::new(screen.x, screen.y),
+                uv,
+                color: tint,
+            });
+        }
+        mesh.indices.extend([0, 1, 2, 0, 2, 3]);
+        painter.add(egui::Shape::mesh(mesh));
     }
 
     #[cfg(test)]
@@ -13007,7 +15164,7 @@ impl SweetHome3dApp {
             }
         };
 
-        for piece in &self.home.furniture {
+        for piece in self.home.furniture.iter().filter(|piece| piece.plan_visible()) {
             for point in piece.points() {
                 include(point);
             }
@@ -13085,6 +15242,40 @@ impl SweetHome3dApp {
         let Some((selection_min, selection_max)) = selected_plan_bounds(&self.home) else {
             return;
         };
+        if (self.plan_rotation_radians != 0.0 || self.plan_view_offset_px != Vec2::ZERO)
+            && let Some(transform) = self
+                .current_plan_transform(Rect::from_min_size(Pos2::ZERO, self.last_plan_canvas_size))
+        {
+            let corners = [
+                selection_min,
+                glam::Vec2::new(selection_max.x, selection_min.y),
+                selection_max,
+                glam::Vec2::new(selection_min.x, selection_max.y),
+            ];
+            let mut min = glam::Vec2::splat(f32::INFINITY);
+            let mut max = glam::Vec2::splat(f32::NEG_INFINITY);
+            for corner in corners {
+                let screen = transform.model_to_screen(corner);
+                min = min.min(screen);
+                max = max.max(screen);
+            }
+            let margin = glam::Vec2::splat(8.0);
+            let size = glam::Vec2::new(canvas_size.x, canvas_size.y);
+            let mut pan = glam::Vec2::ZERO;
+            for axis in 0..2 {
+                pan[axis] = if max[axis] - min[axis] > size[axis] - margin[axis] * 2.0 {
+                    size[axis] * 0.5 - (min[axis] + max[axis]) * 0.5
+                } else if min[axis] < margin[axis] {
+                    margin[axis] - min[axis]
+                } else if max[axis] > size[axis] - margin[axis] {
+                    size[axis] - margin[axis] - max[axis]
+                } else {
+                    0.0
+                };
+            }
+            self.plan_view_offset_px += Vec2::new(pan.x, pan.y);
+            return;
+        }
         let Some((bounds_min, bounds_max)) = self.home_plan_bounds() else {
             return;
         };
@@ -13134,12 +15325,12 @@ impl SweetHome3dApp {
 
     /// Recolours one plan primitive for the active theme.
     ///
-    /// The grid takes the theme's own grid colours outright. Everything else
-    /// keeps whatever colour the Home Model gave it, except the near-black
-    /// default ink Java draws walls, dimensions, text and the compass with:
-    /// on a dark or blueprint canvas that ink would be invisible, so it is
-    /// swapped for the theme's ink while its alpha is preserved. A user's
-    /// explicit colour is never touched, because it is never near-black.
+    /// The grid takes the theme's own grid colours outright. On a light
+    /// canvas everything else keeps the colour the Home Model gave it. On a
+    /// dark or blueprint canvas Java's colours, chosen for a white sheet, are
+    /// re-lit by [`dark_canvas_plan_color`]: black ink becomes the theme's
+    /// ink (the compass's own ink for the compass), white fills sink into the
+    /// canvas and saturated colours keep their hue. Alpha is always kept.
     fn themed_plan_color(color: PlanColor, role: StyleRole) -> Color32 {
         let painted = Self::plan_color(color);
         let palette = theme::palette();
@@ -13151,19 +15342,8 @@ impl SweetHome3dApp {
                 .grid_major
                 .gamma_multiply(painted.a() as f32 / 255.0),
             _ if !theme::current().is_dark() => painted,
-            StyleRole::Compass if is_default_plan_ink(painted) => Color32::from_rgba_unmultiplied(
-                palette.compass.r(),
-                palette.compass.g(),
-                palette.compass.b(),
-                painted.a(),
-            ),
-            _ if is_default_plan_ink(painted) => Color32::from_rgba_unmultiplied(
-                palette.plan_ink.r(),
-                palette.plan_ink.g(),
-                palette.plan_ink.b(),
-                painted.a(),
-            ),
-            _ => painted,
+            StyleRole::Compass => dark_canvas_plan_color(painted, palette.editor, palette.compass),
+            _ => dark_canvas_plan_color(painted, palette.editor, palette.plan_ink),
         }
     }
 
@@ -13221,8 +15401,21 @@ impl SweetHome3dApp {
         painter: &egui::Painter,
         origin: Pos2,
         display: &PlanRulerDisplayList,
+        orientation: PlanRulerOrientation,
+        reverse: bool,
+        extent: f32,
     ) {
-        let to_screen = |point: glam::Vec2| Pos2::new(origin.x + point.x, origin.y + point.y);
+        let to_screen = |point: glam::Vec2| {
+            let point = if reverse {
+                match orientation {
+                    PlanRulerOrientation::Horizontal => glam::Vec2::new(extent - point.x, point.y),
+                    PlanRulerOrientation::Vertical => glam::Vec2::new(point.x, extent - point.y),
+                }
+            } else {
+                point
+            };
+            Pos2::new(origin.x + point.x, origin.y + point.y)
+        };
         let palette = theme::palette();
         for primitive in display.primitives() {
             match primitive {
@@ -13265,13 +15458,15 @@ impl SweetHome3dApp {
         transform: PlanTransform,
         points_cm: &[glam::Vec2],
         fill: &PlanRasterFill,
+        role: StyleRole,
     ) {
         let repeat = fill.repeat == RasterRepeat::Repeat;
-        let Some(texture) = self
+        let texture = self
             .plan_assets
             .as_ref()
             .and_then(|cache| cache.textures.get(&(fill.image.semantic_hash64, repeat)))
-        else {
+            .or_else(|| self.plan_pattern_textures.get(&fill.image.semantic_hash64));
+        let Some(texture) = texture else {
             return;
         };
         let determinant = fill.x_axis_cm.x * fill.y_axis_cm.y - fill.x_axis_cm.y * fill.y_axis_cm.x;
@@ -13285,7 +15480,20 @@ impl SweetHome3dApp {
         let Ok(indices) = earcutr::earcut(&coordinates, &[], 2) else {
             return;
         };
-        let tint = Color32::from_white_alpha((fill.opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let opacity = (fill.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        // Pattern tiles are white masks; the tint is the plan ink, which the
+        // theme may swap on a dark canvas exactly like a stroke colour.
+        let tint = fill
+            .tint
+            .map_or(Color32::from_white_alpha(opacity), |tint| {
+                let themed = Self::themed_plan_color(tint, role);
+                Color32::from_rgba_unmultiplied(
+                    themed.r(),
+                    themed.g(),
+                    themed.b(),
+                    ((u32::from(themed.a()) * u32::from(opacity) + 127) / 255) as u8,
+                )
+            });
         let mut mesh = egui::Mesh::with_texture(texture.id());
         for point in points_cm {
             let relative = *point - fill.origin_cm;
@@ -13321,6 +15529,25 @@ impl SweetHome3dApp {
         overlay: Option<&PlanOverlayDisplayList>,
         show_selection: bool,
     ) {
+        self.paint_display_lists_with_selection(
+            painter,
+            transform,
+            display_list,
+            None,
+            overlay,
+            show_selection,
+        );
+    }
+
+    fn paint_display_lists_with_selection(
+        &self,
+        painter: &egui::Painter,
+        transform: PlanTransform,
+        display_list: &PlanDisplayList,
+        transient: Option<&PlanDisplayList>,
+        overlay: Option<&PlanOverlayDisplayList>,
+        show_selection: bool,
+    ) {
         let to_screen = |point: glam::Vec2| {
             let point = transform.model_to_screen(point);
             Pos2::new(point.x, point.y)
@@ -13349,6 +15576,7 @@ impl SweetHome3dApp {
                     )
                 });
             let selected = show_selection
+                && !is_plan_handle_role(role)
                 && primitive
                     .source
                     .as_ref()
@@ -13367,11 +15595,7 @@ impl SweetHome3dApp {
                 }
                 PrimitiveGeometry::Polyline { points_cm, closed } => {
                     let points = points_cm.iter().copied().map(to_screen).collect::<Vec<_>>();
-                    let shape = if *closed {
-                        egui::Shape::closed_line(points.clone(), stroke)
-                    } else {
-                        egui::Shape::line(points.clone(), stroke)
-                    };
+                    let shape = sh3d_app::plan_paint::outline(points.clone(), *closed, stroke);
                     if let Some(style) = primitive
                         .style
                         .stroke
@@ -13388,7 +15612,14 @@ impl SweetHome3dApp {
                             .map(|d| (d * transform.pixels_per_centimeter).max(0.1))
                             .collect();
                         let mut index = 0;
-                        let mut remaining = pattern[0];
+                        let pattern_length = pattern.iter().sum::<f32>();
+                        let mut phase = (style.dash_offset_cm * transform.pixels_per_centimeter)
+                            .rem_euclid(pattern_length);
+                        while phase >= pattern[index] {
+                            phase -= pattern[index];
+                            index = (index + 1) % pattern.len();
+                        }
+                        let mut remaining = pattern[index] - phase;
                         for edge in path.windows(2) {
                             let delta = edge[1] - edge[0];
                             let length = delta.length();
@@ -13416,44 +15647,34 @@ impl SweetHome3dApp {
                         painter.add(shape);
                     }
                     if selected {
-                        painter.add(if *closed {
-                            egui::Shape::closed_line(points, selection_stroke)
-                        } else {
-                            egui::Shape::line(points, selection_stroke)
-                        });
+                        painter.add(sh3d_app::plan_paint::outline(
+                            points,
+                            *closed,
+                            selection_stroke,
+                        ));
                     }
                 }
                 PrimitiveGeometry::Polygon { points_cm } => {
                     let points = points_cm.iter().copied().map(to_screen).collect::<Vec<_>>();
                     if let Some(fill) = fill {
-                        let coordinates = points_cm
-                            .iter()
-                            .flat_map(|point| [f64::from(point.x), f64::from(point.y)])
-                            .collect::<Vec<_>>();
-                        if let Ok(indices) = earcutr::earcut(&coordinates, &[], 2) {
-                            if primitive.layer == sh3d_render::PlanLayer::OtherLevels {
-                                // Union triangulation includes very thin triangles.
-                                // Fill them directly, without per-triangle AA miters.
-                                let mut mesh = egui::Mesh::default();
-                                for point in &points { mesh.colored_vertex(*point, fill); }
-                                mesh.indices.extend(indices.into_iter().map(|index| index as u32));
-                                painter.add(egui::Shape::mesh(mesh));
-                            } else { for triangle in indices.chunks_exact(3) {
-                                painter.add(egui::Shape::convex_polygon(
-                                    triangle.iter().map(|&index| points[index]).collect(),
-                                    fill,
-                                    Stroke::NONE,
-                                ));
-                            } }
-                        }
+                        painter.add(sh3d_app::plan_paint::polygon_fill(&points, fill));
                     }
                     if let Some(raster_fill) = primitive.style.raster_fill.as_ref() {
-                        self.paint_plan_raster_fill(painter, transform, points_cm, raster_fill);
+                        self.paint_plan_raster_fill(
+                            painter,
+                            transform,
+                            points_cm,
+                            raster_fill,
+                            role,
+                        );
                     }
-                    painter.add(egui::Shape::closed_line(
-                        points.clone(),
-                        if selected { selection_stroke } else { stroke },
-                    ));
+                    if primitive.style.stroke.is_some() || selected {
+                        painter.add(sh3d_app::plan_paint::outline(
+                            points.clone(),
+                            true,
+                            if selected { selection_stroke } else { stroke },
+                        ));
+                    }
                 }
                 PrimitiveGeometry::Circle {
                     center_cm,
@@ -13500,11 +15721,12 @@ impl SweetHome3dApp {
                     for line in text_style.layout.lines.iter().rev() {
                         let local = Vec2::new(line.baseline.x, line.baseline.y)
                             * transform.pixels_per_centimeter;
-                        let baseline = anchor + rotate_screen_vector(local, *angle_radians);
+                        let angle = *angle_radians + transform.rotation_radians;
+                        let baseline = anchor + rotate_screen_vector(local, angle);
                         Self::paint_baseline_text(
                             painter,
                             baseline,
-                            *angle_radians,
+                            angle,
                             &line.value,
                             (font.clone(), text_style.italic),
                             color,
@@ -13514,7 +15736,37 @@ impl SweetHome3dApp {
                 }
             }
         };
-        if let Some(overlay) = overlay {
+        if let Some(transient) = transient {
+            let mut base = display_list.primitives().iter().peekable();
+            let mut transient = transient.primitives().iter().peekable();
+            let overlay_primitives = overlay.map_or(&[][..], PlanOverlayDisplayList::primitives);
+            let mut overlay = overlay_primitives.iter().peekable();
+            for primitive in std::iter::from_fn(move || {
+                let next_layer = [
+                    base.peek().map(|primitive| primitive.layer),
+                    transient.peek().map(|primitive| primitive.layer),
+                    overlay.peek().map(|primitive| primitive.layer),
+                ]
+                .into_iter()
+                .flatten()
+                .min()?;
+                if base
+                    .peek()
+                    .is_some_and(|primitive| primitive.layer == next_layer)
+                {
+                    base.next()
+                } else if transient
+                    .peek()
+                    .is_some_and(|primitive| primitive.layer == next_layer)
+                {
+                    transient.next()
+                } else {
+                    overlay.next()
+                }
+            }) {
+                paint_primitive(primitive);
+            }
+        } else if let Some(overlay) = overlay {
             for primitive in overlay.merged_primitives_iter(display_list) {
                 paint_primitive(primitive);
             }
@@ -13653,19 +15905,97 @@ impl SweetHome3dApp {
                 self.home_furniture_dialog = Some(state);
             }
         }
-        if let Some(request) = self.home_furniture_dialog.as_mut().and_then(|dialog| dialog.take_texture_catalog_request()) {
+        if let Some(request) = self
+            .home_furniture_dialog
+            .as_mut()
+            .and_then(|dialog| dialog.take_texture_catalog_request())
+        {
+            self.handle_texture_catalog_request(request);
+        }
+        if let Some(request) = self
+            .home_furniture_dialog
+            .as_mut()
+            .and_then(|dialog| dialog.take_finish_pick_request())
+        {
+            self.open_finish_picker(sh3d_app::materials_ui::PickerOwner::Furniture, request);
+        }
+    }
+
+    /// Opens the Materials & Finishes window as a picker for the property
+    /// dialog that asked for a 3D texture.
+    fn open_finish_picker(
+        &mut self,
+        owner: sh3d_app::materials_ui::PickerOwner,
+        request: sh3d_app::home_furniture_dialog::FinishPickRequest,
+    ) {
+        if self
+            .materials_panel
+            .open_picker(&mut self.home, owner, request.label, request.current)
+        {
+            self.refresh_scene_assets();
+            self.invalidate_plan_assets();
+        }
+    }
+
+    /// Routes the finish picked in the Materials & Finishes window back to
+    /// the property dialog that is waiting for it.
+    fn route_finish_pick(&mut self) {
+        let Some(pick) = self.materials_panel.take_pick() else {
+            return;
+        };
+        match pick.owner {
+            sh3d_app::materials_ui::PickerOwner::Wall => {
+                if let Some(dialog) = self.wall_dialog.as_mut() {
+                    match pick.choice {
+                        Some((finish, maps)) => dialog.set_finish(finish, maps),
+                        None => dialog.cancel_finish_pick(),
+                    }
+                }
+            }
+            sh3d_app::materials_ui::PickerOwner::Room => {
+                if let Some(dialog) = self.room_dialog.as_mut() {
+                    match pick.choice {
+                        Some((finish, maps)) => dialog.set_finish(finish, maps),
+                        None => dialog.cancel_finish_pick(),
+                    }
+                }
+            }
+            sh3d_app::materials_ui::PickerOwner::Furniture => {
+                if let Some(dialog) = self.home_furniture_dialog.as_mut() {
+                    match pick.choice {
+                        Some((finish, maps)) => dialog.set_finish(finish, maps),
+                        None => dialog.cancel_finish_pick(),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Import, modify or delete requests coming from the texture chooser of a
+    /// property dialog.
+    fn handle_texture_catalog_request(
+        &mut self,
+        request: sh3d_app::home_furniture_dialog::TextureCatalogRequest,
+    ) {
+        {
             use sh3d_app::home_furniture_dialog::TextureCatalogRequest;
             match request {
                 TextureCatalogRequest::Import => self.open_texture_import_dialog(),
                 TextureCatalogRequest::Modify(texture) => {
-                    if let Some(existing) = self.user_catalog_textures.iter().find(|candidate| catalog_home_texture(candidate).image == texture.image).cloned() {
+                    if let Some(existing) = self
+                        .user_catalog_textures
+                        .iter()
+                        .find(|candidate| catalog_home_texture(candidate).image == texture.image)
+                        .cloned()
+                    {
                         self.open_texture_import_dialog();
                         if let Some(dialog) = self.texture_import_dialog.as_mut() {
                             if let Some(path) = &existing.image.source_path {
                                 if dialog.controller.choose_image(path, true).is_ok() {
                                     dialog.controller.name = existing.name.clone();
                                     dialog.controller.category = existing.category.clone();
-                                    dialog.controller.creator = existing.creator.clone().unwrap_or_default();
+                                    dialog.controller.creator =
+                                        existing.creator.clone().unwrap_or_default();
                                     dialog.controller.width = existing.width;
                                     dialog.controller.height = existing.height;
                                     dialog.controller.go_next();
@@ -13677,7 +16007,12 @@ impl SweetHome3dApp {
                     }
                 }
                 TextureCatalogRequest::Delete(texture) => {
-                    if let Some(existing) = self.user_catalog_textures.iter().find(|candidate| catalog_home_texture(candidate).image == texture.image).cloned() {
+                    if let Some(existing) = self
+                        .user_catalog_textures
+                        .iter()
+                        .find(|candidate| catalog_home_texture(candidate).image == texture.image)
+                        .cloned()
+                    {
                         self.delete_user_catalog_texture(&existing);
                     }
                 }
@@ -13707,6 +16042,33 @@ impl SweetHome3dApp {
         }
     }
 
+    fn open_wall_dialog(&mut self) -> bool {
+        let Some(mut dialog) = WallDialogState::from_home(&self.home) else {
+            self.wall_dialog = None;
+            return false;
+        };
+        for texture in &self.texture_catalog {
+            let home_texture = catalog_home_texture(texture);
+            dialog.texture_catalog_labels.insert(
+                home_texture.image.0.clone(),
+                format!("{} - {}", texture.category, texture.name),
+            );
+            if !dialog.available_textures.contains(&home_texture) {
+                dialog.available_textures.push(home_texture);
+            }
+        }
+        dialog.editable_texture_images = self
+            .user_catalog_textures
+            .iter()
+            .map(|texture| catalog_home_texture(texture).image)
+            .collect();
+        dialog
+            .texture_images
+            .set_home_path(self.current_path.clone());
+        self.wall_dialog = Some(dialog);
+        true
+    }
+
     fn show_wall_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut state) = self.wall_dialog.take() else {
             return;
@@ -13714,7 +16076,7 @@ impl SweetHome3dApp {
         match state.show(ctx, &self.plan_dialog_strings) {
             DialogAction::Apply => {
                 if self.apply_wall_dialog(&mut state) {
-                    self.wall_dialog = WallDialogState::from_home(&self.home);
+                    self.open_wall_dialog();
                 } else {
                     self.wall_dialog = Some(state);
                 }
@@ -13726,6 +16088,20 @@ impl SweetHome3dApp {
             }
             DialogAction::Cancel => {}
             DialogAction::None => self.wall_dialog = Some(state),
+        }
+        if let Some(request) = self
+            .wall_dialog
+            .as_mut()
+            .and_then(|dialog| dialog.take_texture_catalog_request())
+        {
+            self.handle_texture_catalog_request(request);
+        }
+        if let Some(request) = self
+            .wall_dialog
+            .as_mut()
+            .and_then(|dialog| dialog.take_finish_pick_request())
+        {
+            self.open_finish_picker(sh3d_app::materials_ui::PickerOwner::Wall, request);
         }
     }
 
@@ -13748,6 +16124,20 @@ impl SweetHome3dApp {
             }
             DialogAction::Cancel => {}
             DialogAction::None => self.room_dialog = Some(state),
+        }
+        if let Some(request) = self
+            .room_dialog
+            .as_mut()
+            .and_then(|dialog| dialog.take_texture_catalog_request())
+        {
+            self.handle_texture_catalog_request(request);
+        }
+        if let Some(request) = self
+            .room_dialog
+            .as_mut()
+            .and_then(|dialog| dialog.take_finish_pick_request())
+        {
+            self.open_finish_picker(sh3d_app::materials_ui::PickerOwner::Room, request);
         }
     }
 
@@ -13848,208 +16238,255 @@ impl SweetHome3dApp {
         };
         let mut accept = false;
         let mut cancel = false;
-        dialog_theme::modal(egui::Id::new("modify_level_dialog")).default_height(460.0).show(ctx, |ui| {
-            dialog_theme::apply(ui);
-            ui.set_width(460.0);
-            if dialog_theme::title_bar(
-                ui,
-                self.plan_dialog_strings.text(LEVEL_PANEL, "level.title"),
-            ) {
-                cancel = true;
-            }
-            let mut viewable = state.viewable;
-            if ui
-                .checkbox(
-                    &mut viewable,
-                    self.plan_dialog_strings
-                        .text(LEVEL_PANEL, "viewableCheckBox.text"),
-                )
-                .changed()
-            {
-                state.set_viewable(viewable);
-            }
-
-            egui::Grid::new("level_properties")
-                .num_columns(2)
-                .spacing(Vec2::new(12.0, 5.0))
-                .show(ui, |ui| {
-                    ui.label(self.plan_dialog_strings.text(LEVEL_PANEL, "nameLabel.text"));
-                    let mut name = state.name.clone();
-                    if ui
-                        .add_sized([230.0, 20.0], egui::TextEdit::singleline(&mut name))
-                        .changed()
-                    {
-                        state.set_name(name);
-                    }
-                    ui.end_row();
-
-                    ui.label(
+        dialog_theme::modal(egui::Id::new("modify_level_dialog"))
+            .default_height(460.0)
+            .show(ctx, |ui| {
+                dialog_theme::apply(ui);
+                ui.set_width(460.0);
+                if dialog_theme::title_bar(
+                    ui,
+                    self.plan_dialog_strings.text(LEVEL_PANEL, "level.title"),
+                ) {
+                    cancel = true;
+                }
+                let mut viewable = state.viewable;
+                if ui
+                    .checkbox(
+                        &mut viewable,
                         self.plan_dialog_strings
-                            .text(LEVEL_PANEL, "elevationLabel.text"),
-                    );
-                    let mut elevation = self.plan_dialog_strings.centimeter_to_unit(state.elevation);
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut elevation)
-                                .range(self.plan_dialog_strings.centimeter_to_unit(-1_000.0)..=self.plan_dialog_strings.centimeter_to_unit(self.plan_dialog_strings.maximum_elevation_cm()))
-                                .max_decimals(self.plan_dialog_strings.length_max_decimals())
-                                .speed(self.plan_dialog_strings.length_step()),
-                        )
-                        .changed()
-                    {
-                        state.set_elevation(self.plan_dialog_strings.unit_to_centimeter(elevation));
-                    }
-                    ui.end_row();
+                            .text(LEVEL_PANEL, "viewableCheckBox.text"),
+                    )
+                    .changed()
+                {
+                    state.set_viewable(viewable);
+                }
 
-                    ui.label(
-                        self.plan_dialog_strings
-                            .text(LEVEL_PANEL, "floorThicknessLabel.text"),
-                    );
-                    let mut thickness = self.plan_dialog_strings.centimeter_to_unit(state.floor_thickness);
-                    if ui
-                        .add_enabled(
-                            state.floor_thickness_editable(),
-                            egui::DragValue::new(&mut thickness)
-                                .range(self.plan_dialog_strings.centimeter_to_unit(self.plan_dialog_strings.minimum_length_cm())..=self.plan_dialog_strings.centimeter_to_unit(self.plan_dialog_strings.maximum_length_cm() / 10.0))
-                                .max_decimals(self.plan_dialog_strings.length_max_decimals())
-                                .speed(self.plan_dialog_strings.length_step()),
-                        )
-                        .changed()
-                    {
-                        state.set_floor_thickness(self.plan_dialog_strings.unit_to_centimeter(thickness));
-                    }
-                    ui.end_row();
-
-                    ui.label(
-                        self.plan_dialog_strings
-                            .text(LEVEL_PANEL, "heightLabel.text"),
-                    );
-                    let mut height = self.plan_dialog_strings.centimeter_to_unit(state.height);
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut height)
-                                .range(self.plan_dialog_strings.centimeter_to_unit(self.plan_dialog_strings.minimum_length_cm())..=self.plan_dialog_strings.centimeter_to_unit(self.plan_dialog_strings.maximum_length_cm()))
-                                .max_decimals(self.plan_dialog_strings.length_max_decimals())
-                                .speed(self.plan_dialog_strings.length_step()),
-                        )
-                        .changed()
-                    {
-                        state.set_height(self.plan_dialog_strings.unit_to_centimeter(height));
-                    }
-                    ui.end_row();
-                });
-
-            ui.add_space(5.0);
-            ui.separator();
-            ui.label(
-                self.plan_dialog_strings
-                    .text(LEVEL_PANEL, "levelsSummaryLabel.text"),
-            );
-            ui.horizontal_top(|ui| {
-                ui.set_min_height(170.0);
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .max_width(ui.available_width() - 45.0)
-                    .max_height(170.0)
-                    .min_scrolled_height(150.0)
+                egui::Grid::new("level_properties")
+                    .num_columns(2)
+                    .spacing(Vec2::new(12.0, 5.0))
                     .show(ui, |ui| {
-                        let selected_row = state.levels().iter().rev()
-                            .position(|level| level.id == state.selected_level_id).map(|row| row + 1);
-                        egui::Grid::new("level_summary")
-                            .with_row_color(move |row, _| (Some(row) == selected_row).then(selection_background))
-                            .min_col_width(78.0)
-                            .show(ui, |ui| {
-                                for heading in [
-                                    self.plan_dialog_strings.text(LEVEL_PANEL, "nameColumn"),
-                                    self.plan_dialog_strings
-                                        .text(LEVEL_PANEL, "elevationColumn"),
-                                    self.plan_dialog_strings
-                                        .text(LEVEL_PANEL, "floorThicknessColumn"),
-                                    self.plan_dialog_strings.text(LEVEL_PANEL, "heightColumn"),
-                                ] {
-                                    ui.strong(heading);
-                                }
-                                ui.end_row();
-                                let first_elevation =
-                                    state.levels().first().map(|level| level.elevation);
-                                for level in state.levels().iter().rev() {
-                                    let selected = level.id == state.selected_level_id;
-                                    let color = if selected {
-                                        selection_foreground()
-                                    } else if level.viewable {
-                                        text_foreground()
-                                    } else {
-                                        disabled_text_foreground()
-                                    };
-                                    let _ = ui.selectable_label(
-                                        selected,
-                                        RichText::new(&level.name).color(if selected { selection_foreground() } else { color }),
-                                    );
-                                    ui.label(
-                                        RichText::new(self.plan_dialog_strings.format_length(level.elevation))
-                                            .color(color),
-                                    );
-                                    ui.label(
-                                        RichText::new(
-                                            if first_elevation == Some(level.elevation) {
-                                                "—".to_owned()
-                                            } else {
-                                                self.plan_dialog_strings.format_length(level.floor_thickness)
-                                            },
-                                        )
-                                        .color(color),
-                                    );
-                                    ui.label(
-                                        RichText::new(self.plan_dialog_strings.format_length(level.height)).color(color),
-                                    );
-                                    ui.end_row();
-                                }
-                            });
-                    });
-                ui.vertical(|ui| {
-                    if ui
-                        .add_enabled(state.can_move_up(), egui::Button::new("▲"))
-                        .on_hover_text(
-                            self.plan_dialog_strings
-                                .text(LEVEL_PANEL, "INCREASE_ELEVATION_INDEX.ShortDescription"),
-                        )
-                        .clicked()
-                    {
-                        state.move_up();
-                    }
-                    if ui
-                        .add_enabled(state.can_move_down(), egui::Button::new("▼"))
-                        .on_hover_text(
-                            self.plan_dialog_strings
-                                .text(LEVEL_PANEL, "DECREASE_ELEVATION_INDEX.ShortDescription"),
-                        )
-                        .clicked()
-                    {
-                        state.move_down();
-                    }
-                });
-            });
+                        ui.label(self.plan_dialog_strings.text(LEVEL_PANEL, "nameLabel.text"));
+                        let mut name = state.name.clone();
+                        if ui
+                            .add_sized([230.0, 20.0], egui::TextEdit::singleline(&mut name))
+                            .changed()
+                        {
+                            state.set_name(name);
+                        }
+                        ui.end_row();
 
-            if let Some(error) = state.error.as_deref() {
-                ui.colored_label(
-                    Color32::DARK_RED,
-                    self.plan_dialog_strings.validation_message(error),
+                        ui.label(
+                            self.plan_dialog_strings
+                                .text(LEVEL_PANEL, "elevationLabel.text"),
+                        );
+                        let mut elevation =
+                            self.plan_dialog_strings.centimeter_to_unit(state.elevation);
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut elevation)
+                                    .range(
+                                        self.plan_dialog_strings.centimeter_to_unit(-1_000.0)
+                                            ..=self.plan_dialog_strings.centimeter_to_unit(
+                                                self.plan_dialog_strings.maximum_elevation_cm(),
+                                            ),
+                                    )
+                                    .max_decimals(self.plan_dialog_strings.length_max_decimals())
+                                    .speed(self.plan_dialog_strings.length_step()),
+                            )
+                            .changed()
+                        {
+                            state.set_elevation(
+                                self.plan_dialog_strings.unit_to_centimeter(elevation),
+                            );
+                        }
+                        ui.end_row();
+
+                        ui.label(
+                            self.plan_dialog_strings
+                                .text(LEVEL_PANEL, "floorThicknessLabel.text"),
+                        );
+                        let mut thickness = self
+                            .plan_dialog_strings
+                            .centimeter_to_unit(state.floor_thickness);
+                        if ui
+                            .add_enabled(
+                                state.floor_thickness_editable(),
+                                egui::DragValue::new(&mut thickness)
+                                    .range(
+                                        self.plan_dialog_strings.centimeter_to_unit(
+                                            self.plan_dialog_strings.minimum_length_cm(),
+                                        )
+                                            ..=self.plan_dialog_strings.centimeter_to_unit(
+                                                self.plan_dialog_strings.maximum_length_cm() / 10.0,
+                                            ),
+                                    )
+                                    .max_decimals(self.plan_dialog_strings.length_max_decimals())
+                                    .speed(self.plan_dialog_strings.length_step()),
+                            )
+                            .changed()
+                        {
+                            state.set_floor_thickness(
+                                self.plan_dialog_strings.unit_to_centimeter(thickness),
+                            );
+                        }
+                        ui.end_row();
+
+                        ui.label(
+                            self.plan_dialog_strings
+                                .text(LEVEL_PANEL, "heightLabel.text"),
+                        );
+                        let mut height = self.plan_dialog_strings.centimeter_to_unit(state.height);
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut height)
+                                    .range(
+                                        self.plan_dialog_strings.centimeter_to_unit(
+                                            self.plan_dialog_strings.minimum_length_cm(),
+                                        )
+                                            ..=self.plan_dialog_strings.centimeter_to_unit(
+                                                self.plan_dialog_strings.maximum_length_cm(),
+                                            ),
+                                    )
+                                    .max_decimals(self.plan_dialog_strings.length_max_decimals())
+                                    .speed(self.plan_dialog_strings.length_step()),
+                            )
+                            .changed()
+                        {
+                            state.set_height(self.plan_dialog_strings.unit_to_centimeter(height));
+                        }
+                        ui.end_row();
+                    });
+
+                ui.add_space(5.0);
+                ui.separator();
+                ui.label(
+                    self.plan_dialog_strings
+                        .text(LEVEL_PANEL, "levelsSummaryLabel.text"),
                 );
-            }
-            ui.add_space(5.0);
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if dialog_theme::button_sized(ui, 70.0, &self.plan_dialog_strings.cancel)
-                        .clicked()
-                    {
-                        cancel = true;
-                    }
-                    if dialog_theme::primary_button(ui, &self.plan_dialog_strings.ok).clicked() {
-                        accept = true;
-                    }
+                ui.horizontal_top(|ui| {
+                    ui.set_min_height(170.0);
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .max_width(ui.available_width() - 45.0)
+                        .max_height(170.0)
+                        .min_scrolled_height(150.0)
+                        .show(ui, |ui| {
+                            let selected_row = state
+                                .levels()
+                                .iter()
+                                .rev()
+                                .position(|level| level.id == state.selected_level_id)
+                                .map(|row| row + 1);
+                            egui::Grid::new("level_summary")
+                                .with_row_color(move |row, _| {
+                                    (Some(row) == selected_row).then(selection_background)
+                                })
+                                .min_col_width(78.0)
+                                .show(ui, |ui| {
+                                    for heading in [
+                                        self.plan_dialog_strings.text(LEVEL_PANEL, "nameColumn"),
+                                        self.plan_dialog_strings
+                                            .text(LEVEL_PANEL, "elevationColumn"),
+                                        self.plan_dialog_strings
+                                            .text(LEVEL_PANEL, "floorThicknessColumn"),
+                                        self.plan_dialog_strings.text(LEVEL_PANEL, "heightColumn"),
+                                    ] {
+                                        ui.strong(heading);
+                                    }
+                                    ui.end_row();
+                                    let first_elevation =
+                                        state.levels().first().map(|level| level.elevation);
+                                    for level in state.levels().iter().rev() {
+                                        let selected = level.id == state.selected_level_id;
+                                        let color = if selected {
+                                            selection_foreground()
+                                        } else if level.viewable {
+                                            text_foreground()
+                                        } else {
+                                            disabled_text_foreground()
+                                        };
+                                        let _ = ui.selectable_label(
+                                            selected,
+                                            RichText::new(&level.name).color(if selected {
+                                                selection_foreground()
+                                            } else {
+                                                color
+                                            }),
+                                        );
+                                        ui.label(
+                                            RichText::new(
+                                                self.plan_dialog_strings
+                                                    .format_length(level.elevation),
+                                            )
+                                            .color(color),
+                                        );
+                                        ui.label(
+                                            RichText::new(
+                                                if first_elevation == Some(level.elevation) {
+                                                    "—".to_owned()
+                                                } else {
+                                                    self.plan_dialog_strings
+                                                        .format_length(level.floor_thickness)
+                                                },
+                                            )
+                                            .color(color),
+                                        );
+                                        ui.label(
+                                            RichText::new(
+                                                self.plan_dialog_strings
+                                                    .format_length(level.height),
+                                            )
+                                            .color(color),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                    ui.vertical(|ui| {
+                        if ui
+                            .add_enabled(state.can_move_up(), egui::Button::new("▲"))
+                            .on_hover_text(
+                                self.plan_dialog_strings
+                                    .text(LEVEL_PANEL, "INCREASE_ELEVATION_INDEX.ShortDescription"),
+                            )
+                            .clicked()
+                        {
+                            state.move_up();
+                        }
+                        if ui
+                            .add_enabled(state.can_move_down(), egui::Button::new("▼"))
+                            .on_hover_text(
+                                self.plan_dialog_strings
+                                    .text(LEVEL_PANEL, "DECREASE_ELEVATION_INDEX.ShortDescription"),
+                            )
+                            .clicked()
+                        {
+                            state.move_down();
+                        }
+                    });
+                });
+
+                if let Some(error) = state.error.as_deref() {
+                    ui.colored_label(
+                        Color32::DARK_RED,
+                        self.plan_dialog_strings.validation_message(error),
+                    );
+                }
+                ui.add_space(5.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if dialog_theme::button_sized(ui, 70.0, &self.plan_dialog_strings.cancel)
+                            .clicked()
+                        {
+                            cancel = true;
+                        }
+                        if dialog_theme::primary_button(ui, &self.plan_dialog_strings.ok).clicked()
+                        {
+                            accept = true;
+                        }
+                    });
                 });
             });
-        });
 
         cancel |= ctx.input(|input| input.key_pressed(egui::Key::Escape));
         if accept {
@@ -14392,7 +16829,9 @@ impl SweetHome3dApp {
         // photo and video workers, round-trip the model through XML so the
         // renderer receives an isolated listener-free snapshot on its own
         // thread.
-        let home_xml = match write_home_xml(&self.home) {
+        let terrain_presentation_home = self.terrain_presentation_home();
+        let scene_home = terrain_presentation_home.as_ref().unwrap_or(&self.home);
+        let home_xml = match write_home_xml(scene_home) {
             Ok(xml) => xml,
             Err(error) => {
                 self.status = format!("Couldn't prepare stored-camera photos: {error}");
@@ -14663,9 +17102,9 @@ impl SweetHome3dApp {
         for (row_index, row) in rows.iter().enumerate() {
             let values = [
                 row.name.clone(),
-                format!("{:.1} cm", row.width_cm),
-                format!("{:.1} cm", row.depth_cm),
-                format!("{:.1} cm", row.height_cm),
+                row.width_text.clone(),
+                row.depth_text.clone(),
+                row.height_text.clone(),
             ];
             let y = rect.top() + row_height * (row_index as f32 + 1.5);
             if y > bottom {
@@ -14691,7 +17130,10 @@ impl SweetHome3dApp {
         document: &PrintPreviewDocument,
         page_index: usize,
     ) {
-        let bounds = document.plan_bounds_cm();
+        let Some(level) = document.plan_level(page_index) else {
+            return;
+        };
+        let bounds = level.bounds_cm;
         let model_size = (bounds.max - bounds.min).max(glam::Vec2::splat(0.01));
         let (scale, translation) = if let Some(plan_scale) = document.print().plan_scale {
             let points_to_pixels = page.width() / document.paper().width_points;
@@ -14720,8 +17162,22 @@ impl SweetHome3dApp {
         };
         let transform = PlanTransform::new(translation, scale);
         let clipped = painter.with_clip_rect(rect);
-        self.paint_plan_background(&clipped, transform);
-        self.paint_display_list_with_selection(&clipped, transform, document.plan(), None, false);
+        // Only the plan's uploaded background texture can be painted here; a
+        // printed level with another image shows it in the PDF and on paper.
+        let cached_background = self
+            .plan_background
+            .as_ref()
+            .and_then(|cache| cache.resolved.as_ref());
+        if level.plan.background_image().is_some_and(|background| {
+            cached_background.is_some_and(|cached| {
+                cached.content_key == background.image.content_key
+                    && cached.top_left_cm == background.image.top_left_cm
+                    && cached.pixel_scale_cm == background.image.pixel_scale_cm
+            })
+        }) {
+            self.paint_plan_background(&clipped, transform);
+        }
+        self.paint_display_list_with_selection(&clipped, transform, &level.plan, None, false);
     }
 
     fn paint_print_preview_3d(
@@ -14904,6 +17360,7 @@ impl SweetHome3dApp {
         let Some(mut dialog) = self.furniture_import_dialog.take() else {
             return;
         };
+        let lengths = self.plan_dialog_strings.clone();
         let categories = self
             .catalog
             .categories
@@ -15032,51 +17489,64 @@ impl SweetHome3dApp {
                             );
                             ui.label("");
                             ui.end_row();
-                            let mut width = dialog.controller.width;
+                            let mut width = lengths.centimeter_to_unit(dialog.controller.width);
                             ui.label(dialog.strings.width.replace("%s", &unit));
                             ui.add(
                                 egui::DragValue::new(&mut width)
                                     .range(0.001..=100_000.0)
-                                    .speed(1.0),
+                                    .speed(lengths.length_step()),
                             );
-                            if width != dialog.controller.width {
-                                dialog.controller.set_width(width);
+                            if width != lengths.centimeter_to_unit(dialog.controller.width) {
+                                dialog
+                                    .controller
+                                    .set_width(lengths.unit_to_centimeter(width));
                             }
                             ui.label("");
                             ui.end_row();
-                            let mut depth = dialog.controller.depth;
+                            let mut depth = lengths.centimeter_to_unit(dialog.controller.depth);
                             ui.label(dialog.strings.depth.replace("%s", &unit));
                             ui.add(
                                 egui::DragValue::new(&mut depth)
                                     .range(0.001..=100_000.0)
-                                    .speed(1.0),
+                                    .speed(lengths.length_step()),
                             );
-                            if depth != dialog.controller.depth {
-                                dialog.controller.set_depth(depth);
+                            if depth != lengths.centimeter_to_unit(dialog.controller.depth) {
+                                dialog
+                                    .controller
+                                    .set_depth(lengths.unit_to_centimeter(depth));
                             }
                             ui.checkbox(
                                 &mut dialog.controller.proportional,
                                 &dialog.strings.keep_proportions,
                             );
                             ui.end_row();
-                            let mut height = dialog.controller.height;
+                            let mut height = lengths.centimeter_to_unit(dialog.controller.height);
                             ui.label(dialog.strings.height.replace("%s", &unit));
                             ui.add(
                                 egui::DragValue::new(&mut height)
                                     .range(0.001..=100_000.0)
-                                    .speed(1.0),
+                                    .speed(lengths.length_step()),
                             );
-                            if height != dialog.controller.height {
-                                dialog.controller.set_height(height);
+                            if height != lengths.centimeter_to_unit(dialog.controller.height) {
+                                dialog
+                                    .controller
+                                    .set_height(lengths.unit_to_centimeter(height));
                             }
                             ui.label("");
                             ui.end_row();
                             ui.label(dialog.strings.elevation.replace("%s", &unit));
-                            ui.add(
-                                egui::DragValue::new(&mut dialog.controller.elevation)
-                                    .range(0.0..=100_000.0)
-                                    .speed(1.0),
-                            );
+                            let mut elevation =
+                                lengths.centimeter_to_unit(dialog.controller.elevation);
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut elevation)
+                                        .range(0.0..=100_000.0)
+                                        .speed(lengths.length_step()),
+                                )
+                                .changed()
+                            {
+                                dialog.controller.elevation = lengths.unit_to_centimeter(elevation);
+                            }
                             ui.label("");
                             ui.end_row();
                         });
@@ -15417,6 +17887,120 @@ impl SweetHome3dApp {
         });
     }
 
+    fn show_fab_library_conversion(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.fab_library_conversion.take() else {
+            return;
+        };
+        let mut cancel = false;
+        let mut combined = false;
+        let mut save = false;
+        let lengths = self.plan_dialog_strings.clone();
+        let unit = self
+            .shell
+            .strings()
+            .unit_name(self.shell.state().unit)
+            .to_owned();
+        dialog_theme::modal(egui::Id::new("fab_library_conversion")).show(ctx, |ui| {
+            dialog_theme::apply(ui);
+            ui.set_width(550.0);
+            cancel |= dialog_theme::title_bar(ui, "Convert downloaded furniture to .sh3f");
+            if dialog.prepared.library_parts.is_empty() {
+                ui.label("Save this model as an editable furniture library entry, with its textures and named surfaces.");
+            } else {
+                ui.label(format!("{} source objects found. Choose the pieces to add as separate, editable furniture.", dialog.prepared.library_entries().len()));
+                ui.label("Each entry keeps its textures and named surfaces. If these objects are parts of one piece, keep them together.");
+            }
+            ui.horizontal(|ui| {
+                ui.label("Catalog category:");
+                ui.text_edit_singleline(&mut dialog.category);
+            });
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                for (index, part) in dialog.prepared.library_entries_mut().iter_mut().enumerate() {
+                    if dialog.previews[index].is_none() && let Some(image) = part.furniture.preview_image() {
+                        update_import_preview_texture(ctx, &format!("fab_part_{index}"), &mut dialog.previews[index], &image);
+                    }
+                    ui.push_id(index, |ui| ui.horizontal(|ui| {
+                        ui.checkbox(&mut dialog.selected[index], "");
+                        if let Some(preview) = &dialog.previews[index] {
+                            ui.image((preview.id(), Vec2::splat(72.0)));
+                        }
+                        ui.vertical(|ui| {
+                            ui.text_edit_singleline(&mut part.furniture.name);
+                            ui.weak(format!("{:.2} × {:.2} × {:.2} {unit}",
+                                lengths.centimeter_to_unit(part.furniture.width),
+                                lengths.centimeter_to_unit(part.furniture.depth),
+                                lengths.centimeter_to_unit(part.furniture.height)));
+                            ui.weak(format!("{} surface textures", part.catalog_textures.len()));
+                        });
+                    }));
+                }
+            });
+            if let Some(error) = &dialog.error { ui.colored_label(Color32::DARK_RED, error); }
+            ui.separator();
+            ui.horizontal(|ui| {
+                cancel |= ui.button("Cancel").clicked();
+                let wizard_label = if dialog.prepared.library_parts.is_empty() {
+                    "Use import wizard"
+                } else {
+                    "Keep as one furniture"
+                };
+                combined |= ui.button(wizard_label).clicked();
+                let valid = !dialog.category.trim().is_empty()
+                    && dialog.selected.iter().any(|selected| *selected)
+                    && dialog.prepared.library_entries().iter().zip(&dialog.selected)
+                        .all(|(part, selected)| !selected || !part.furniture.name.trim().is_empty());
+                save |= ui.add_enabled(valid, egui::Button::new("Save and import .sh3f")).clicked();
+            });
+        });
+        if cancel {
+            return;
+        }
+        if combined {
+            dialog.prepared.library_parts.clear();
+            self.show_downloaded_furniture_wizard(
+                dialog.prepared,
+                ImportWizardStrings::load(&self.shell, true),
+            );
+            return;
+        }
+        if save {
+            let mut chooser = rfd::FileDialog::new()
+                .set_title("Save furniture library")
+                .add_filter("Sweet Home 3D furniture library", &["sh3f"])
+                .set_file_name("Fab furniture.sh3f");
+            if let Some(directory) = &self.last_furniture_directory {
+                chooser = chooser.set_directory(directory);
+            }
+            if let Some(path) = chooser.save_file() {
+                for part in dialog.prepared.library_entries_mut() {
+                    part.furniture.category.clone_from(&dialog.category);
+                }
+                let pieces = dialog
+                    .prepared
+                    .library_entries()
+                    .iter()
+                    .zip(&dialog.selected)
+                    .filter_map(|(part, selected)| selected.then_some(part))
+                    .collect::<Vec<_>>();
+                match sh3d_app::fab_library::write_furniture_library(&path, &pieces) {
+                    Ok(()) => {
+                        if self.import_library_path(LibraryImportKind::Furniture, &path) {
+                            self.catalog_search = dialog.category.clone();
+                            return;
+                        }
+                        dialog.error = Some(format!(
+                            "Library saved to {}. {}",
+                            path.display(),
+                            self.status
+                        ));
+                    }
+                    Err(error) => dialog.error = Some(error.to_string()),
+                }
+            }
+        }
+        self.fab_library_conversion = Some(dialog);
+    }
+
     /// Renders the chooser shown when a downloaded archive holds more than one
     /// model, so the user picks which piece is imported.
     fn show_archive_model_choice_dialog(&mut self, ctx: &egui::Context) {
@@ -15432,13 +18016,25 @@ impl SweetHome3dApp {
                 cancel = true;
             }
             ui.label(format!(
-                "{} holds {} models. Choose the one to import; the rest stay in the archive.",
+                "{} holds {} compatible models. Choose the one to import; the rest stay in the archive.",
                 dialog.archive.source().file_name().map_or_else(
                     || "The archive".to_owned(),
                     |name| name.to_string_lossy().into_owned()
                 ),
                 dialog.archive.models().len()
             ));
+            if !dialog.archive.rejected_models().is_empty() {
+                ui.collapsing(
+                    format!("{} unusable models skipped", dialog.archive.rejected_models().len()),
+                    |ui| {
+                        egui::ScrollArea::vertical().max_height(100.0).show(ui, |ui| {
+                            for rejected in dialog.archive.rejected_models() {
+                                ui.label(format!("{}: {}", rejected.archive_path, rejected.reason));
+                            }
+                        });
+                    },
+                );
+            }
             ui.add_space(6.0);
             egui::ScrollArea::vertical()
                 .max_height(260.0)
@@ -15487,10 +18083,10 @@ impl SweetHome3dApp {
         self.archive_model_choice = Some(dialog);
     }
 
-    /// Renders the Furniture Workshop window.
+    /// Renders the Furniture Workshop window and carries out what it asks for.
     ///
-    /// This is a modeless window: generation runs on a worker thread, so the
-    /// user can keep designing while a model is being produced.
+    /// This is a modeless window: generation and export run on worker
+    /// threads, so the user can keep designing while a model is produced.
     fn show_furniture_workshop_window(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.furniture_workshop.take() else {
             return;
@@ -15503,10 +18099,21 @@ impl SweetHome3dApp {
             // window has to keep repainting while it starts.
             ctx.request_repaint_after(ACTIVE_WORKER_POLL_INTERVAL);
         }
-        if dialog.controller.poll_installation() {
+        if dialog.controller.poll_installation() || dialog.controller.is_generating() {
             ctx.request_repaint_after(ACTIVE_WORKER_POLL_INTERVAL);
         }
-        if dialog.controller.is_generating() {
+        if let Some(mut result) = dialog.controller.poll_export() {
+            // The catalog may have changed while the export was running.
+            if let Some(item) = result.catalog_item.as_mut() {
+                item.index = self.next_catalog_index();
+            }
+            let applied = self.apply_furniture_import_result(result);
+            dialog.controller.mark_imported(applied);
+            if applied {
+                self.status = dialog.controller.status.clone();
+            }
+        }
+        if dialog.controller.is_exporting() {
             ctx.request_repaint_after(ACTIVE_WORKER_POLL_INTERVAL);
         }
         let mut picked_photos = None;
@@ -15519,73 +18126,6 @@ impl SweetHome3dApp {
                 }
             }
         }
-
-        let categories = self
-            .catalog
-            .categories
-            .iter()
-            .map(|category| category.name.clone())
-            .collect::<Vec<_>>();
-        let mut add_photos = false;
-        let mut photo_picker_viewport = None;
-        let mut generate = false;
-        let mut cancel_generation = false;
-        let mut start_server = false;
-        let mut add_to_catalog = false;
-        let mut remove_photo = None;
-        let mut assign_texture = None;
-        let mut open = dialog.open;
-
-        dialog_theme::window("Furniture Workshop")
-            .open(&mut open)
-            .resizable(true)
-            .default_size([940.0, 660.0])
-            .min_width(720.0)
-            .show(ctx, |ui| {
-                dialog_theme::apply(ui);
-                Self::workshop_server_row(ui, &mut dialog.controller, &mut start_server);
-                ui.separator();
-                ui.columns(2, |columns| {
-                    Self::workshop_input_column(
-                        &mut columns[0],
-                        &mut dialog,
-                        &mut add_photos,
-                        &mut photo_picker_viewport,
-                        &mut remove_photo,
-                        &mut generate,
-                        &mut cancel_generation,
-                    );
-                    Self::workshop_result_column(
-                        &mut columns[1],
-                        &mut dialog,
-                        &categories,
-                        &mut assign_texture,
-                        &mut add_to_catalog,
-                    );
-                });
-                if let Some(error) = dialog.controller.error.clone() {
-                    ui.separator();
-                    ui.colored_label(Color32::from_rgb(180, 40, 40), error);
-                } else if !dialog.controller.status.is_empty() {
-                    ui.separator();
-                    ui.label(&dialog.controller.status);
-                }
-            });
-        dialog.open = open;
-
-        if let Some(index) = remove_photo {
-            dialog.controller.remove_photo(index);
-            dialog.photo_textures.clear();
-        }
-        if add_photos {
-            if let Some(viewport) = photo_picker_viewport {
-                ctx.send_viewport_cmd_to(
-                    viewport,
-                    egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal),
-                );
-                self.begin_workshop_photo_picker(&mut dialog, viewport);
-            }
-        }
         if let Some(paths) = picked_photos {
             if let Some(viewport) = dialog.photo_picker_viewport.take() {
                 ctx.send_viewport_cmd_to(
@@ -15594,536 +18134,178 @@ impl SweetHome3dApp {
                 );
             }
             dialog.photo_picker = None;
-            if let Some(parent) = paths.first().and_then(|path| path.parent()) {
-                self.last_content_directory = Some(parent.to_owned());
-            }
-            for path in paths {
-                if let Err(error) = dialog.controller.add_photo_path(&path) {
-                    dialog.controller.error = Some(error.to_string());
-                }
-            }
-            dialog.photo_textures.clear();
-        }
-        if start_server {
-            if !dialog.controller.models_installed() {
-                if Self::confirm_workshop_model_download(&dialog.controller) {
-                    dialog.controller.install_models();
-                }
-            } else if let Err(error) = dialog.controller.start_server() {
-                dialog.controller.error = Some(error.to_string());
-            }
-        }
-        if generate && let Err(error) = dialog.controller.start_generation() {
-            dialog.controller.error = Some(error.to_string());
-        }
-        if cancel_generation {
-            dialog.controller.cancel_generation();
-        }
-        if let Some(material) = assign_texture {
-            let chooser = rfd::FileDialog::new()
-                .set_title("Choose a texture image")
-                .add_filter(
-                    "Image",
-                    &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"],
-                );
-            if let Some(path) = chooser.pick_file()
-                && let Err(error) = dialog.controller.set_material_texture_path(material, &path)
-            {
-                dialog.controller.error = Some(error.to_string());
-            }
+            self.add_workshop_photos(&mut dialog, paths);
         }
 
-        self.refresh_workshop_textures(ctx, &mut dialog);
+        let categories = self
+            .catalog
+            .categories
+            .iter()
+            .map(|category| category.name.clone())
+            .collect::<Vec<_>>();
+        let actions = dialog.window.show(ctx, &mut dialog.controller, &categories);
+        for action in actions {
+            self.run_workshop_action(ctx, &mut dialog, action);
+        }
         self.furniture_workshop = Some(dialog);
+    }
 
-        if add_to_catalog {
-            self.finish_furniture_workshop();
+    fn add_workshop_photos(&mut self, dialog: &mut FurnitureWorkshopDialog, paths: Vec<PathBuf>) {
+        if let Some(parent) = paths.first().and_then(|path| path.parent()) {
+            self.last_content_directory = Some(parent.to_owned());
+        }
+        for path in paths {
+            if let Err(error) = dialog.controller.add_photo_path(&path) {
+                dialog
+                    .controller
+                    .report_error(format!("Couldn't add {}: {error}", path.display()));
+            }
         }
     }
 
-    /// Uploads the preview and photo thumbnails that changed this frame.
-    fn refresh_workshop_textures(
+    fn run_workshop_action(
         &mut self,
         ctx: &egui::Context,
         dialog: &mut FurnitureWorkshopDialog,
+        action: WorkshopAction,
     ) {
-        if dialog.controller.preview_is_stale() || dialog.preview_texture.is_none() {
-            let preview = dialog.controller.refresh_preview().cloned();
-            if let Some(image) = preview {
-                update_import_preview_texture(
-                    ctx,
-                    "furniture_workshop_preview",
-                    &mut dialog.preview_texture,
-                    &image,
+        match action {
+            WorkshopAction::PickPhotos(viewport) => {
+                ctx.send_viewport_cmd_to(
+                    viewport,
+                    egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal),
                 );
+                self.begin_workshop_photo_picker(dialog, viewport);
             }
+            WorkshopAction::AddPhotoPaths(paths) => self.add_workshop_photos(dialog, paths),
+            WorkshopAction::InstallModels => {
+                if Self::confirm_workshop_model_download(&dialog.controller) {
+                    dialog.controller.install_models();
+                }
+            }
+            WorkshopAction::StartServer => {
+                if !dialog.controller.models_installed() {
+                    if Self::confirm_workshop_model_download(&dialog.controller) {
+                        dialog.controller.install_models();
+                    }
+                } else if let Err(error) = dialog.controller.start_server() {
+                    dialog
+                        .controller
+                        .report_error(format!("Couldn't start the model server: {error}"));
+                }
+            }
+            WorkshopAction::StopServer => dialog.controller.stop_server(),
+            WorkshopAction::Generate => {
+                if let Err(error) = dialog.controller.start_generation() {
+                    dialog.controller.report_error(error.to_string());
+                }
+            }
+            WorkshopAction::Cancel => dialog.controller.cancel_generation(),
+            WorkshopAction::AddToFurniture => {
+                let id = format!("furniture-{}", self.next_id);
+                self.next_id += 1;
+                let catalog_index = self.next_catalog_index();
+                if let Err(error) = dialog.controller.start_export(id, catalog_index) {
+                    dialog
+                        .controller
+                        .report_error(format!("Couldn't add the piece to furniture: {error}"));
+                }
+            }
+            WorkshopAction::PickTexture(material) => {
+                if let Some(path) = self.choose_workshop_texture_path()
+                    && let Err(error) = dialog.controller.set_material_texture_path(material, &path)
+                {
+                    dialog
+                        .controller
+                        .report_error(format!("Couldn't use that texture: {error}"));
+                }
+            }
+            WorkshopAction::ShowInFolder(path) => {
+                if let Err(error) = Self::reveal_in_file_manager(&path) {
+                    dialog
+                        .controller
+                        .report_error(format!("Couldn't open the folder: {error}"));
+                }
+            }
+            WorkshopAction::SaveGlb => self.save_workshop_glb(dialog),
         }
-        let photo_count = dialog.controller.photos().len();
-        if dialog.photo_textures.len() == photo_count {
+    }
+
+    fn choose_workshop_texture_path(&mut self) -> Option<PathBuf> {
+        let mut chooser = dialog_theme::owned_file_dialog()
+            .set_title("Choose a texture image")
+            .add_filter(
+                "Image",
+                &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"],
+            );
+        if let Some(directory) = self
+            .last_texture_directory
+            .as_ref()
+            .or(self.last_content_directory.as_ref())
+        {
+            chooser = chooser.set_directory(directory);
+        }
+        let path = chooser.pick_file()?;
+        if let Some(directory) = path.parent() {
+            self.last_texture_directory = Some(directory.to_owned());
+        }
+        Some(path)
+    }
+
+    fn save_workshop_glb(&mut self, dialog: &mut FurnitureWorkshopDialog) {
+        let glb = dialog.controller.original_glb();
+        if glb.is_empty() {
             return;
         }
-        dialog.photo_textures = dialog
-            .controller
-            .photos()
-            .iter()
-            .enumerate()
-            .map(|(index, photo)| {
-                // Thumbnails stay small: the originals can be many megapixels.
-                let decoded = image::load_from_memory(&photo.bytes).ok()?;
-                let thumbnail = decoded.thumbnail(128, 128).to_rgba8();
-                let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                    [thumbnail.width() as usize, thumbnail.height() as usize],
-                    thumbnail.as_raw(),
-                );
-                Some(ctx.load_texture(
-                    format!("workshop-photo-{index}"),
-                    color_image,
-                    egui::TextureOptions::LINEAR,
-                ))
-            })
-            .collect();
-    }
-
-    fn workshop_server_row(
-        ui: &mut egui::Ui,
-        controller: &mut FurnitureWorkshopController,
-        start_server: &mut bool,
-    ) {
-        let state = controller.server_state();
-        let busy = state.as_ref().is_some_and(ServerState::is_busy);
-        let running = state.as_ref().is_some_and(ServerState::is_ready);
-        let installation_state = controller.installation_state();
-        let installing = installation_state.is_some();
-        ui.horizontal(|ui| {
-            let can_start = !busy && !running && !installing;
-            if ui
-                .add_enabled(can_start, egui::Button::new("Start"))
-                .on_hover_text("Load the local model and start the inference server")
-                .clicked()
-            {
-                *start_server = true;
-            }
-            if busy || installing {
-                ui.spinner();
-            }
-            if let Some(installation_state) = &installation_state {
-                ui.label(
-                    RichText::new(installation_state.message())
-                        .small()
-                        .color(Color32::from_gray(90)),
-                );
-            } else if let Some(state) = &state {
-                let color = if state.is_ready() {
-                    Color32::from_rgb(20, 120, 40)
-                } else if state.is_busy() {
-                    Color32::from_gray(110)
-                } else {
-                    Color32::from_rgb(180, 40, 40)
-                };
-                let message = controller
-                    .server_status_message()
-                    .unwrap_or_else(|| state.message());
-                ui.label(RichText::new(message).small().color(color));
-            }
-        });
-        if let Some(progress) = controller.installation_progress() {
-            ui.add(egui::ProgressBar::new(progress).show_percentage());
+        let name = dialog.controller.name.trim();
+        let file_name = format!("{}.glb", if name.is_empty() { "furniture" } else { name });
+        let mut chooser = dialog_theme::owned_file_dialog()
+            .set_title("Save the generated GLB")
+            .set_file_name(file_name)
+            .add_filter("glTF binary", &["glb"]);
+        if let Some(directory) = self.last_content_directory.as_ref() {
+            chooser = chooser.set_directory(directory);
         }
-        if state.is_some() {
-            let log = controller.server_log();
-            if !log.is_empty() {
-                egui::CollapsingHeader::new("Server output")
-                    .id_salt("workshop_server_log")
-                    .default_open(busy)
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("workshop_server_log_scroll")
-                            .max_height(120.0)
-                            .stick_to_bottom(true)
-                            .show(ui, |ui| {
-                                for line in log.iter().rev().take(40).rev() {
-                                    ui.label(RichText::new(line).small().monospace());
-                                }
-                            });
-                    });
-            }
-        }
-
-        ui.label(
-            RichText::new(controller.backend.license_note())
-                .small()
-                .color(Color32::from_gray(110)),
-        );
-    }
-
-    fn workshop_input_column(
-        ui: &mut egui::Ui,
-        dialog: &mut FurnitureWorkshopDialog,
-        add_photos: &mut bool,
-        photo_picker_viewport: &mut Option<egui::ViewportId>,
-        remove_photo: &mut Option<usize>,
-        generate: &mut bool,
-        cancel_generation: &mut bool,
-    ) {
-        let generating = dialog.controller.is_generating();
-        ui.label(RichText::new("Photos").strong());
-        ui.label(
-            RichText::new(
-                "Choose one image. Each generation creates one separate furniture asset.",
-            )
-            .small()
-            .color(Color32::from_gray(110)),
-        );
-        egui::ScrollArea::vertical()
-            .id_salt("workshop_photos")
-            .max_height(170.0)
-            .show(ui, |ui| {
-                for index in 0..dialog.controller.photos().len() {
-                    let name = dialog.controller.photos()[index].name.clone();
-                    ui.horizontal(|ui| {
-                        if let Some(Some(texture)) = dialog.photo_textures.get(index) {
-                            ui.add(egui::Image::new((texture.id(), Vec2::splat(56.0))));
-                        }
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(&name).strong());
-                            if ui.small_button("Remove").clicked() {
-                                *remove_photo = Some(index);
-                            }
-                        });
-                    });
-                }
-            });
-        if ui
-            .add_enabled(
-                dialog.controller.photos().len() < furniture_workshop::MAX_PHOTOS,
-                egui::Button::new("Add photos…"),
-            )
-            .clicked()
-        {
-            *add_photos = true;
-            *photo_picker_viewport = Some(ui.ctx().viewport_id());
-        }
-
-        ui.add_space(8.0);
-        ui.label(RichText::new("Generation").strong());
-        let request = &mut dialog.controller.request;
-        egui::Grid::new("workshop_settings")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Detail:");
-                egui::ComboBox::from_id_salt("workshop_quality")
-                    .selected_text(request.quality.label())
-                    .show_ui(ui, |ui| {
-                        for (quality, hint) in furniture_workshop::quality_options() {
-                            ui.selectable_value(&mut request.quality, quality, quality.label())
-                                .on_hover_text(hint);
-                        }
-                    });
-                ui.end_row();
-
-                ui.label("Geometry steps:");
-                ui.add(egui::DragValue::new(&mut request.geometry_steps).range(1..=50));
-                ui.end_row();
-
-                ui.label("Material steps:");
-                ui.add(egui::DragValue::new(&mut request.texture_steps).range(1..=50));
-                ui.end_row();
-
-                ui.label("Guidance:")
-                    .on_hover_text("How closely the model follows the photo");
-                ui.add(
-                    egui::DragValue::new(&mut request.guidance)
-                        .speed(0.1)
-                        .range(0.1..=20.0),
-                );
-                ui.end_row();
-
-                ui.label("Texture size:");
-                egui::ComboBox::from_id_salt("workshop_texture_size")
-                    .selected_text(format!("{} px", request.texture_size))
-                    .show_ui(ui, |ui| {
-                        for size in [512_u32, 1024, 2048, 4096] {
-                            ui.selectable_value(
-                                &mut request.texture_size,
-                                size,
-                                format!("{size} px"),
-                            );
-                        }
-                    });
-                ui.end_row();
-
-                ui.label("Triangle budget:");
-                ui.add(
-                    egui::DragValue::new(&mut request.face_budget)
-                        .speed(1000.0)
-                        .range(1_000..=1_000_000),
-                );
-                ui.end_row();
-            });
-        ui.checkbox(
-            &mut request.remove_background,
-            "Remove the photo background",
-        );
-
-        let mut fixed_seed = request.seed.is_some();
-        ui.horizontal(|ui| {
-            if ui.checkbox(&mut fixed_seed, "Fixed seed").changed() {
-                request.seed = fixed_seed.then_some(1234);
-            }
-            if let Some(seed) = request.seed.as_mut() {
-                ui.add(egui::DragValue::new(seed).range(0..=u64::from(u32::MAX)));
-            }
-        });
-
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let can_generate = !generating && !dialog.controller.photos().is_empty();
-            if ui
-                .add_enabled(can_generate, egui::Button::new("Generate model"))
-                .clicked()
-            {
-                *generate = true;
-            }
-            if ui
-                .add_enabled(generating, egui::Button::new("Cancel"))
-                .clicked()
-            {
-                *cancel_generation = true;
-            }
-        });
-        if generating {
-            let progress = dialog.controller.progress().cloned().unwrap_or_default();
-            let bar = progress.fraction().map_or_else(
-                || egui::ProgressBar::new(0.0).animate(true),
-                egui::ProgressBar::new,
-            );
-            ui.add(bar.text(progress.message()));
-            if let Some(elapsed) = dialog.controller.elapsed() {
-                ui.label(
-                    RichText::new(format!("{} s elapsed", elapsed.as_secs()))
-                        .small()
-                        .color(Color32::from_gray(110)),
-                );
-            }
-        }
-    }
-
-    fn workshop_result_column(
-        ui: &mut egui::Ui,
-        dialog: &mut FurnitureWorkshopDialog,
-        categories: &[String],
-        assign_texture: &mut Option<usize>,
-        add_to_catalog: &mut bool,
-    ) {
-        let preview = show_import_preview(ui, dialog.preview_texture.as_ref(), Vec2::splat(240.0));
-        if preview.dragged() {
-            let delta = preview.drag_delta();
-            dialog.controller.orbit(delta.x * 0.01, -delta.y * 0.01);
-        }
-        if preview.hovered() {
-            let scroll = ui.ctx().input(|input| input.smooth_scroll_delta.y);
-            if scroll.abs() > f32::EPSILON {
-                dialog.controller.zoom(1.0 + scroll * 0.002);
-            }
-        }
-
-        if let Some(summary) = dialog.controller.summary() {
-            ui.label(
-                RichText::new(format!(
-                    "{} triangles · {} material(s) · {} texture(s) · {} s",
-                    summary.triangles,
-                    summary.materials,
-                    summary.textures,
-                    summary.elapsed.as_secs()
-                ))
-                .small(),
-            );
-            for note in &summary.notes {
-                ui.label(
-                    RichText::new(note)
-                        .small()
-                        .color(Color32::from_rgb(150, 110, 20)),
-                );
-            }
-        } else {
-            ui.label(
-                RichText::new("Generate a model to edit its size and materials.")
-                    .small()
-                    .color(Color32::from_gray(110)),
-            );
+        let Some(path) = chooser.save_file() else {
             return;
+        };
+        match std::fs::write(&path, glb) {
+            Ok(()) => {
+                self.status = format!("Saved {}", path.display());
+                if let Some(directory) = path.parent() {
+                    self.last_content_directory = Some(directory.to_owned());
+                }
+            }
+            Err(error) => dialog
+                .controller
+                .report_error(format!("Couldn't save {}: {error}", path.display())),
         }
+    }
 
-        ui.separator();
-        ui.label(RichText::new("Size").strong());
-        let mut dimensions = dialog.controller.dimensions;
-        egui::Grid::new("workshop_dimensions")
-            .num_columns(4)
-            .show(ui, |ui| {
-                ui.label("Width:");
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut dimensions.width)
-                            .speed(0.5)
-                            .suffix(" cm"),
-                    )
-                    .changed()
-                {
-                    dialog.controller.set_width(dimensions.width);
-                }
-                ui.label("Depth:");
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut dimensions.depth)
-                            .speed(0.5)
-                            .suffix(" cm"),
-                    )
-                    .changed()
-                {
-                    dialog.controller.set_depth(dimensions.depth);
-                }
-                ui.end_row();
-
-                ui.label("Height:");
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut dimensions.height)
-                            .speed(0.5)
-                            .suffix(" cm"),
-                    )
-                    .changed()
-                {
-                    dialog.controller.set_height(dimensions.height);
-                }
-                ui.checkbox(&mut dialog.controller.proportional, "Keep proportions");
-                if ui.button("Reset").clicked() {
-                    dialog.controller.reset_dimensions();
-                }
-                ui.end_row();
-            });
-
-        ui.separator();
-        ui.label(RichText::new("Materials").strong());
-        let material_count = dialog.controller.materials().len();
-        if material_count == 0 {
-            ui.label(RichText::new("This model has no editable materials.").small());
-        } else {
-            let selected = dialog.controller.selected_material.min(material_count - 1);
-            dialog.controller.selected_material = selected;
-            let selected_name = dialog.controller.materials()[selected].name.clone();
-            egui::ComboBox::from_id_salt("workshop_material")
-                .selected_text(selected_name)
-                .show_ui(ui, |ui| {
-                    for index in 0..material_count {
-                        let name = dialog.controller.materials()[index].name.clone();
-                        ui.selectable_value(&mut dialog.controller.selected_material, index, name);
-                    }
-                });
-
-            let material = dialog.controller.materials()[selected].clone();
-            let mut color = {
-                let base = material.base_color();
-                [base[0], base[1], base[2]]
-            };
-            let mut metallic = material.metallic;
-            let mut roughness = material.roughness;
-            let mut opacity = material.opacity;
-
-            egui::Grid::new("workshop_material_grid")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    ui.label("Colour:");
-                    if ui.color_edit_button_rgb(&mut color).changed() {
-                        dialog
-                            .controller
-                            .edit_material(selected, |material| material.set_base_color(color));
-                    }
-                    ui.end_row();
-
-                    ui.label("Metallic:");
-                    if ui
-                        .add(egui::Slider::new(&mut metallic, 0.0..=1.0))
-                        .changed()
-                    {
-                        dialog.controller.edit_material(selected, |material| {
-                            material.set_physical(metallic, roughness);
-                        });
-                    }
-                    ui.end_row();
-
-                    ui.label("Roughness:");
-                    if ui
-                        .add(egui::Slider::new(&mut roughness, 0.0..=1.0))
-                        .changed()
-                    {
-                        dialog.controller.edit_material(selected, |material| {
-                            material.set_physical(metallic, roughness);
-                        });
-                    }
-                    ui.end_row();
-
-                    ui.label("Opacity:");
-                    if ui.add(egui::Slider::new(&mut opacity, 0.0..=1.0)).changed() {
-                        dialog.controller.edit_material(selected, |material| {
-                            material.opacity = opacity;
-                        });
-                    }
-                    ui.end_row();
-                });
-
-            ui.horizontal(|ui| {
-                ui.label(if material.diffuse_texture.is_some() {
-                    "Texture: assigned"
-                } else {
-                    "Texture: none"
-                });
-                if ui.button("Replace…").clicked() {
-                    *assign_texture = Some(selected);
-                }
-                if ui
-                    .add_enabled(
-                        material.diffuse_texture.is_some(),
-                        egui::Button::new("Clear"),
-                    )
-                    .clicked()
-                {
-                    dialog.controller.clear_material_texture(selected);
-                }
-            });
-        }
-
-        ui.separator();
-        egui::Grid::new("workshop_catalog")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Name:");
-                ui.text_edit_singleline(&mut dialog.controller.name);
-                ui.end_row();
-                ui.label("Creator:");
-                ui.text_edit_singleline(&mut dialog.controller.creator);
-                ui.end_row();
-                ui.label("Category:");
-                egui::ComboBox::from_id_salt("workshop_category")
-                    .selected_text(dialog.controller.category.clone())
-                    .show_ui(ui, |ui| {
-                        for category in categories {
-                            ui.selectable_value(
-                                &mut dialog.controller.category,
-                                category.clone(),
-                                category,
-                            );
-                        }
-                    });
-                ui.end_row();
-            });
-        if ui
-            .add_enabled(
-                dialog.controller.can_add_to_catalog(),
-                egui::Button::new("Add to catalog"),
-            )
-            .clicked()
+    /// Opens the system file manager with `path` selected.
+    fn reveal_in_file_manager(path: &Path) -> std::io::Result<()> {
+        #[cfg(target_os = "windows")]
         {
-            *add_to_catalog = true;
+            use std::os::windows::process::CommandExt;
+            std::process::Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", path.display()))
+                .spawn()
+                .map(drop)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg("-R")
+                .arg(path)
+                .spawn()
+                .map(drop)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(path.parent().unwrap_or(path))
+                .spawn()
+                .map(drop)
         }
     }
 
@@ -16149,152 +18331,196 @@ impl SweetHome3dApp {
         let mut finish = false;
         let mut large_choice = None;
         let mut preview_dirty = dialog.preview_texture.is_none();
-        dialog_theme::modal(egui::Id::new("texture_import_dialog")).java_style().show(ctx, |ui| {
-            dialog_theme::apply(ui);
-            ui.set_width(500.0);
-            if dialog_theme::title_bar(ui, &dialog.strings.title) {
-                cancel = true;
-            }
-            match dialog.controller.step() {
-                TextureImportStep::Image => {
-                    ui.label(&dialog.strings.choice_instruction);
-                    show_import_preview(ui, dialog.preview_texture.as_ref(), Vec2::splat(240.0));
-                    ui.horizontal(|ui| {
-                        let label = if dialog.controller.preview().is_some() {
-                            &dialog.strings.change
-                        } else {
-                            &dialog.strings.choose
-                        };
-                        if ui.button(label).clicked() {
-                            choose_image = true;
-                        }
-                        if ui.button(&dialog.strings.find).clicked() {
-                            ctx.open_url(egui::OpenUrl::new_tab(dialog.strings.find_url.clone()));
-                        }
-                    });
+        dialog_theme::modal(egui::Id::new("texture_import_dialog"))
+            .java_style()
+            .show(ctx, |ui| {
+                dialog_theme::apply(ui);
+                ui.set_width(500.0);
+                if dialog_theme::title_bar(ui, &dialog.strings.title) {
+                    cancel = true;
                 }
-                TextureImportStep::Attributes => {
-                    ui.label(&dialog.strings.attributes_instruction);
-                    ui.horizontal(|ui| {
+                match dialog.controller.step() {
+                    TextureImportStep::Image => {
+                        ui.label(&dialog.strings.choice_instruction);
                         show_import_preview(
                             ui,
                             dialog.preview_texture.as_ref(),
-                            Vec2::splat(220.0),
+                            Vec2::splat(240.0),
                         );
-                        egui::Grid::new("import_texture_attributes")
-                            .num_columns(2)
-                            .spacing(Vec2::new(8.0, 5.0))
-                            .show(ui, |ui| {
-                                ui.label(&dialog.strings.name);
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut dialog.controller.name)
-                                        .desired_width(190.0),
-                                );
-                                ui.end_row();
-                                ui.label(&dialog.strings.category);
-                                ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            let label = if dialog.controller.preview().is_some() {
+                                &dialog.strings.change
+                            } else {
+                                &dialog.strings.choose
+                            };
+                            if ui.button(label).clicked() {
+                                choose_image = true;
+                            }
+                            if ui.button(&dialog.strings.find).clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab(
+                                    dialog.strings.find_url.clone(),
+                                ));
+                            }
+                        });
+                    }
+                    TextureImportStep::Attributes => {
+                        ui.label(&dialog.strings.attributes_instruction);
+                        ui.horizontal(|ui| {
+                            show_import_preview(
+                                ui,
+                                dialog.preview_texture.as_ref(),
+                                Vec2::splat(220.0),
+                            );
+                            egui::Grid::new("import_texture_attributes")
+                                .num_columns(2)
+                                .spacing(Vec2::new(8.0, 5.0))
+                                .show(ui, |ui| {
+                                    ui.label(&dialog.strings.name);
                                     ui.add(
-                                        egui::TextEdit::singleline(&mut dialog.controller.category)
+                                        egui::TextEdit::singleline(&mut dialog.controller.name)
                                             .desired_width(190.0),
                                     );
-                                    egui::ComboBox::from_id_salt("import_texture_category")
-                                        .selected_text("Choose category")
-                                        .show_ui(ui, |ui| {
-                                            for category in &categories {
-                                                if ui.selectable_label(false, category).clicked() {
-                                                    dialog.controller.category.clone_from(category);
+                                    ui.end_row();
+                                    ui.label(&dialog.strings.category);
+                                    ui.vertical(|ui| {
+                                        ui.add(
+                                            egui::TextEdit::singleline(
+                                                &mut dialog.controller.category,
+                                            )
+                                            .desired_width(190.0),
+                                        );
+                                        egui::ComboBox::from_id_salt("import_texture_category")
+                                            .selected_text("Choose category")
+                                            .show_ui(ui, |ui| {
+                                                for category in &categories {
+                                                    if ui
+                                                        .selectable_label(false, category)
+                                                        .clicked()
+                                                    {
+                                                        dialog
+                                                            .controller
+                                                            .category
+                                                            .clone_from(category);
+                                                    }
                                                 }
-                                            }
-                                        });
+                                            });
+                                    });
+                                    ui.end_row();
+                                    ui.label(&dialog.strings.creator);
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut dialog.controller.creator)
+                                            .desired_width(190.0),
+                                    );
+                                    ui.end_row();
+                                    let mut width =
+                                        lengths.centimeter_to_unit(dialog.controller.width);
+                                    ui.label(dialog.strings.width.replace("%s", &unit));
+                                    if dialog_theme::spinner_decimals(
+                                        ui,
+                                        100.0,
+                                        &mut width,
+                                        lengths.centimeter_to_unit(lengths.minimum_length_cm())
+                                            ..=lengths
+                                                .centimeter_to_unit(lengths.maximum_length_cm()),
+                                        lengths.length_step(),
+                                        Some(lengths.length_max_decimals()),
+                                    )
+                                    .changed()
+                                    {
+                                        dialog
+                                            .controller
+                                            .set_width(lengths.unit_to_centimeter(width));
+                                    }
+                                    ui.end_row();
+                                    let mut height =
+                                        lengths.centimeter_to_unit(dialog.controller.height);
+                                    ui.label(dialog.strings.height.replace("%s", &unit));
+                                    if dialog_theme::spinner_decimals(
+                                        ui,
+                                        100.0,
+                                        &mut height,
+                                        lengths.centimeter_to_unit(lengths.minimum_length_cm())
+                                            ..=lengths
+                                                .centimeter_to_unit(lengths.maximum_length_cm()),
+                                        lengths.length_step(),
+                                        Some(lengths.length_max_decimals()),
+                                    )
+                                    .changed()
+                                    {
+                                        dialog
+                                            .controller
+                                            .set_height(lengths.unit_to_centimeter(height));
+                                    }
+                                    ui.end_row();
                                 });
-                                ui.end_row();
-                                ui.label(&dialog.strings.creator);
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut dialog.controller.creator)
-                                        .desired_width(190.0),
-                                );
-                                ui.end_row();
-                                let mut width = lengths.centimeter_to_unit(dialog.controller.width);
-                                ui.label(dialog.strings.width.replace("%s", &unit));
-                                if dialog_theme::spinner_decimals(ui, 100.0, &mut width,
-                                    lengths.centimeter_to_unit(lengths.minimum_length_cm())..=lengths.centimeter_to_unit(lengths.maximum_length_cm()),
-                                    lengths.length_step(), Some(lengths.length_max_decimals())).changed() {
-                                    dialog.controller.set_width(lengths.unit_to_centimeter(width));
-                                }
-                                ui.end_row();
-                                let mut height = lengths.centimeter_to_unit(dialog.controller.height);
-                                ui.label(dialog.strings.height.replace("%s", &unit));
-                                if dialog_theme::spinner_decimals(ui, 100.0, &mut height,
-                                    lengths.centimeter_to_unit(lengths.minimum_length_cm())..=lengths.centimeter_to_unit(lengths.maximum_length_cm()),
-                                    lengths.length_step(), Some(lengths.length_max_decimals())).changed() {
-                                    dialog.controller.set_height(lengths.unit_to_centimeter(height));
-                                }
-                                ui.end_row();
-                            });
+                        });
+                    }
+                }
+                if let Some(prompt) = dialog.large_image_prompt {
+                    ui.separator();
+                    ui.colored_label(
+                        Color32::DARK_RED,
+                        format!(
+                            "The selected image is {}×{} pixels. Reduce it to {}×{}?",
+                            prompt.original.0,
+                            prompt.original.1,
+                            prompt.reduced.0,
+                            prompt.reduced.1
+                        ),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button(&dialog.strings.reduce).clicked() {
+                            large_choice = Some(LargeTextureChoice::Reduce);
+                        }
+                        if ui.button(&dialog.strings.keep_unchanged).clicked() {
+                            large_choice = Some(LargeTextureChoice::KeepUnchanged);
+                        }
+                        if dialog_theme::button_sized(ui, 70.0, &dialog.strings.cancel).clicked() {
+                            large_choice = Some(LargeTextureChoice::Cancel);
+                        }
                     });
                 }
-            }
-            if let Some(prompt) = dialog.large_image_prompt {
-                ui.separator();
-                ui.colored_label(
-                    Color32::DARK_RED,
-                    format!(
-                        "The selected image is {}×{} pixels. Reduce it to {}×{}?",
-                        prompt.original.0, prompt.original.1, prompt.reduced.0, prompt.reduced.1
-                    ),
-                );
-                ui.horizontal(|ui| {
-                    if ui.button(&dialog.strings.reduce).clicked() {
-                        large_choice = Some(LargeTextureChoice::Reduce);
-                    }
-                    if ui.button(&dialog.strings.keep_unchanged).clicked() {
-                        large_choice = Some(LargeTextureChoice::KeepUnchanged);
-                    }
-                    if dialog_theme::button_sized(ui, 70.0, &dialog.strings.cancel).clicked() {
-                        large_choice = Some(LargeTextureChoice::Cancel);
-                    }
-                });
-            }
-            if let Some(error) = dialog.controller.error.as_deref() {
-                ui.colored_label(Color32::DARK_RED, error);
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(
-                        dialog.controller.can_go_back(),
-                        egui::Button::new(&dialog.strings.back),
-                    )
-                    .clicked()
-                {
-                    dialog.controller.go_back();
+                if let Some(error) = dialog.controller.error.as_deref() {
+                    ui.colored_label(Color32::DARK_RED, error);
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if dialog_theme::button_sized(ui, 70.0, &dialog.strings.cancel).clicked() {
-                        cancel = true;
-                    }
-                    if dialog.controller.step() == TextureImportStep::Attributes {
-                        let can_finish = dialog.controller.can_go_next();
-                        let finish_clicked = ui
-                            .add_enabled_ui(can_finish, |ui| {
-                                dialog_theme::primary_button(ui, &dialog.strings.finish).clicked()
-                            })
-                            .inner;
-                        if finish_clicked {
-                            finish = true;
-                        }
-                    } else if ui
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
                         .add_enabled(
-                            dialog.controller.can_go_next(),
-                            egui::Button::new(&dialog.strings.next),
+                            dialog.controller.can_go_back(),
+                            egui::Button::new(&dialog.strings.back),
                         )
                         .clicked()
                     {
-                        dialog.controller.go_next();
+                        dialog.controller.go_back();
                     }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if dialog_theme::button_sized(ui, 70.0, &dialog.strings.cancel).clicked() {
+                            cancel = true;
+                        }
+                        if dialog.controller.step() == TextureImportStep::Attributes {
+                            let can_finish = dialog.controller.can_go_next();
+                            let finish_clicked = ui
+                                .add_enabled_ui(can_finish, |ui| {
+                                    dialog_theme::primary_button(ui, &dialog.strings.finish)
+                                        .clicked()
+                                })
+                                .inner;
+                            if finish_clicked {
+                                finish = true;
+                            }
+                        } else if ui
+                            .add_enabled(
+                                dialog.controller.can_go_next(),
+                                egui::Button::new(&dialog.strings.next),
+                            )
+                            .clicked()
+                        {
+                            dialog.controller.go_next();
+                        }
+                    });
                 });
             });
-        });
         cancel |= ctx.input(|input| input.key_pressed(egui::Key::Escape));
         if alt_key_pressed(ctx, egui::Key::G) && dialog.controller.can_go_back() {
             dialog.controller.go_back();
@@ -16379,8 +18605,10 @@ impl SweetHome3dApp {
             );
         }
         if finish {
-            if self.finish_texture_import_with_provenance(dialog.controller, dialog.asset_provenance)
-                && let Some(existing) = dialog.editing {
+            if self
+                .finish_texture_import_with_provenance(dialog.controller, dialog.asset_provenance)
+                && let Some(existing) = dialog.editing
+            {
                 self.delete_user_catalog_texture(&existing);
             }
         } else if !cancel {
@@ -16599,6 +18827,8 @@ impl SweetHome3dApp {
             || self.page_setup_dialog.is_some()
             || self.print_preview_dialog.is_some()
             || self.furniture_import_dialog.is_some()
+            || self.archive_model_choice.is_some()
+            || self.fab_library_conversion.is_some()
             || self.texture_import_dialog.is_some()
             || self.background_image_dialog.is_some()
             || self.observer_camera_dialog.is_some()
@@ -16641,34 +18871,16 @@ impl SweetHome3dApp {
             );
         }
         self.plan_pan_start = None;
+        self.plan_middle_gesture = None;
         if canceled_drag {
             self.invalidate_plan_display_cache();
         }
     }
 
     fn plan_view(&mut self, ui: &mut egui::Ui) {
+        let mut terrain_plan_input_captured = false;
         let pointer_moved = ui.input(|input| input.pointer.delta() != Vec2::ZERO);
         let level_tabs_input_blocked = self.plan_input_blocked(ui.ctx(), ui.layer_id());
-        if self.home.site.is_none()
-            && self.site_editor.is_none()
-            && !self
-                .home
-                .properties
-                .contains_key(sh3d_core::SITE_ADVISORY_DISMISSED)
-        {
-            ui.horizontal(|ui| {
-                ui.label("Define the land around your house");
-                if ui.button("Define Site...").clicked() {
-                    self.begin_site_editor();
-                }
-                if ui.button("Dismiss").clicked() {
-                    self.home
-                        .properties
-                        .insert(sh3d_core::SITE_ADVISORY_DISMISSED.into(), "true".into());
-                    self.home.modified = true;
-                }
-            });
-        }
         ui.add_enabled_ui(!level_tabs_input_blocked, |ui| self.show_level_tabs(ui));
         self.ensure_plan_background(ui.ctx());
         self.ensure_plan_assets(ui.ctx());
@@ -16702,6 +18914,45 @@ impl SweetHome3dApp {
         let viewport = Rect::from_min_max(rect.min, rect.max - Vec2::splat(scrollbar));
         let canvas = Rect::from_min_max(viewport.min + Vec2::new(ruler, ruler), viewport.max);
         self.last_plan_canvas_size = canvas.size();
+        let (middle_pressed, middle_down, middle_pointer, modifiers) = ui.input(|input| {
+            (
+                input.pointer.button_pressed(egui::PointerButton::Middle),
+                input.pointer.button_down(egui::PointerButton::Middle),
+                input.pointer.latest_pos(),
+                input.modifiers,
+            )
+        });
+        if !plan_pointer_input_blocked
+            && middle_pressed
+            && let Some(pointer) = middle_pointer
+            && canvas.contains(pointer)
+        {
+            self.plan_middle_gesture = Some(PlanMiddleGesture {
+                start_pointer: pointer,
+                start_offset: self.plan_view_offset_px,
+                start_angle: self.plan_rotation_radians,
+                rotating: modifiers.shift,
+            });
+            self.catalog_focused = false;
+            self.clipboard.set_focus(AppClipboardFocus::Plan);
+            response.request_focus();
+        }
+        if !middle_down {
+            self.plan_middle_gesture = None;
+        } else if let (Some(gesture), Some(pointer)) = (self.plan_middle_gesture, middle_pointer) {
+            let delta = pointer - gesture.start_pointer;
+            if gesture.rotating {
+                self.rotate_plan_view_to(
+                    gesture.start_angle + plan_rotation_drag_pixels(delta) * 0.01,
+                );
+            } else {
+                self.plan_view_offset_px = gesture.start_offset + delta;
+            }
+            if delta != Vec2::ZERO {
+                self.frame_profiler.note_activity("plan-drag");
+                ui.ctx().request_repaint();
+            }
+        }
         let wheel_pointer = if !plan_pointer_input_blocked && response.contains_pointer() {
             response
                 .hover_pos()
@@ -16728,6 +18979,10 @@ impl SweetHome3dApp {
         });
         if let Some(pointer) = wheel_pointer {
             for (unit, delta, modifiers) in wheel_events {
+                let pointer_model = self.current_plan_transform(canvas).map(|transform| {
+                    transform.screen_to_model(glam::Vec2::new(pointer.x, pointer.y))
+                });
+                let old_scale = self.last_plan_scale_base;
                 let _ = self.apply_plan_wheel_event(
                     unit,
                     delta,
@@ -16735,6 +18990,14 @@ impl SweetHome3dApp {
                     pointer - canvas.min,
                     canvas.size(),
                 );
+                if self.last_plan_scale_base != old_scale
+                    && (self.plan_rotation_radians != 0.0 || self.plan_view_offset_px != Vec2::ZERO)
+                    && let (Some(anchor), Some(transform)) =
+                        (pointer_model, self.current_plan_transform(canvas))
+                {
+                    let screen = transform.model_to_screen(anchor);
+                    self.plan_view_offset_px += pointer - Pos2::new(screen.x, screen.y);
+                }
             }
         }
         if self.pending_show_selection {
@@ -16790,6 +19053,7 @@ impl SweetHome3dApp {
         let mut active_transform = None;
         let mut active_hit_index = None;
         let mut active_overlay = None;
+        let mut in_progress_room_visible = false;
         let mut gesture_feedback = PlanGestureFeedback::default();
         if let Some((bounds_min, bounds_max)) = self.cached_home_plan_bounds() {
             let stored_scale = visual_property_f32(&self.home, "PlanScale")
@@ -16799,16 +19063,27 @@ impl SweetHome3dApp {
             self.last_plan_scale_base = base_scale.clamp(0.01, 10.0);
             let (transform, plan_bounds) =
                 plan_transform(&self.home, canvas, bounds_min, bounds_max, scale);
+            let transform = transform.with_view(
+                self.plan_rotation_radians,
+                glam::Vec2::new(canvas.center().x, canvas.center().y),
+                glam::Vec2::new(self.plan_view_offset_px.x, self.plan_view_offset_px.y),
+            );
             let viewport = PlanViewport::new(plan_bounds, scale);
             let grid_viewport = plan_grid_viewport(canvas, transform);
             let length_unit = self.plan_unit_system();
             let options = PlanDisplayOptions {
-                other_levels_opacity: Some(if self.shell.state().grid_visible { 0.2 } else { 0.1 }),
+                other_levels_opacity: Some(if self.shell.state().grid_visible {
+                    0.2
+                } else {
+                    0.1
+                }),
                 grid_visible: self.shell.state().grid_visible,
                 grid_decision_pixels_per_centimeter: Some(base_scale),
                 length_unit,
-                measurement_format: Some(PlanMeasurementFormat::for_unit_system(length_unit)),
+                measurement_format: Some(self.pdf_units().measurement_format()),
+                default_font_name: self.shell.state().default_font_name.clone(),
                 compass: CompassDisplay::from(&self.home.compass),
+                room_floor_colored_or_textured: self.shell.state().room_floor_colored_or_textured,
                 ..PlanDisplayOptions::default()
             };
             let mut display_options = options.clone();
@@ -16840,15 +19115,7 @@ impl SweetHome3dApp {
                     snapping.alignment_activated = false;
                 }
                 if let Some(raw) = raw {
-                    gesture_feedback = creation_feedback(
-                        &self.home,
-                        mode,
-                        &self.pending_plan_points_cm,
-                        raw,
-                        snapping,
-                        viewport,
-                        &self.plan_dialog_strings,
-                    );
+                    gesture_feedback = self.pending_plan_feedback(mode, raw, snapping, viewport);
                 }
             }
             let active_snap = self
@@ -16891,12 +19158,53 @@ impl SweetHome3dApp {
                 feedback
             };
             let overlay = self.cached_plan_overlay(&display_list, viewport, &interaction);
+            // Build the hit index while the base display cache is guaranteed
+            // to exist: the terrain and site handle painters below may commit
+            // an edit and invalidate the plan caches mid-frame.
+            active_hit_index = Some(self.cached_plan_hit_test_index(
+                &display_list,
+                viewport,
+                interaction.pointer_kind,
+            ));
+            let current_creation_point = (pointer_hover_pos.is_some()
+                || self.plan_edition_point_cm.is_some())
+            .then_some(gesture_feedback.resolved_point_cm);
+            let room_creation_preview = current_creation_point
+                .filter(|_| self.mode == PlanMode::Rooms)
+                .and_then(|current_point| {
+                    in_progress_room(&self.pending_plan_points_cm, current_point)
+                })
+                .map(|room| {
+                    PlanDisplayList::from_room_creation_feedback(
+                        &room,
+                        viewport,
+                        &display_options,
+                        interaction.selection_color,
+                    )
+                });
+            in_progress_room_visible = room_creation_preview.is_some();
             let plan_paint_started = Instant::now();
-            self.paint_display_list(&plan_painter, transform, &display_list, Some(&overlay));
+            self.paint_display_lists_with_selection(
+                &plan_painter,
+                transform,
+                &display_list,
+                room_creation_preview.as_ref(),
+                Some(&overlay),
+                true,
+            );
+            let pending_walls = self.pending_wall_preview(current_creation_point);
+            if !pending_walls.is_empty() {
+                let preview =
+                    PlanDisplayList::from_walls(&pending_walls, viewport, &display_options);
+                self.paint_display_list(&plan_painter, transform, &preview, None);
+            }
             self.paint_site_handles(ui, &plan_painter, transform);
+            terrain_plan_input_captured =
+                self.paint_terrain_plan_handles(ui, &plan_painter, transform);
             self.frame_profiler.current.plan_paint += plan_paint_started.elapsed();
             if !gesture_feedback.dimension_lines.is_empty() {
                 let feedback_options = PlanDisplayOptions {
+                    default_font_name: options.default_font_name.clone(),
                     other_levels_opacity: None,
                     grid_visible: false,
                     length_unit: options.length_unit,
@@ -16909,6 +19217,7 @@ impl SweetHome3dApp {
                     },
                     show_furniture_names: options.show_furniture_names,
                     room_floor_colored_or_textured: options.room_floor_colored_or_textured,
+                    wall_pattern: options.wall_pattern.clone(),
                 };
                 let feedback_display = PlanDisplayList::from_dimension_lines(
                     &gesture_feedback.dimension_lines,
@@ -16917,15 +19226,17 @@ impl SweetHome3dApp {
                 );
                 self.paint_display_list(&plan_painter, transform, &feedback_display, None);
             }
-            active_hit_index = Some(self.cached_plan_hit_test_index(
-                &display_list,
-                viewport,
-                interaction.pointer_kind,
-            ));
             active_overlay = Some(overlay);
             if self.shell.state().rulers_visible {
                 Self::paint_plan_rulers(&painter, rect, canvas, transform, base_scale, length_unit);
             }
+            let inspector_point = pointer_hover_pos
+                .filter(|pointer| canvas.contains(*pointer))
+                .map(|pointer| transform.screen_to_model(glam::Vec2::new(pointer.x, pointer.y)));
+            self.update_terrain_inspector_pointer(
+                inspector_point,
+                response.clicked_by(egui::PointerButton::Primary),
+            );
             active_transform = Some(transform);
         }
         if response.dragged_by(egui::PointerButton::Primary) {
@@ -16940,11 +19251,14 @@ impl SweetHome3dApp {
 
         if let Some(transform) = active_transform
             && !self.pending_plan_points_cm.is_empty()
-            && self.mode != PlanMode::Dimensions
+            // Walls in progress are painted as patterned walls above.
+            && !matches!(self.mode, PlanMode::Dimensions | PlanMode::Walls)
         {
             let feedback_painter = painter.with_clip_rect(canvas);
             let mut model_points = self.pending_plan_points_cm.clone();
-            if self.mode.creation_mode().is_some() && pointer_hover_pos.is_some() {
+            if self.mode.creation_mode().is_some()
+                && (pointer_hover_pos.is_some() || self.plan_edition_point_cm.is_some())
+            {
                 model_points.push(gesture_feedback.resolved_point_cm);
             }
             let points = model_points
@@ -16952,14 +19266,19 @@ impl SweetHome3dApp {
                 .map(|point| transform.model_to_screen(*point))
                 .map(|point| Pos2::new(point.x, point.y))
                 .collect::<Vec<_>>();
-            for pair in points.windows(2) {
-                feedback_painter.line_segment(
-                    [pair[0], pair[1]],
-                    Stroke::new(1.5, Color32::from_rgb(56, 117, 214)),
-                );
+            let point_fill = Color32::from_rgb(56, 117, 214);
+            if !in_progress_room_visible {
+                for pair in points.windows(2) {
+                    feedback_painter.line_segment([pair[0], pair[1]], Stroke::new(1.5, point_fill));
+                }
             }
             for point in points {
-                feedback_painter.circle_filled(point, 3.0, Color32::from_rgb(56, 117, 214));
+                feedback_painter.circle(
+                    point,
+                    6.0,
+                    point_fill,
+                    Stroke::new(1.0, Color32::from_rgb(31, 65, 119)),
+                );
             }
         }
         let handle_tooltip = self
@@ -17037,12 +19356,16 @@ impl SweetHome3dApp {
                     )
                 });
             let primary_pressed = !plan_pointer_input_blocked
-                && (response.is_pointer_button_down_on() || response.clicked_by(egui::PointerButton::Primary))
+                && !terrain_plan_input_captured
+                && (response.is_pointer_button_down_on()
+                    || response.clicked_by(egui::PointerButton::Primary))
                 && raw_primary_pressed;
             let primary_down = !plan_pointer_input_blocked
+                && !terrain_plan_input_captured
                 && response.is_pointer_button_down_on()
                 && raw_primary_down;
             let primary_released = !plan_pointer_input_blocked
+                && !terrain_plan_input_captured
                 && (response.clicked_by(egui::PointerButton::Primary)
                     || response.drag_stopped_by(egui::PointerButton::Primary));
             let pointer = if primary_pressed || primary_down || primary_released {
@@ -17088,25 +19411,28 @@ impl SweetHome3dApp {
                                 let old_selection = self.home.selected_item_ids().to_vec();
                                 if plan_selection_update_needed(index, model_point, &old_selection)
                                 {
-                                    self.home.set_selected_items(vec![source.id]);
+                                    self.home.set_selected_items(vec![source.id.clone()]);
                                     self.home.all_levels_selection = false;
                                 }
-                                let options = self.plan_snapping_options(transform, modifiers);
-                                match ActivePlanMoveDrag::begin(
-                                    &self.home,
-                                    model_point,
-                                    transform,
-                                    options,
-                                ) {
-                                    Ok(mut drag) => {
-                                        drag.set_old_selection(old_selection);
-                                        drag.set_duplication_requested(plan_duplication_activated(
-                                            modifiers,
-                                        ));
-                                        self.plan_move_drag = Some(drag);
-                                    }
-                                    Err(error) => {
-                                        self.status = format!("Couldn't move plan item: {error}");
+                                if !self.begin_terrain_object_drag(&source, model_point) {
+                                    let options = self.plan_snapping_options(transform, modifiers);
+                                    match ActivePlanMoveDrag::begin(
+                                        &self.home,
+                                        model_point,
+                                        transform,
+                                        options,
+                                    ) {
+                                        Ok(mut drag) => {
+                                            drag.set_old_selection(old_selection);
+                                            drag.set_duplication_requested(
+                                                plan_duplication_activated(modifiers),
+                                            );
+                                            self.plan_move_drag = Some(drag);
+                                        }
+                                        Err(error) => {
+                                            self.status =
+                                                format!("Couldn't move plan item: {error}");
+                                        }
                                     }
                                 }
                             }
@@ -17204,7 +19530,7 @@ impl SweetHome3dApp {
                             Ok(true) => {
                                 self.save_undo_level += 1;
                                 self.invalidate_plan_display_cache();
-                                self.invalidate_scene_assets();
+                                self.refresh_scene_assets();
                                 self.status = "Modify plan item".to_owned();
                             }
                             Ok(false) => self.invalidate_plan_display_cache(),
@@ -17227,7 +19553,7 @@ impl SweetHome3dApp {
                                 Ok((count, _)) if count > 0 => {
                                     self.save_undo_level += 1;
                                     self.invalidate_plan_display_cache();
-                                    self.invalidate_scene_assets();
+                                    self.refresh_scene_assets();
                                     self.status = if duplicated {
                                         "Duplicate selection"
                                     } else {
@@ -17297,11 +19623,13 @@ impl SweetHome3dApp {
                 cursor
             } else if let (Some(transform), Some(pointer)) = (active_transform, pointer_hover_pos)
                 && canvas.contains(pointer)
+                && !plan_pointer_input_blocked
+                && response.contains_pointer()
             {
                 let point = transform.screen_to_model(glam::Vec2::new(pointer.x, pointer.y));
                 active_hit_index
                     .as_ref()
-                    .map_or(egui::CursorIcon::Default, |index| {
+                    .map_or(PlanCursor::DEFAULT, |index| {
                         plan_hover_cursor(
                             active_handles,
                             index,
@@ -17310,9 +19638,9 @@ impl SweetHome3dApp {
                         )
                     })
             } else {
-                egui::CursorIcon::Default
+                PlanCursor::DEFAULT
             };
-            ui.output_mut(|output| output.cursor_icon = hover_cursor);
+            hover_cursor.apply(ui.ctx());
             if !plan_pointer_input_blocked && ui.input(|input| input.key_pressed(egui::Key::Escape))
             {
                 let mut canceled_drag = false;
@@ -17522,7 +19850,7 @@ impl SweetHome3dApp {
         {
             let point = transform.screen_to_model(glam::Vec2::new(pointer.x, pointer.y));
             let mut dialog = LabelDialogState::for_creation(point);
-            dialog.font_name.value = self.shell.portable_preferences().get("defaultFontName").map(str::to_owned);
+            dialog.font_name.value = self.shell.state().default_font_name.clone();
             self.label_dialog = Some(dialog);
         }
 
@@ -17541,7 +19869,11 @@ impl SweetHome3dApp {
             self.sync_action_states();
             let point = self.plan_context_point_cm.unwrap();
             let hits = active_hit_index.as_ref().map_or_else(Vec::new, |index| {
-                index.hits_at(point).into_iter().map(|source| source.id).collect()
+                index
+                    .hits_at(point)
+                    .into_iter()
+                    .map(|source| source.id)
+                    .collect()
             });
             self.prepare_plan_context_menu(point, hits);
         }
@@ -17557,18 +19889,29 @@ impl SweetHome3dApp {
                     .show(ui, |ui| self.render_plan_context_entries(ui, &entries));
             });
         }
+        if self.plan_middle_gesture.is_some() {
+            ui.output_mut(|output| output.cursor_icon = egui::CursorIcon::Grabbing);
+        }
     }
 
     fn prepare_plan_context_menu(&mut self, point: glam::Vec2, hits: Vec<ObjectId>) {
         let mut states = self.actions.clone();
         let margin = 4.0 / (self.last_plan_scale_base * JAVA_REFERENCE_RESOLUTION_SCALE).max(0.01);
-        states.set_enabled(ActionId::DELETE_ROOM_POINT,
+        states.set_enabled(
+            ActionId::DELETE_ROOM_POINT,
             states[ActionId::DELETE_ROOM_POINT].enabled
-                && PlanEditController::is_room_point_deletable_at(&self.home, point, margin));
-        states.set_enabled(ActionId::RECOMPUTE_ROOM_POINTS,
+                && PlanEditController::is_room_point_deletable_at(&self.home, point, margin),
+        );
+        states.set_enabled(
+            ActionId::RECOMPUTE_ROOM_POINTS,
             states[ActionId::RECOMPUTE_ROOM_POINTS].enabled
-                && PlanEditController::recomputed_room_points_at(&self.home, point).is_some());
-        self.plan_context_entries = Arc::new(plan_context_menu::entries(&self.menu_context(), &states, !hits.is_empty()));
+                && PlanEditController::recomputed_room_points_at(&self.home, point).is_some(),
+        );
+        self.plan_context_entries = Arc::new(plan_context_menu::entries(
+            &self.menu_context(),
+            &states,
+            !hits.is_empty(),
+        ));
         self.plan_context_hits = Arc::new(hits);
     }
 
@@ -17577,26 +19920,42 @@ impl SweetHome3dApp {
         for entry in entries {
             match entry {
                 MenuEntry::Action(action) => self.command_menu_item_with_popup(ui, action, true),
-                MenuEntry::Separator => { ui.separator(); }
+                MenuEntry::Separator => {
+                    ui.separator();
+                }
                 MenuEntry::Submenu(menu) => {
                     let select_object = menu.definition.id == "SELECT_OBJECT_MENU";
                     let menu_id = if select_object && ui.input(|input| input.modifiers.shift) {
                         "TOGGLE_SELECTION_MENU"
-                    } else { menu.definition.id };
-                    let label = self.plan_dialog_strings.text(HOME_PANE, &format!("{menu_id}.Name")).to_owned();
+                    } else {
+                        menu.definition.id
+                    };
+                    let label = self
+                        .plan_dialog_strings
+                        .text(HOME_PANE, &format!("{menu_id}.Name"))
+                        .to_owned();
                     ui.menu_button(label, |ui| {
                         if select_object {
                             let hits = Arc::clone(&self.plan_context_hits);
                             for id in hits.iter() {
-                                let label = plan_object_menu_label(&self.home, id, &self.plan_dialog_strings);
+                                let label = plan_object_menu_label(
+                                    &self.home,
+                                    id,
+                                    &self.plan_dialog_strings,
+                                );
                                 if ui.button(label).clicked() {
                                     let toggle = ui.input(|input| input.modifiers.shift);
                                     let result = if toggle {
-                                        PlanEditController::toggle_item_selection(&mut self.home, id.clone())
+                                        PlanEditController::toggle_item_selection(
+                                            &mut self.home,
+                                            id.clone(),
+                                        )
                                     } else {
                                         PlanEditController::select_item(&mut self.home, id.clone())
                                     };
-                                    if result.is_ok() { ui.close(); }
+                                    if result.is_ok() {
+                                        ui.close();
+                                    }
                                 }
                             }
                         } else {
@@ -17742,22 +20101,49 @@ impl SweetHome3dApp {
             Pos2::new(plan_rect.left(), canvas.top()),
             Pos2::new(canvas.left(), canvas.bottom()),
         );
-        let (horizontal_list, vertical_list) = ruler_display_lists(
-            canvas,
-            transform,
-            grid_decision_scale,
-            horizontal.height(),
-            unit,
-        );
+        let (horizontal_list, horizontal_reversed, vertical_list, vertical_reversed) =
+            if transform.rotation_radians == 0.0 || canvas.width() <= 0.0 || canvas.height() <= 0.0
+            {
+                let (horizontal, vertical) = ruler_display_lists(
+                    canvas,
+                    transform,
+                    grid_decision_scale,
+                    horizontal.height(),
+                    unit,
+                );
+                (horizontal, false, vertical, false)
+            } else {
+                let (horizontal, horizontal_reversed) = rotated_ruler_display_list(
+                    canvas,
+                    transform,
+                    horizontal.height(),
+                    unit,
+                    PlanRulerOrientation::Horizontal,
+                );
+                let (vertical, vertical_reversed) = rotated_ruler_display_list(
+                    canvas,
+                    transform,
+                    vertical.width(),
+                    unit,
+                    PlanRulerOrientation::Vertical,
+                );
+                (horizontal, horizontal_reversed, vertical, vertical_reversed)
+            };
         Self::paint_ruler_display_list(
             &painter.with_clip_rect(horizontal),
             horizontal.min,
             &horizontal_list,
+            PlanRulerOrientation::Horizontal,
+            horizontal_reversed,
+            canvas.width(),
         );
         Self::paint_ruler_display_list(
             &painter.with_clip_rect(vertical),
             vertical.min,
             &vertical_list,
+            PlanRulerOrientation::Vertical,
+            vertical_reversed,
+            canvas.height(),
         );
     }
 
@@ -17809,7 +20195,8 @@ impl SweetHome3dApp {
 
     fn ensure_scene_graph(&mut self) {
         if self.scene_graph_cache.as_ref().is_some_and(|cache| {
-            cache.scene_revision == self.scene_revision && cache.plan_revision == self.scene_plan_revision
+            cache.scene_revision == self.scene_revision
+                && cache.plan_revision == self.scene_plan_revision
         }) {
             return;
         }
@@ -17839,6 +20226,7 @@ impl SweetHome3dApp {
             scene_revision: request.scene_revision,
             plan_revision: request.plan_revision,
             scene_hash: scene.semantic_hash,
+            terrain_hash: request.terrain_hash,
             selection_hash: request.selection_hash,
             model_hash: request.model_hash,
             surface_texture_hash: request.surface_texture_hash,
@@ -17855,21 +20243,21 @@ impl SweetHome3dApp {
         } else {
             0xcbf2_9ce4_8422_2324_u64
         };
-        let mut selection_hash =
-            self.home
-                .selected_item_ids()
-                .iter()
-                .filter(|_| self.shell.state().editing_in_3d_view_enabled)
-                .fold(selection_seed, |mut hash, id| {
-                    for byte in (id.as_str().len() as u64)
-                        .to_le_bytes()
-                        .into_iter()
-                        .chain(id.as_str().bytes())
-                    {
-                        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-                    }
-                    hash
-                });
+        let mut selection_hash = self
+            .home
+            .selected_item_ids()
+            .iter()
+            .filter(|_| self.shell.state().editing_in_3d_view_enabled)
+            .fold(selection_seed, |mut hash, id| {
+                for byte in (id.as_str().len() as u64)
+                    .to_le_bytes()
+                    .into_iter()
+                    .chain(id.as_str().bytes())
+                {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                hash
+            });
         if self.shell.state().editing_in_3d_view_enabled {
             selection_hash = selection_hash
                 .wrapping_mul(0x0000_0100_0000_01b3)
@@ -17884,6 +20272,7 @@ impl SweetHome3dApp {
         RasterGeometryRequestKey {
             scene_revision: self.scene_revision,
             plan_revision: self.scene_plan_revision,
+            terrain_hash: presented_terrain_hash(&self.home),
             selection_hash,
             model_hash: self.furniture_models_hash,
             surface_texture_hash: self.surface_textures_hash,
@@ -17901,8 +20290,28 @@ impl SweetHome3dApp {
 
     /// Keep painting the last complete scene while a Geometry Update is built.
     fn ensure_raster_scene_async(&mut self, context: &egui::Context) -> Option<RasterGeometryKey> {
+        // A shape/material edit needs the new instances. Publishing the old
+        // instances under the new home first causes an unnecessary intermediate
+        // Geometry Update and can temporarily move furniture back.
+        if self.scene_assets_source_path.is_none()
+            && self.furniture_models.is_some()
+            && let Some(cache) = &self.raster_scene_cache
+        {
+            return Some(cache.key);
+        }
+        if self
+            .raster_scene_cache
+            .as_ref()
+            .is_some_and(|cache| cache.key.request_key() != self.raster_geometry_request_key())
+        {
+            self.try_update_furniture_state();
+        }
         let request = self.raster_geometry_request_key();
-        let unreal_hashes = [self.unreal_furniture_models_hash, self.unreal_surface_textures_hash, self.unreal_environment_3d_hash];
+        let unreal_hashes = [
+            self.unreal_furniture_models_hash,
+            self.unreal_surface_textures_hash,
+            self.unreal_environment_3d_hash,
+        ];
         if let Some(job) = &self.scene_geometry_job {
             match job.receiver.try_recv() {
                 Ok(result) => {
@@ -17913,24 +20322,38 @@ impl SweetHome3dApp {
                         self.raster_scene_cache = Some(result.raster);
                         self.unreal_raster_scene_cache = Some(result.unreal_raster);
                         self.scene_geometry_furniture = Some(SceneGeometryFurniture {
-                            home: result.home.into_home(), models: result.models, unreal_models: result.unreal_models,
+                            home: result.home.into_home(),
+                            models: result.models,
+                            unreal_models: result.unreal_models,
                         });
-                        #[cfg(test)] {
+                        #[cfg(test)]
+                        {
                             self.scene_graph_rebuild_count += 1;
                             self.raster_scene_rebuild_count += 1;
                         }
                     }
                 }
-                Err(TryRecvError::Empty) => {},
+                Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.scene_geometry_job = None;
                     self.status = "The scene geometry worker stopped".into();
                 }
             }
         }
-        let current = self.raster_scene_cache.as_ref().is_some_and(|cache| cache.key.request_key() == request)
-            && self.unreal_raster_scene_cache.as_ref().is_some_and(|cache|
-                [cache.key.model_hash, cache.key.surface_texture_hash, cache.key.environment_hash] == unreal_hashes);
+        let current = self
+            .raster_scene_cache
+            .as_ref()
+            .is_some_and(|cache| cache.key.request_key() == request)
+            && self
+                .unreal_raster_scene_cache
+                .as_ref()
+                .is_some_and(|cache| {
+                    [
+                        cache.key.model_hash,
+                        cache.key.surface_texture_hash,
+                        cache.key.environment_hash,
+                    ] == unreal_hashes
+                });
         if !current && self.scene_geometry_job.is_none() {
             let home = RasterHomeSnapshot::from_home(&self.home);
             let models = self.furniture_models.clone();
@@ -17943,34 +20366,94 @@ impl SweetHome3dApp {
             let hovered = self.three_d_hovered_item.clone();
             let repaint = context.clone();
             let (sender, receiver) = mpsc::channel();
-            match thread::Builder::new().name("sh3d-scene-geometry".into()).spawn(move || {
-                let home = home.into_home();
-                let scene = Arc::new(SceneGraph::from_home(&home));
-                let semantic_hash = scene.semantic_hash64();
-                let key = RasterGeometryKey {
-                    scene_revision: request.scene_revision, plan_revision: request.plan_revision,
-                    scene_hash: semantic_hash, selection_hash: request.selection_hash,
-                    model_hash: request.model_hash, surface_texture_hash: request.surface_texture_hash,
-                    environment_hash: request.environment_hash,
-                };
-                let raster = Arc::new(Self::build_raster_scene_snapshot(&home, &scene,
-                    models.as_deref(), surfaces.as_deref(), environment.as_deref(), editing, hovered.as_ref()));
-                let unreal_key = RasterGeometryKey { model_hash: unreal_hashes[0], surface_texture_hash: unreal_hashes[1], environment_hash: unreal_hashes[2], ..key };
-                let unreal_raster = if unreal_key == key { Arc::clone(&raster) } else {
-                    Arc::new(Self::build_raster_scene_snapshot(&home, &scene, unreal_models.as_deref(),
-                        unreal_surfaces.as_deref(), unreal_environment.as_deref(), editing, hovered.as_ref()))
-                };
-                let _ = sender.send(SceneGeometryResult {
-                    graph: SceneGraphCache { scene_revision: request.scene_revision, plan_revision: request.plan_revision, semantic_hash, scene },
-                    raster: RasterSceneCache { key, scene: raster },
-                    unreal_raster: RasterSceneCache { key: unreal_key, scene: unreal_raster },
-                    home: RasterHomeSnapshot::from_home(&home),
-                    models: models.unwrap_or_default(),
-                    unreal_models: unreal_models.unwrap_or_default(),
-                });
-                repaint.request_repaint();
-            }) {
-                Ok(_) => self.scene_geometry_job = Some(SceneGeometryJob { request, unreal_hashes, receiver }),
+            match thread::Builder::new()
+                .name("sh3d-scene-geometry".into())
+                .spawn(move || {
+                    let home = home.into_home();
+                    let scene = Arc::new(SceneGraph::from_home(&home));
+                    let semantic_hash = scene.semantic_hash64();
+                    let key = RasterGeometryKey {
+                        scene_revision: request.scene_revision,
+                        plan_revision: request.plan_revision,
+                        scene_hash: semantic_hash,
+                        terrain_hash: request.terrain_hash,
+                        selection_hash: request.selection_hash,
+                        model_hash: request.model_hash,
+                        surface_texture_hash: request.surface_texture_hash,
+                        environment_hash: request.environment_hash,
+                    };
+                    let raster = Arc::new(Self::build_raster_scene_snapshot(
+                        &home,
+                        &scene,
+                        models.as_deref(),
+                        surfaces.as_deref(),
+                        environment.as_deref(),
+                        editing,
+                        hovered.as_ref(),
+                    ));
+                    let unreal_key = RasterGeometryKey {
+                        model_hash: unreal_hashes[0],
+                        surface_texture_hash: unreal_hashes[1],
+                        environment_hash: unreal_hashes[2],
+                        ..key
+                    };
+                    let unreal_raster = if unreal_key == key {
+                        Arc::clone(&raster)
+                    } else {
+                        Arc::new(Self::build_raster_scene_snapshot(
+                            &home,
+                            &scene,
+                            unreal_models.as_deref(),
+                            unreal_surfaces.as_deref(),
+                            unreal_environment.as_deref(),
+                            editing,
+                            hovered.as_ref(),
+                        ))
+                    };
+                    let _ = sender.send(SceneGeometryResult {
+                        graph: SceneGraphCache {
+                            scene_revision: request.scene_revision,
+                            plan_revision: request.plan_revision,
+                            semantic_hash,
+                            scene: Arc::clone(&scene),
+                        },
+                        raster: RasterSceneCache {
+                            key,
+                            scene: raster,
+                            models: models.clone().unwrap_or_default(),
+                            state_overrides: false,
+                            placements: raster_furniture_placements(
+                                &scene,
+                                models
+                                    .as_deref()
+                                    .unwrap_or(&SceneFurnitureModels::default()),
+                            ),
+                        },
+                        unreal_raster: RasterSceneCache {
+                            key: unreal_key,
+                            scene: unreal_raster,
+                            models: unreal_models.clone().unwrap_or_default(),
+                            state_overrides: false,
+                            placements: raster_furniture_placements(
+                                &scene,
+                                unreal_models
+                                    .as_deref()
+                                    .unwrap_or(&SceneFurnitureModels::default()),
+                            ),
+                        },
+                        home: RasterHomeSnapshot::from_home(&home),
+                        models: models.unwrap_or_default(),
+                        unreal_models: unreal_models.unwrap_or_default(),
+                    });
+                    repaint.request_repaint();
+                }) {
+                Ok(_) => {
+                    self.scene_geometry_job = Some(SceneGeometryJob {
+                        request,
+                        unreal_hashes,
+                        receiver,
+                    })
+                }
                 Err(error) => self.status = format!("Couldn't prepare the scene: {error}"),
             }
         }
@@ -17979,6 +20462,21 @@ impl SweetHome3dApp {
 
     fn ensure_raster_scene(&mut self) -> RasterGeometryKey {
         self.ensure_scene_graph();
+        // CPU consumers, including print, require world-space triangles. The
+        // live GPU can retain base vertices and apply placements independently.
+        if let (Some(cache), Some(graph)) = (&self.raster_scene_cache, &self.scene_graph_cache)
+            && (cache.state_overrides
+                || cache.placements
+                    != raster_furniture_placements(
+                        &graph.scene,
+                        self.furniture_models
+                            .as_deref()
+                            .unwrap_or(&SceneFurnitureModels::default()),
+                    ))
+        {
+            self.raster_scene_cache = None;
+            self.unreal_raster_scene_cache = None;
+        }
         let key = self.raster_geometry_key();
         if self
             .raster_scene_cache
@@ -18004,6 +20502,14 @@ impl SweetHome3dApp {
             self.raster_scene_cache = Some(RasterSceneCache {
                 key,
                 scene: Arc::new(raster_scene),
+                models: self.furniture_models.clone().unwrap_or_default(),
+                state_overrides: false,
+                placements: raster_furniture_placements(
+                    &scene,
+                    self.furniture_models
+                        .as_deref()
+                        .unwrap_or(&SceneFurnitureModels::default()),
+                ),
             });
             #[cfg(test)]
             {
@@ -18022,6 +20528,9 @@ impl SweetHome3dApp {
                 self.unreal_raster_scene_cache = Some(RasterSceneCache {
                     key: unreal_key,
                     scene: Arc::clone(&fallback.scene),
+                    placements: Arc::clone(&fallback.placements),
+                    models: Arc::clone(&fallback.models),
+                    state_overrides: false,
                 });
             }
         } else if self
@@ -18048,6 +20557,14 @@ impl SweetHome3dApp {
             self.unreal_raster_scene_cache = Some(RasterSceneCache {
                 key: unreal_key,
                 scene: Arc::new(raster_scene),
+                models: self.unreal_furniture_models.clone().unwrap_or_default(),
+                state_overrides: false,
+                placements: raster_furniture_placements(
+                    &scene,
+                    self.unreal_furniture_models
+                        .as_deref()
+                        .unwrap_or(&SceneFurnitureModels::default()),
+                ),
             });
         }
         key
@@ -18083,7 +20600,9 @@ impl SweetHome3dApp {
             surroundings: sh3d_scene::project_surroundings(home),
             surroundings_textures: if home.environment.surroundings_preset() == "subron" {
                 sh3d_scene::surroundings_textures()
-            } else { Default::default() },
+            } else {
+                Default::default()
+            },
             ..Default::default()
         };
         let environment_3d = environment_3d
@@ -18493,6 +21012,7 @@ impl SweetHome3dApp {
         view: glam::Mat4,
         rect: Rect,
         field_of_view: f32,
+        projection_offset: [f32; 2],
         walls_alpha: f32,
     ) -> Option<ProjectedTriangle> {
         // HomeComponent3D uses a 2.5 cm minimum front clip distance for an
@@ -18534,7 +21054,7 @@ impl SweetHome3dApp {
         }
 
         let depths = clipped.iter().map(|point| -point.z).collect::<Vec<_>>();
-        let focal = f64::from(rect.height() * 0.5 / (field_of_view * 0.5).tan().max(0.01));
+        let focal = f64::from(rect.width() * 0.5 / (field_of_view * 0.5).tan().max(0.01));
         // Keep the projection in f64 until viewport clipping. Near-plane
         // intersections may be far outside f32 screen space, but no such
         // coordinate should ever reach egui's tessellator.
@@ -18543,8 +21063,10 @@ impl SweetHome3dApp {
             .zip(&depths)
             .map(|(point, depth)| {
                 glam::DVec2::new(
-                    f64::from(rect.center().x) + f64::from(point.x) * focal / f64::from(*depth),
-                    f64::from(rect.center().y) - f64::from(point.y) * focal / f64::from(*depth),
+                    f64::from(rect.center().x) + f64::from(point.x) * focal / f64::from(*depth)
+                        - f64::from(projection_offset[0] * rect.width() * 0.5),
+                    f64::from(rect.center().y) - f64::from(point.y) * focal / f64::from(*depth)
+                        + f64::from(projection_offset[1] * rect.height() * 0.5),
                 )
             })
             .collect::<Vec<_>>();
@@ -18646,6 +21168,7 @@ impl SweetHome3dApp {
                     view,
                     rect,
                     camera.field_of_view_radians,
+                    camera.projection_offset,
                     scene.environment.walls_alpha,
                 )
             })
@@ -18691,6 +21214,7 @@ impl SweetHome3dApp {
                 scene_revision: request.key.geometry.scene_revision,
                 plan_revision: request.key.geometry.plan_revision,
                 scene_hash: built.semantic_hash,
+                terrain_hash: request.key.geometry.terrain_hash,
                 selection_hash: request.key.geometry.selection_hash,
                 model_hash: request.key.geometry.model_hash,
                 surface_texture_hash: request.key.geometry.surface_texture_hash,
@@ -18711,6 +21235,14 @@ impl SweetHome3dApp {
             self.raster_scene_cache = Some(RasterSceneCache {
                 key: geometry,
                 scene: built.raster_scene,
+                models: self.furniture_models.clone().unwrap_or_default(),
+                state_overrides: false,
+                placements: raster_furniture_placements(
+                    &built.scene,
+                    self.furniture_models
+                        .as_deref()
+                        .unwrap_or(&SceneFurnitureModels::default()),
+                ),
             });
             #[cfg(test)]
             {
@@ -18869,7 +21401,7 @@ impl SweetHome3dApp {
             .raster_worker
             .as_ref()
             .expect("the raster worker must be available")
-            .submit(
+            .submit_with_wall_view(
                 build_scene,
                 camera,
                 options,
@@ -18879,6 +21411,11 @@ impl SweetHome3dApp {
                 } else {
                     GEOMETRY_WORKER_DEFER
                 },
+                (
+                    self.wall_view_mode,
+                    self.home.selected_level_id.clone(),
+                    self.wall_view_state.clone(),
+                ),
             );
         self.raster_render_request = Some(RasterRenderRequest { request_id, key });
     }
@@ -18910,25 +21447,22 @@ impl SweetHome3dApp {
             } else {
                 "Drag to rotate · Middle-drag to pan · Wheel to zoom · Alt-drag to zoom"
             });
-        // The embedded Unreal child HWND is click-through, so the host still
-        // owns every pointer gesture. Unreal paints its own navigation rail
-        // over the panel, so hit-test that geometry instead of drawing a second
-        // egui panel behind the native surface.
-        let navigation_panel = if unreal_configured {
-            self.unreal_navigation_panel(
-                ui,
-                response.rect,
-                embedded_pointer.expect("configured Unreal has desktop pointer input"),
-            )
-        } else {
-            self.three_d_navigation_panel(ui, response.rect)
-        };
-        let pointer_over_navigation_panel =
-            response.interact_pointer_pos().is_some_and(|pointer| {
+        // The pad belongs to the 3D view: its hit area is clipped to the view
+        // and the host paints it with the scene (below), unless the embedded
+        // Unreal renderer is presenting, whose HUD paints the same pad. The
+        // Unreal child HWND is click-through, so the host still owns every
+        // pointer gesture either way.
+        let unreal_embedded = unreal_configured && self.unreal_3d.status().is_embedded();
+        let navigation_panel =
+            self.three_d_navigation_panel(ui, response.rect, embedded_pointer, !unreal_embedded);
+        let info_captured_pointer =
+            self.three_d_info_control(ui, response.rect, embedded_pointer, unreal_embedded);
+        let pointer_over_navigation_panel = info_captured_pointer
+            || response.interact_pointer_pos().is_some_and(|pointer| {
                 navigation_panel.is_some_and(|panel| panel.rect.contains(pointer))
             });
-        let navigation_panel_captured_pointer =
-            navigation_panel.is_some_and(|panel| panel.captured_pointer);
+        let navigation_panel_captured_pointer = info_captured_pointer
+            || navigation_panel.is_some_and(|panel| panel.captured_pointer);
         if !pointer_over_navigation_panel
             && !navigation_panel_captured_pointer
             && (response.clicked_by(egui::PointerButton::Primary)
@@ -18991,9 +21525,12 @@ impl SweetHome3dApp {
         // newly loaded model instances or a newer furniture hierarchy.
         let furniture_snapshot = self.scene_geometry_furniture.as_ref();
         let furniture_home = furniture_snapshot.map_or(&self.home, |snapshot| &snapshot.home);
-        let furniture_models = furniture_snapshot.map(|snapshot| Arc::clone(&snapshot.models))
-            .or_else(|| self.furniture_models.clone()).unwrap_or_default();
-        let unreal_furniture_models = furniture_snapshot.map(|snapshot| Arc::clone(&snapshot.unreal_models))
+        let furniture_models = furniture_snapshot
+            .map(|snapshot| Arc::clone(&snapshot.models))
+            .or_else(|| self.furniture_models.clone())
+            .unwrap_or_default();
+        let unreal_furniture_models = furniture_snapshot
+            .map(|snapshot| Arc::clone(&snapshot.unreal_models))
             .or_else(|| self.unreal_furniture_models.clone())
             .unwrap_or_else(|| Arc::clone(&furniture_models));
         let furniture_state = self.scene_graph_cache.as_ref().map(|cache| {
@@ -19066,11 +21603,37 @@ impl SweetHome3dApp {
             "idle"
         };
 
+        if let Some(graph) = self
+            .scene_graph_cache
+            .as_ref()
+            .map(|cache| Arc::clone(&cache.scene))
+        {
+            if self
+                .wall_view_topology
+                .as_ref()
+                .is_none_or(|(previous, _)| !Arc::ptr_eq(previous, &graph))
+            {
+                self.wall_view_topology = Some((
+                    Arc::clone(&graph),
+                    sh3d_render::wall_view::WallViewTopology::new(&graph),
+                ));
+            }
+            self.wall_view_state = self.wall_view_topology.as_ref().unwrap().1.state(
+                self.wall_view_mode,
+                self.home.selected_level_id.as_ref(),
+                SceneCamera::from_home(&self.home).transform.translation_cm,
+                &self.wall_view_state,
+            );
+        }
         let gpu_frame = if gpu_enabled {
             geometry_key.and_then(|key| {
                 let scene = self.scene_graph_cache.as_ref()?;
                 let raster_scene = self.raster_scene_cache.as_ref()?;
                 Some(Gpu3dFrame {
+                    wall_view: self.wall_view_state.clone(),
+                    furniture_models: Arc::clone(&furniture_models),
+                    base_furniture_placements: Arc::clone(&raster_scene.placements),
+                    base_furniture_models: Arc::clone(&raster_scene.models),
                     scene_key: [
                         key.scene_revision,
                         key.plan_revision,
@@ -19132,6 +21695,7 @@ impl SweetHome3dApp {
                     };
                     let sun_sky = PhotoSunSky::from_home_camera(&self.home, home_camera).ok();
                     self.unreal_3d.update(Unreal3dFrame {
+                        wall_view: self.wall_view_state.clone(),
                         scene_key: [
                             key.scene_revision,
                             key.plan_revision,
@@ -19154,14 +21718,27 @@ impl SweetHome3dApp {
                         screen_bounds,
                         scale_factor,
                         popup_bounds: if ui.ctx().any_popup_open() {
-                            ui.ctx().memory(|memory| memory.areas().visible_layer_ids().into_iter()
-                                .filter(|layer| layer.order == egui::Order::Foreground)
-                                .filter_map(|layer| memory.area_rect(layer.id))
-                                .filter(|popup| popup.intersects(rect))
-                                .map(|popup| WindowRect::new(viewport_origin.x + popup.min.x - 3.0,
-                                    viewport_origin.y + popup.min.y - 3.0, popup.width() + 6.0, popup.height() + 6.0))
-                                .collect())
-                        } else { Vec::new() },
+                            ui.ctx().memory(|memory| {
+                                memory
+                                    .areas()
+                                    .visible_layer_ids()
+                                    .into_iter()
+                                    .filter(|layer| layer.order == egui::Order::Foreground)
+                                    .filter_map(|layer| memory.area_rect(layer.id))
+                                    .filter(|popup| popup.intersects(rect))
+                                    .map(|popup| {
+                                        WindowRect::new(
+                                            viewport_origin.x + popup.min.x - 3.0,
+                                            viewport_origin.y + popup.min.y - 3.0,
+                                            popup.width() + 6.0,
+                                            popup.height() + 6.0,
+                                        )
+                                    })
+                                    .collect()
+                            })
+                        } else {
+                            Vec::new()
+                        },
                         visible: unreal_visible,
                     })
                 })
@@ -19232,6 +21809,7 @@ impl SweetHome3dApp {
                                 view,
                                 rect,
                                 camera.field_of_view_radians,
+                                camera.projection_offset,
                                 scene.environment.walls_alpha,
                             )
                         })
@@ -19307,6 +21885,9 @@ impl SweetHome3dApp {
             );
             painter.rect_filled(badge_rect, 3.0, color);
             painter.galley(badge_rect.min + Vec2::new(5.0, 3.0), badge, Color32::WHITE);
+        }
+        if let Some(pad) = navigation_panel.and_then(|panel| panel.pad) {
+            navigation_pad::paint(&painter, pad.origin, pad.unit, &pad.motion);
         }
         painter.rect_stroke(
             rect,
@@ -19396,121 +21977,195 @@ impl SweetHome3dApp {
         }
     }
 
+    /// Hit-tests the info control painted by the click-through native HUD.
+    /// The host owns visibility and publishes state rather than synthesizing
+    /// mouse messages into a child whose input belongs to the host.
+    fn three_d_info_control(
+        &mut self,
+        ui: &egui::Ui,
+        canvas_rect: Rect,
+        embedded_pointer: Option<EmbeddedPointerInput>,
+        embedded: bool,
+    ) -> bool {
+        let enabled = embedded && !self.plan_has_blocking_dialog()
+            && !ui.ctx().any_popup_open() && !egui::DragAndDrop::has_any_payload(ui.ctx());
+        let id = ui.id().with("three_d_native_info_control");
+        let mut state = ui.ctx().data(|data| data.get_temp::<UnrealInfoPointerState>(id)).unwrap_or_default();
+        let (pointer, pressed, down) = embedded_pointer.map_or_else(
+            || ui.input(|input| (input.pointer.interact_pos(),
+                input.pointer.button_pressed(egui::PointerButton::Primary),
+                input.pointer.button_down(egui::PointerButton::Primary))),
+            |input| (input.position, input.primary_pressed, input.primary_down),
+        );
+        let consumed = state.update(&mut self.unreal_3d, canvas_rect, ui.ctx().pixels_per_point(),
+            pointer, pressed, down, enabled);
+        if consumed {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if enabled && self.unreal_3d.info_panel_visible()
+            && ui.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            self.unreal_3d.set_info_panel_visible(false);
+            ui.ctx().input_mut(|input| { input.consume_key(egui::Modifiers::NONE, egui::Key::Escape); });
+        }
+        ui.ctx().data_mut(|data| data.insert_temp(id, state));
+        consumed
+    }
+
+    /// Drives the 3D view's on-screen navigation pad. The pad is part of the
+    /// 3D scene: it is laid out inside the view with the same geometry as
+    /// `ASh3dViewerHUD`, its hit area is clipped to the view, and the host
+    /// paints it together with the scene when `host_paints` is set. Hiding,
+    /// detaching or shrinking the 3D view therefore hides or crops the pad too.
+    /// When the embedded Unreal renderer presents, its HUD paints the pad, but
+    /// the child HWND is click-through, so the host still resolves the pointer,
+    /// drives Java's auto-repeat and publishes hover/press state to the HUD.
     fn three_d_navigation_panel(
         &mut self,
         ui: &egui::Ui,
         canvas_rect: Rect,
+        embedded_pointer: Option<EmbeddedPointerInput>,
+        host_paints: bool,
     ) -> Option<NavigationPanelOutput> {
-        if self.plan_has_blocking_dialog() || ui.ctx().any_popup_open() || egui::DragAndDrop::has_any_payload(ui.ctx()) {
+        let hidden = self.plan_has_blocking_dialog()
+            || ui.ctx().any_popup_open()
+            || egui::DragAndDrop::has_any_payload(ui.ctx())
+            || !navigation_panel_visible(
+                self.shell
+                    .portable_preferences()
+                    .get(NAVIGATION_PANEL_VISIBLE_PROPERTY),
+                true,
+            );
+        let layout = UnrealHudLayout::new(canvas_rect, ui.ctx().pixels_per_point());
+        let hit_rect = layout
+            .map(|layout| layout.pad_rect().intersect(canvas_rect))
+            .filter(|rect| rect.is_positive());
+        let (Some(layout), Some(hit_rect), false) = (layout, hit_rect, hidden) else {
+            if embedded_pointer.is_some() {
+                self.unreal_3d.publish_navigation_state(None, None);
+            }
             return None;
-        }
-        let visible = navigation_panel_visible(
-            self.shell
-                .portable_preferences()
-                .get(NAVIGATION_PANEL_VISIBLE_PROPERTY),
-            true,
-        );
-        if !visible {
-            return None;
-        }
-
+        };
         let centered_on_selection = preference_boolean(
             self.shell
                 .portable_preferences()
                 .get(AERIAL_VIEW_CENTERED_ON_SELECTION_PROPERTY),
             false,
         );
-        let area = egui::Area::new(ui.id().with("three_d_navigation_panel"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(canvas_rect.min)
-            .movable(false)
-            .show(ui.ctx(), |ui| {
-                let (panel_rect, panel_response) =
-                    ui.allocate_exact_size(NAVIGATION_PANEL_SIZE, Sense::click_and_drag());
-                let unit = NAVIGATION_PANEL_SIZE.x / NAVIGATION_PAD_DESIGN_SIZE;
+        let context = ui.ctx();
+        let pad_id = ui.id().with("three_d_navigation_pad");
+        // Registered after the view's own response, so the pad wins hit tests
+        // over the scene underneath it.
+        let response = ui.interact(hit_rect, pad_id, Sense::click_and_drag());
+        let (now, shift_down, egui_pointer, egui_pressed, egui_down) = ui.input(|input| {
+            (
+                input.time,
+                input.modifiers.shift,
+                input.pointer.interact_pos(),
+                input.pointer.button_pressed(egui::PointerButton::Primary),
+                input.pointer.button_down(egui::PointerButton::Primary),
+            )
+        });
+        let (pointer, primary_pressed, primary_down, pointer_inside) = match embedded_pointer {
+            Some(input) => (
+                input.position,
+                input.primary_pressed,
+                input.primary_down,
+                input
+                    .position
+                    .is_some_and(|pointer| hit_rect.contains(pointer)),
+            ),
+            None => (
+                egui_pointer,
+                egui_pressed,
+                egui_down,
+                response.contains_pointer()
+                    && egui_pointer.is_some_and(|pointer| hit_rect.contains(pointer)),
+            ),
+        };
+        // A press that goes down and up within one frame still counts.
+        let holding = primary_down || primary_pressed;
 
-                let (primary_down, pointer, shift_down, now) = ui.input(|input| {
-                    (
-                        input.pointer.button_down(egui::PointerButton::Primary),
-                        input.pointer.interact_pos(),
-                        input.modifiers.shift,
-                        input.time,
-                    )
-                });
-                let captured = panel_response.is_pointer_button_down_on();
-                let hovered = pointer
-                    .filter(|_| panel_response.contains_pointer() || captured)
-                    .and_then(|pointer| navigation_glyph_at(panel_rect.min, unit, pointer));
-                let armed = if captured && primary_down {
-                    hovered
-                } else {
-                    None
-                };
-
-                // Java repeats the held button on a fixed tick, and the first
-                // tick fires as soon as the button is pressed.
-                let repeat_id = panel_response.id.with("java_auto_repeat");
-                let mut changed = false;
-                if let Some((_, button)) = armed {
-                    let tag = navigation_button_tag(button);
-                    let previous = ui
-                        .ctx()
-                        .data(|data| data.get_temp::<(u8, f64)>(repeat_id))
-                        .filter(|(previous_tag, _)| *previous_tag == tag)
-                        .map(|(_, deadline)| deadline);
-                    let (tick, deadline) = navigation_repeat_deadline(now, previous);
-                    if tick {
-                        ui.ctx()
-                            .data_mut(|data| data.insert_temp(repeat_id, (tag, deadline)));
-                        apply_navigation_button(
-                            &mut self.home,
-                            &mut self.top_camera_pan,
-                            button,
-                            shift_down,
-                            centered_on_selection,
-                        );
-                        changed = true;
-                    }
-                    ui.ctx()
-                        .request_repaint_after(Duration::from_secs_f64((deadline - now).max(0.0)));
-                } else {
-                    ui.ctx()
-                        .data_mut(|data| data.remove::<(u8, f64)>(repeat_id));
-                }
-
-                // Use a slate card for stable contrast over both bright and dark scenes.
-                ui.painter().rect_filled(
-                    panel_rect,
-                    egui::CornerRadius::same(
-                        (NAVIGATION_CARD_RADIUS * NAVIGATION_SVG_SCALE * unit).round() as u8,
-                    ),
-                    NAVIGATION_CARD,
-                );
-                for (glyph, _) in NavigationGlyph::ALL {
-                    let state = if armed.is_some_and(|(armed, _)| armed == glyph) {
-                        NavigationGlyphState::Pressed
-                    } else if hovered.is_some_and(|(hovered, _)| hovered == glyph) {
-                        NavigationGlyphState::Hovered
-                    } else {
-                        NavigationGlyphState::Idle
-                    };
-                    glyph.paint(ui.painter(), panel_rect.min, unit, state);
-                }
-
-                let interacted = captured || hovered.is_some();
-                (panel_rect, changed, interacted, captured)
+        let pressed_id = pad_id.with("pressed");
+        let repeat_id = pad_id.with("repeat");
+        if primary_pressed && pointer_inside {
+            let pressed = initial_embedded_navigation_press(&layout, pointer, true, true);
+            context.data_mut(|data| {
+                data.insert_temp(pressed_id, pressed.map_or(u8::MAX, navigation_button_tag));
+                data.remove::<f64>(repeat_id);
             });
-        let (rect, changed, interacted, captured_pointer) = area.inner;
+        }
+        let press_tag = context.data(|data| data.get_temp::<u8>(pressed_id));
+        let captured = holding && (press_tag.is_some() || response.is_pointer_button_down_on());
+        let pointed = pointer
+            .filter(|pointer| (pointer_inside || captured) && hit_rect.contains(*pointer))
+            .and_then(|pointer| layout.glyph_at(pointer));
+        // Java's pad keeps the pressed button: sliding off disarms it and
+        // sliding back re-arms it, but never switches to another control.
+        let armed = press_tag
+            .and_then(navigation_button_from_tag)
+            .filter(|button| captured && pointed.is_some_and(|(_, pointed)| pointed == *button));
+
+        let mut changed = false;
+        if let Some(button) = armed {
+            // Java repeats the held button on a fixed tick, and the first tick
+            // fires as soon as the button is pressed.
+            let next_tick = context.data(|data| data.get_temp::<f64>(repeat_id));
+            let (tick, deadline) = navigation_repeat_deadline(now, next_tick);
+            if tick {
+                context.data_mut(|data| data.insert_temp(repeat_id, deadline));
+                apply_navigation_button(
+                    &mut self.home,
+                    &mut self.top_camera_pan,
+                    button,
+                    shift_down,
+                    centered_on_selection,
+                );
+                changed = true;
+            }
+            context.request_repaint_after(Duration::from_secs_f64((deadline - now).max(0.0)));
+        } else {
+            context.data_mut(|data| data.remove::<f64>(repeat_id));
+        }
+        if !primary_down {
+            context.data_mut(|data| data.remove::<u8>(pressed_id));
+        }
+
+        let hovered = pointed
+            .filter(|_| !holding || captured)
+            .map(|(glyph, _)| glyph);
+        let pressed = armed.and_then(navigation_glyph_for_button);
+        if embedded_pointer.is_some() {
+            self.unreal_3d.publish_navigation_state(
+                hovered.map(NavigationGlyph::bridge_name),
+                pressed.map(NavigationGlyph::bridge_name),
+            );
+        }
+        let pad = host_paints.then(|| {
+            let motion_id = pad_id.with("motion");
+            let mut motion = context
+                .data(|data| data.get_temp::<navigation_pad::NavigationPadMotion>(motion_id))
+                .unwrap_or_default();
+            if motion.step(now, hovered, pressed) {
+                context.request_repaint();
+            }
+            context.data_mut(|data| data.insert_temp(motion_id, motion));
+            NavigationPadPaint {
+                origin: layout.pad_origin(),
+                unit: layout.unit,
+                motion,
+            }
+        });
         if changed {
             self.mark_raster_preview_stale();
         }
         Some(NavigationPanelOutput {
-            rect,
-            interacted,
-            captured_pointer,
+            rect: hit_rect,
+            interacted: captured || (embedded_pointer.is_none() && hovered.is_some()),
+            captured_pointer: captured,
+            pad,
         })
     }
-
     fn poll_embedded_pointer(&mut self, context: &egui::Context) -> EmbeddedPointerInput {
         let scale = context.input(|input| {
             input
@@ -19540,136 +22195,6 @@ impl SweetHome3dApp {
         input
     }
 
-    /// Hit-tests the navigation rail that the embedded Unreal HUD paints over
-    /// the left edge of the 3D panel. Unreal only presents pixels: the child
-    /// HWND is click-through so the host receives every pointer event, which
-    /// means the host has to drive those buttons with Java's auto-repeat and
-    /// then push the resulting camera to the renderer.
-    fn unreal_navigation_panel(
-        &mut self,
-        ui: &egui::Ui,
-        canvas_rect: Rect,
-        pointer_input: EmbeddedPointerInput,
-    ) -> Option<NavigationPanelOutput> {
-        if self.plan_has_blocking_dialog() || ui.ctx().any_popup_open() || egui::DragAndDrop::has_any_payload(ui.ctx()) {
-            self.unreal_3d.publish_navigation_state(None, None);
-            return None;
-        }
-        if !navigation_panel_visible(
-            self.shell
-                .portable_preferences()
-                .get(NAVIGATION_PANEL_VISIBLE_PROPERTY),
-            true,
-        ) {
-            self.unreal_3d.publish_navigation_state(None, None);
-            return None;
-        }
-        let Some(layout) = UnrealHudLayout::new(canvas_rect, ui.ctx().pixels_per_point()) else {
-            self.unreal_3d.publish_navigation_state(None, None);
-            return None;
-        };
-        let centered_on_selection = preference_boolean(
-            self.shell
-                .portable_preferences()
-                .get(AERIAL_VIEW_CENTERED_ON_SELECTION_PROPERTY),
-            false,
-        );
-        let rail_rect = layout.rail_rect();
-        let area = egui::Area::new(ui.id().with("unreal_navigation_panel"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(rail_rect.min)
-            .movable(false)
-            .show(ui.ctx(), |ui| {
-                let (rail_rect, rail_response) =
-                    ui.allocate_exact_size(rail_rect.size(), Sense::click_and_drag());
-                let (shift_down, now) = ui.input(|input| (input.modifiers.shift, input.time));
-                let primary_down = pointer_input.primary_down;
-                let primary_pressed = pointer_input.primary_pressed;
-                let pointer = pointer_input.position;
-                let response_captured = rail_response.is_pointer_button_down_on();
-                let pressed_id = rail_response.id.with("unreal_navigation_pressed");
-                let repeat_id = rail_response.id.with("unreal_navigation_repeat");
-                let pointer_inside_rail =
-                    pointer.is_some_and(|pointer| rail_rect.contains(pointer));
-                if primary_pressed && pointer_inside_rail {
-                    let pressed = initial_embedded_navigation_press(
-                        &layout,
-                        pointer,
-                        primary_pressed,
-                        pointer_inside_rail,
-                    );
-                    ui.ctx().data_mut(|data| {
-                        data.insert_temp(pressed_id, pressed.map_or(u8::MAX, navigation_button_tag))
-                    });
-                    ui.ctx().data_mut(|data| data.remove::<f64>(repeat_id));
-                }
-                // The HUD paints hover and press feedback for the artwork, but
-                // the click-through child window never sees the pointer, so the
-                // host resolves both states here and publishes them.
-                let pressed_button = ui
-                    .ctx()
-                    .data(|data| data.get_temp::<u8>(pressed_id))
-                    .and_then(navigation_button_from_tag);
-                let captured = response_captured || (pressed_button.is_some() && primary_down);
-                let hovered_glyph = pointer
-                    .filter(|_| pointer_inside_rail || captured)
-                    .and_then(|pointer| layout.glyph_at(pointer))
-                    .map(|(glyph, _)| glyph);
-                let mut changed = false;
-                let mut armed_glyph = None;
-                if let Some(button) = pressed_button {
-                    let armed = (primary_pressed || (captured && primary_down))
-                        && pointer.is_some_and(|pointer| layout.button_at(pointer) == Some(button));
-                    if armed {
-                        armed_glyph = navigation_glyph_for_button(button);
-                        let next_tick = ui.ctx().data(|data| data.get_temp::<f64>(repeat_id));
-                        let (tick, deadline) = navigation_repeat_deadline(now, next_tick);
-                        if tick {
-                            ui.ctx()
-                                .data_mut(|data| data.insert_temp(repeat_id, deadline));
-                            apply_navigation_button(
-                                &mut self.home,
-                                &mut self.top_camera_pan,
-                                button,
-                                shift_down,
-                                centered_on_selection,
-                            );
-                            changed = true;
-                        }
-                        ui.ctx().request_repaint_after(Duration::from_secs_f64(
-                            (deadline - now).max(0.0),
-                        ));
-                    }
-                    if !primary_down {
-                        ui.ctx().data_mut(|data| data.remove::<u8>(pressed_id));
-                        ui.ctx().data_mut(|data| data.remove::<f64>(repeat_id));
-                    }
-                }
-                (
-                    rail_rect,
-                    changed,
-                    captured,
-                    captured,
-                    hovered_glyph,
-                    armed_glyph,
-                )
-            });
-        let (rect, changed, interacted, captured_pointer, hovered_glyph, pressed_glyph) =
-            area.inner;
-        self.unreal_3d.publish_navigation_state(
-            hovered_glyph.map(NavigationGlyph::bridge_name),
-            pressed_glyph.map(NavigationGlyph::bridge_name),
-        );
-        if changed {
-            self.mark_raster_preview_stale();
-        }
-        Some(NavigationPanelOutput {
-            rect,
-            interacted,
-            captured_pointer,
-        })
-    }
-
     fn handle_three_d_navigation(
         &mut self,
         ui: &egui::Ui,
@@ -19680,7 +22205,9 @@ impl SweetHome3dApp {
         embedded_pointer: Option<EmbeddedPointerInput>,
     ) {
         let input_blocked = if embedded_pointer.is_some() {
-            self.plan_has_blocking_dialog() || response.ctx.any_popup_open() || egui::DragAndDrop::has_any_payload(&response.ctx)
+            self.plan_has_blocking_dialog()
+                || response.ctx.any_popup_open()
+                || egui::DragAndDrop::has_any_payload(&response.ctx)
         } else {
             self.plan_surface_input_blocked(response)
         };
@@ -19964,7 +22491,7 @@ impl SweetHome3dApp {
             match drag.commit(&mut self.home, &mut self.undo_history) {
                 Ok(count) if count > 0 => {
                     self.save_undo_level += 1;
-                    self.invalidate_scene_assets();
+                    self.refresh_scene_assets();
                     self.status = "Move 3D selection".to_owned();
                     changed = true;
                 }
@@ -20030,10 +22557,13 @@ const MIDDLE_BUTTON_ZOOM_PROPERTY: &str =
 const OBSERVER_PAN_CM_PER_PIXEL: f32 = 1.25;
 /// Side of the pad's square layout box, in design units.
 const NAVIGATION_PAD_DESIGN_SIZE: f32 = 100.0;
-/// On-screen size of the pad. The artwork is dense enough that it needs more
-/// room than the plain Java pad did.
-const NAVIGATION_PANEL_SIZE: Vec2 = Vec2::new(150.0, 150.0);
 const NAVIGATION_REPEAT_SECONDS: f64 = 0.05;
+/// Full-speed (Shift) step of the pad's translation triangles, which moves the
+/// observer by this many centimetres per repeat tick.
+const NAVIGATION_TRANSLATION_CM: f32 = 12.5;
+/// Share of the visible width at the aerial view centre that one full-speed
+/// translation tick pans the aerial camera by (a fifth of it without Shift).
+const AERIAL_PAD_PAN_VIEW_FRACTION: f32 = 0.03;
 const THREE_D_WHEEL_IDLE_SECONDS: f64 = 0.15;
 /// A light blue material tint keeps the furniture shape visible without adding
 /// Java's volumetric wireframe selection box.
@@ -20053,6 +22583,15 @@ struct NavigationPanelOutput {
     rect: Rect,
     interacted: bool,
     captured_pointer: bool,
+    /// Set when the host paints the pad with the scene.
+    pad: Option<NavigationPadPaint>,
+}
+
+#[derive(Clone, Copy)]
+struct NavigationPadPaint {
+    origin: Pos2,
+    unit: f32,
+    motion: navigation_pad::NavigationPadMotion,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -20162,8 +22701,47 @@ enum ThreeDMoveOperation {
     },
 }
 
-/// Mirrors `ASh3dViewerHUD`'s navigation-rail geometry so the host can
-/// hit-test the buttons the embedded Unreal renderer paints. The HUD lays out
+#[derive(Debug, Clone, Copy, Default)]
+struct UnrealInfoPointerState {
+    captured: bool,
+}
+
+impl UnrealInfoPointerState {
+    /// A fresh press toggles once; its held/released pointer remains reserved
+    /// for this control so it cannot turn into a camera drag outside the circle.
+    fn update(
+        &mut self,
+        viewport: &mut Unreal3dViewport,
+        canvas: Rect,
+        pixels_per_point: f32,
+        pointer: Option<Pos2>,
+        pressed: bool,
+        down: bool,
+        enabled: bool,
+    ) -> bool {
+        if !enabled || !canvas.is_positive() || !pixels_per_point.is_finite() || pixels_per_point <= 0.0 {
+            self.captured = false;
+            return false;
+        }
+        // Native circle radius16 plus its6-pixel hit tolerance, with a center
+        //30 pixels from the panel's top/right. These are unscaled HUD pixels.
+        let center = Pos2::new(canvas.max.x - 30.0 / pixels_per_point,
+            canvas.min.y + 30.0 / pixels_per_point);
+        let hovered = pointer.is_some_and(|point| canvas.contains(point)
+            && point.distance(center) <= 22.0 / pixels_per_point);
+        if pressed && hovered {
+            viewport.set_info_panel_visible(!viewport.info_panel_visible());
+            self.captured = true;
+        }
+        let consumed = hovered || self.captured;
+        if !pressed && !down { self.captured = false; }
+        consumed
+    }
+}
+
+/// Mirrors `ASh3dViewerHUD`'s navigation-pad geometry. Both renderers place
+/// the pad the same way: the host paints it for the wgpu/CPU views and
+/// hit-tests the copy the embedded Unreal renderer paints. The HUD lays out
 /// in child-window pixels, so every constant here is converted to egui points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct UnrealHudLayout {
@@ -20188,10 +22766,12 @@ impl UnrealHudLayout {
         })
     }
 
-    fn rail_rect(&self) -> Rect {
+    /// The pad's 100-unit layout box. It may reach past the bottom of very
+    /// short views, where the view crops it.
+    fn pad_rect(&self) -> Rect {
         Rect::from_min_size(
-            self.origin,
-            Vec2::new(112.0 * self.unit, self.height_points),
+            self.pad_origin(),
+            Vec2::splat(NAVIGATION_PAD_DESIGN_SIZE * self.unit),
         )
     }
 
@@ -20303,10 +22883,10 @@ impl NavigationButton {
             Self::GoBackward => NavigationDelta::new(-12.5, 0.0, 0.0),
             Self::TurnUp => NavigationDelta::new(0.0, 0.0, -std::f32::consts::PI / 100.0),
             Self::TurnDown => NavigationDelta::new(0.0, 0.0, std::f32::consts::PI / 100.0),
-            Self::StrafeLeft => NavigationDelta::translation(12.5, 0.0),
-            Self::StrafeRight => NavigationDelta::translation(-12.5, 0.0),
-            Self::ElevateUp => NavigationDelta::translation(0.0, 12.5),
-            Self::ElevateDown => NavigationDelta::translation(0.0, -12.5),
+            Self::StrafeLeft => NavigationDelta::translation(NAVIGATION_TRANSLATION_CM, 0.0),
+            Self::StrafeRight => NavigationDelta::translation(-NAVIGATION_TRANSLATION_CM, 0.0),
+            Self::ElevateUp => NavigationDelta::translation(0.0, NAVIGATION_TRANSLATION_CM),
+            Self::ElevateDown => NavigationDelta::translation(0.0, -NAVIGATION_TRANSLATION_CM),
         }
     }
 }
@@ -20356,46 +22936,6 @@ impl NavigationDelta {
                 horizontal_drag_cm: self.horizontal_drag_cm / 5.0,
                 vertical_drag_cm: self.vertical_drag_cm / 5.0,
             }
-        }
-    }
-}
-
-/// Visual state of one pad control, mirroring the reference artwork's
-/// `:hover` and `.is-pressed` rules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NavigationGlyphState {
-    Idle,
-    Hovered,
-    Pressed,
-}
-
-impl NavigationGlyphState {
-    /// Colour of the artwork's `.primary-fill`/`.primary-stroke` parts.
-    const fn primary(self) -> Color32 {
-        match self {
-            Self::Idle => Color32::from_rgb(190, 202, 220),
-            Self::Hovered => Color32::from_rgb(112, 181, 255),
-            Self::Pressed => Color32::from_rgb(232, 244, 255),
-        }
-    }
-
-    /// Fill of the artwork's `.arrowhead` parts, which stay light so the loop
-    /// heads read as outlined arrows instead of solid blobs.
-    const fn arrowhead_fill(self) -> Color32 {
-        match self {
-            Self::Idle => NAVIGATION_CARD,
-            Self::Hovered => Color32::from_rgb(40, 63, 88),
-            Self::Pressed => Color32::from_rgb(55, 88, 125),
-        }
-    }
-
-    /// Stand-in for the artwork's `drop-shadow` glow: a wide translucent
-    /// stroke drawn underneath the control.
-    const fn glow(self) -> Option<Color32> {
-        match self {
-            Self::Idle => None,
-            Self::Hovered => Some(Color32::from_rgba_premultiplied(15, 40, 94, 102)),
-            Self::Pressed => Some(Color32::from_rgba_premultiplied(17, 47, 130, 153)),
         }
     }
 }
@@ -20557,54 +23097,12 @@ impl NavigationGlyph {
                 center: [385.0, 300.0],
                 radius: 35.0,
             },
-            Self::LoopTop => NavigationHitShape::Stroke {
-                path: [
-                    [275.0, 160.0],
-                    [265.0, 40.0],
-                    [350.0, 20.0],
-                    [370.0, 110.0],
-                    [375.0, 135.0],
-                    [370.0, 170.0],
-                    [360.0, 205.0],
-                ],
-                radius: 20.0,
-            },
-            Self::LoopBottom => NavigationHitShape::Stroke {
-                path: [
-                    [245.0, 395.0],
-                    [240.0, 545.0],
-                    [290.0, 580.0],
-                    [320.0, 545.0],
-                    [340.0, 520.0],
-                    [340.0, 480.0],
-                    [310.0, 425.0],
-                ],
-                radius: 20.0,
-            },
-            Self::LoopLeft => NavigationHitShape::Stroke {
-                path: [
-                    [160.0, 335.0],
-                    [40.0, 350.0],
-                    [20.0, 265.0],
-                    [110.0, 245.0],
-                    [135.0, 240.0],
-                    [170.0, 245.0],
-                    [205.0, 255.0],
-                ],
-                radius: 20.0,
-            },
-            Self::LoopRight => NavigationHitShape::Stroke {
-                path: [
-                    [395.0, 355.0],
-                    [545.0, 365.0],
-                    [580.0, 310.0],
-                    [545.0, 280.0],
-                    [520.0, 260.0],
-                    [480.0, 260.0],
-                    [425.0, 290.0],
-                ],
-                radius: 20.0,
-            },
+            Self::LoopTop | Self::LoopBottom | Self::LoopLeft | Self::LoopRight => {
+                NavigationHitShape::Stroke {
+                    path: self.loop_points(NAVIGATION_LOOP_HIT_PATH),
+                    radius: NAVIGATION_LOOP_HIT_RADIUS,
+                }
+            }
         }
     }
 
@@ -20621,10 +23119,9 @@ impl NavigationGlyph {
             Self::TriangleRight => [385.0, 300.0],
             // The node shared by a loop's two cubic segments lies exactly on
             // its stroked hit path.
-            Self::LoopTop => [370.0, 110.0],
-            Self::LoopBottom => [320.0, 545.0],
-            Self::LoopLeft => [110.0, 245.0],
-            Self::LoopRight => [545.0, 280.0],
+            Self::LoopTop | Self::LoopBottom | Self::LoopLeft | Self::LoopRight => {
+                self.loop_point(NAVIGATION_LOOP_HIT_PATH[3])
+            }
         }
     }
 
@@ -20643,56 +23140,38 @@ impl NavigationGlyph {
     /// their thicker hit path.
     const fn loop_art(self) -> Option<(NavigationPath, NavigationTriangle)> {
         match self {
-            Self::LoopTop => Some((
-                [
-                    [292.0, 148.0],
-                    [285.0, 52.0],
-                    [335.0, 30.0],
-                    [350.0, 115.0],
-                    [354.0, 135.0],
-                    [355.0, 145.0],
-                    [357.0, 158.0],
-                ],
-                [[357.0, 192.0], [346.0, 155.0], [368.0, 162.0]],
-            )),
-            Self::LoopBottom => Some((
-                [
-                    [261.0, 405.0],
-                    [255.0, 530.0],
-                    [275.0, 560.0],
-                    [305.0, 540.0],
-                    [322.0, 525.0],
-                    [326.0, 490.0],
-                    [323.0, 468.0],
-                ],
-                [[320.0, 440.0], [307.0, 472.0], [328.0, 487.0]],
-            )),
-            Self::LoopLeft => Some((
-                [
-                    [148.0, 320.0],
-                    [52.0, 335.0],
-                    [30.0, 285.0],
-                    [115.0, 270.0],
-                    [135.0, 266.0],
-                    [145.0, 265.0],
-                    [158.0, 263.0],
-                ],
-                [[192.0, 263.0], [155.0, 274.0], [162.0, 252.0]],
-            )),
-            Self::LoopRight => Some((
-                [
-                    [405.0, 342.0],
-                    [530.0, 350.0],
-                    [560.0, 328.0],
-                    [540.0, 298.0],
-                    [525.0, 281.0],
-                    [490.0, 277.0],
-                    [468.0, 280.0],
-                ],
-                [[440.0, 283.0], [472.0, 296.0], [487.0, 275.0]],
+            Self::LoopTop | Self::LoopBottom | Self::LoopLeft | Self::LoopRight => Some((
+                self.loop_points(NAVIGATION_LOOP_PATH),
+                self.loop_points(NAVIGATION_LOOP_ARROWHEAD),
             )),
             _ => None,
         }
+    }
+
+    /// Maps a point of the canonical left loop onto this glyph's loop. The top
+    /// loop is the left one turned a quarter turn clockwise about the pad's
+    /// centre, and the right and bottom loops mirror the left and top ones
+    /// across the pad's centre lines, so all four share one shape and every
+    /// arrowhead points back at the centre.
+    const fn loop_point(self, point: [f32; 2]) -> [f32; 2] {
+        let [x, y] = point;
+        let side = NAVIGATION_SVG_ARTBOARD;
+        match self {
+            Self::LoopTop => [side - y, x],
+            Self::LoopBottom => [side - y, side - x],
+            Self::LoopRight => [side - x, y],
+            _ => [x, y],
+        }
+    }
+
+    const fn loop_points<const N: usize>(self, points: [[f32; 2]; N]) -> [[f32; 2]; N] {
+        let mut mapped = points;
+        let mut index = 0;
+        while index < N {
+            mapped[index] = self.loop_point(points[index]);
+            index += 1;
+        }
+        mapped
     }
 
     /// Stroked `+`/`-` bars, as `[from, to]` pairs.
@@ -20706,93 +23185,63 @@ impl NavigationGlyph {
             _ => &[],
         }
     }
-
-    fn paint(self, painter: &egui::Painter, origin: Pos2, unit: f32, state: NavigationGlyphState) {
-        let scale = NAVIGATION_SVG_SCALE * unit;
-        if !scale.is_finite() || scale <= 0.0 {
-            return;
-        }
-        let id = egui::Id::new((
-            "navigation_motion",
-            self.bridge_name(),
-            origin.x.to_bits(),
-            origin.y.to_bits(),
-        ));
-        let hover =
-            painter
-                .ctx()
-                .animate_bool_with_time(id, state != NavigationGlyphState::Idle, 0.14);
-        let down = painter.ctx().animate_bool_with_time(
-            id.with("press"),
-            state == NavigationGlyphState::Pressed,
-            0.09,
-        );
-        let press = 1.0 + 0.06 * hover - 0.16 * down;
-        let pivot = self.hit_shape().center();
-        if matches!(
-            self,
-            Self::Plus
-                | Self::Minus
-                | Self::TriangleUp
-                | Self::TriangleDown
-                | Self::TriangleLeft
-                | Self::TriangleRight
-        ) {
-            let center = origin + Vec2::new(pivot[0], pivot[1]) * scale;
-            let radius = if matches!(self, Self::Plus | Self::Minus) {
-                24.0
-            } else {
-                36.0
-            };
-            painter.circle_filled(
-                center,
-                radius * scale,
-                theme::mix(
-                    Color32::from_rgb(37, 47, 63),
-                    Color32::from_rgb(50, 88, 132),
-                    hover,
-                ),
-            );
-        }
-        let at = |point: [f32; 2]| {
-            origin
-                + Vec2::new(
-                    (pivot[0] + (point[0] - pivot[0]) * press) * scale,
-                    (pivot[1] + (point[1] - pivot[1]) * press) * scale,
-                )
-        };
-
-        for bar in self.bars() {
-            navigation_stroke_path(painter, &[at(bar[0]), at(bar[1])], 8.0, scale, state);
-        }
-        if let Some(triangle) = self.triangle() {
-            navigation_solid_polygon(painter, triangle.map(at).to_vec(), scale, state);
-        }
-        if let Some((path, arrowhead)) = self.loop_art() {
-            let points: Vec<Pos2> = navigation_path_points(&path).into_iter().map(at).collect();
-            navigation_stroke_path(painter, &points, 7.0, scale, state);
-            navigation_arrowhead(painter, arrowhead.map(at).to_vec(), scale, state);
-        }
-    }
 }
 
 /// Side of the artwork's square artboard.
 const NAVIGATION_SVG_ARTBOARD: f32 = 600.0;
+
+/// Painted curve of the left rotation loop, the canonical loop the other three
+/// are derived from by [`NavigationGlyph::loop_point`]. It heads out towards
+/// the pad's edge below the centre line, turns around and comes back above
+/// it, ending on a horizontal tangent that points at the pad's centre.
+const NAVIGATION_LOOP_PATH: NavigationPath = [
+    [150.0, 330.0],
+    [50.0, 340.0],
+    [28.0, 290.0],
+    [100.0, 272.0],
+    [118.0, 267.5],
+    [138.0, 266.0],
+    [158.0, 266.0],
+];
+
+/// Length of a loop's arrowhead along the path's end tangent.
+const NAVIGATION_LOOP_ARROWHEAD_LENGTH: f32 = 32.0;
+
+/// Half the width of a loop arrowhead's base.
+const NAVIGATION_LOOP_ARROWHEAD_HALF_WIDTH: f32 = 12.0;
+
+/// Arrowhead of the canonical loop, as `[tip, base, base]`. Its base is
+/// centred on the path's end and its tip carries on along the end tangent,
+/// so the head sits square and symmetric on the stroke.
+const NAVIGATION_LOOP_ARROWHEAD: NavigationTriangle = {
+    let end = NAVIGATION_LOOP_PATH[6];
+    [
+        [end[0] + NAVIGATION_LOOP_ARROWHEAD_LENGTH, end[1]],
+        [end[0], end[1] - NAVIGATION_LOOP_ARROWHEAD_HALF_WIDTH],
+        [end[0], end[1] + NAVIGATION_LOOP_ARROWHEAD_HALF_WIDTH],
+    ]
+};
+
+/// Hit path of the canonical loop: the painted curve carried on to the
+/// arrowhead's tip, so the stroke and its head react alike.
+const NAVIGATION_LOOP_HIT_PATH: NavigationPath = [
+    NAVIGATION_LOOP_PATH[0],
+    NAVIGATION_LOOP_PATH[1],
+    NAVIGATION_LOOP_PATH[2],
+    NAVIGATION_LOOP_PATH[3],
+    NAVIGATION_LOOP_PATH[4],
+    [160.0, 266.0],
+    NAVIGATION_LOOP_ARROWHEAD[0],
+];
+
+/// Radius of a loop's stroked hit path, in artboard units.
+const NAVIGATION_LOOP_HIT_RADIUS: f32 = 24.0;
 
 /// Maps the artwork's artboard onto the pad's 100-unit layout box.
 const NAVIGATION_SVG_SCALE: f32 = NAVIGATION_PAD_DESIGN_SIZE / NAVIGATION_SVG_ARTBOARD;
 
 /// Straight-line samples per cubic segment when flattening a loop path.
 const NAVIGATION_PATH_SAMPLES: usize = 24;
-
-/// The opaque card supplies contrast without stroke halos.
-const NAVIGATION_HALO: Color32 = Color32::TRANSPARENT;
-
-/// Slate background shared with the embedded Unreal navigation pad.
-const NAVIGATION_CARD: Color32 = Color32::from_rgb(25, 33, 46);
-
-/// Corner radius of that card, in the artwork's artboard units.
-const NAVIGATION_CARD_RADIUS: f32 = 56.0;
 
 /// Finds the pad control under `pointer`. `origin` is the top-left corner of
 /// the pad's 100-unit layout box and `unit` its scale.
@@ -20874,72 +23323,6 @@ fn navigation_segment_distance_squared(point: [f32; 2], from: [f32; 2], to: [f32
         point,
         [from[0] + segment[0] * ratio, from[1] + segment[1] * ratio],
     )
-}
-
-/// Draws a stroked artwork path: the optional glow, then the readability halo,
-/// then the stroke itself. `width` is the artwork's `stroke-width`.
-fn navigation_stroke_path(
-    painter: &egui::Painter,
-    points: &[Pos2],
-    width: f32,
-    scale: f32,
-    state: NavigationGlyphState,
-) {
-    let device = |svg: f32| (svg * scale).max(0.7);
-    if let Some(glow) = state.glow() {
-        painter.add(egui::Shape::line(
-            points.to_vec(),
-            Stroke::new(device(width + 18.0), glow),
-        ));
-    }
-    painter.add(egui::Shape::line(
-        points.to_vec(),
-        Stroke::new(device(width + 5.0), NAVIGATION_HALO),
-    ));
-    painter.add(egui::Shape::line(
-        points.to_vec(),
-        Stroke::new(device(width), state.primary()),
-    ));
-}
-
-fn navigation_solid_polygon(
-    painter: &egui::Painter,
-    points: Vec<Pos2>,
-    scale: f32,
-    state: NavigationGlyphState,
-) {
-    let device = |svg: f32| (svg * scale).max(0.7);
-    if let Some(glow) = state.glow() {
-        painter.add(egui::Shape::closed_line(
-            points.clone(),
-            Stroke::new(device(26.0), glow),
-        ));
-    }
-    painter.add(egui::Shape::convex_polygon(
-        points,
-        state.primary(),
-        Stroke::new(device(6.0), NAVIGATION_HALO),
-    ));
-}
-
-fn navigation_arrowhead(
-    painter: &egui::Painter,
-    points: Vec<Pos2>,
-    scale: f32,
-    state: NavigationGlyphState,
-) {
-    let device = |svg: f32| (svg * scale).max(0.7);
-    if let Some(glow) = state.glow() {
-        painter.add(egui::Shape::closed_line(
-            points.clone(),
-            Stroke::new(device(20.0), glow),
-        ));
-    }
-    painter.add(egui::Shape::convex_polygon(
-        points,
-        state.arrowhead_fill(),
-        Stroke::new(device(4.5), state.primary()),
-    ));
 }
 
 fn preference_boolean(value: Option<&str>, default: bool) -> bool {
@@ -21038,8 +23421,10 @@ fn three_d_virtual_world_point(
     }
     let half_height = half_width * rect.height() / rect.width();
     let view_point = glam::Vec3::new(
-        (pointer.x - rect.center().x) / (rect.width() / 2.0) * half_width,
-        -(pointer.y - rect.center().y) / (rect.height() / 2.0) * half_height,
+        ((pointer.x - rect.center().x) / (rect.width() / 2.0) + camera.projection_offset[0])
+            * half_width,
+        (-(pointer.y - rect.center().y) / (rect.height() / 2.0) + camera.projection_offset[1])
+            * half_height,
         -1.0,
     );
     let world = camera.transform.matrix().transform_point3(view_point);
@@ -21428,16 +23813,31 @@ fn apply_navigation_button(
         CameraKind::Top => {
             let controller = TopCameraController::with_pan(centered_on_selection, *top_camera_pan);
             controller.move_camera(home, delta.move_cm);
-            controller.rotate_yaw(home, delta.yaw_radians);
-            controller.rotate_pitch(home, delta.pitch_radians);
+            // Every pad control moves the camera towards the side it sits on,
+            // so a loop's inward arrowhead shows which way the orbited scene's
+            // near side then turns: the left loop orbits the camera left and
+            // the top loop lifts it towards a view from above. Java's
+            // `TopCameraState` deltas turn the aerial camera the other way.
+            controller.rotate_yaw(home, -delta.yaw_radians);
+            controller.rotate_pitch(home, -delta.pitch_radians);
             if delta.horizontal_drag_cm != 0.0 || delta.vertical_drag_cm != 0.0 {
                 let controller =
                     TopCameraController::with_pan(centered_on_selection, *top_camera_pan);
-                *top_camera_pan = controller.pan_from_drag(
-                    home,
-                    delta.horizontal_drag_cm,
-                    delta.vertical_drag_cm,
-                );
+                // Pan a fixed share of the visible width per tick, so the
+                // triangles move the aerial view at the same on-screen speed
+                // at any zoom.
+                let distance = controller.distance_to_view_center(home);
+                let field_of_view = SceneCamera::from_home(home).field_of_view_radians;
+                let visible_width = 2.0 * distance * (field_of_view / 2.0).tan();
+                let scale =
+                    AERIAL_PAD_PAN_VIEW_FRACTION * visible_width / NAVIGATION_TRANSLATION_CM;
+                if scale.is_finite() && scale > 0.0 {
+                    *top_camera_pan = controller.pan_from_drag(
+                        home,
+                        delta.horizontal_drag_cm * scale,
+                        delta.vertical_drag_cm * scale,
+                    );
+                }
             }
         }
         CameraKind::Observer => {
@@ -21541,7 +23941,14 @@ impl eframe::App for SweetHome3dApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        sh3d_app::picker_history::initialize(ui.ctx(), self.shell.portable_preferences(), self.shell.paths().map(|paths| paths.preferences_folder.as_path()));
+        plan_cursor::reset_cursor_image(ui.ctx());
+        sh3d_app::picker_history::initialize(
+            ui.ctx(),
+            self.shell.portable_preferences(),
+            self.shell
+                .paths()
+                .map(|paths| paths.preferences_folder.as_path()),
+        );
         let frame_started = self.frame_profiler.begin_frame(frame, ui.ctx());
         if let Some((bounds, scale_factor)) = ui.ctx().input(|input| {
             let info = input.viewport();
@@ -21558,12 +23965,22 @@ impl eframe::App for SweetHome3dApp {
         self.handle_native_close_request(ui.ctx());
         self.update_recovery(ui.ctx());
         self.poll_home_load(ui.ctx());
-        if sh3d_app::system_fonts::prepare_home(ui.ctx(), &self.home) {
+        self.sync_terrain_evaluation(ui.ctx());
+        let mut font_added = sh3d_app::system_fonts::prepare_home(ui.ctx(), &self.home);
+        if let Some(name) = self.shell.state().default_font_name.as_deref() {
+            for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+                font_added |=
+                    sh3d_app::system_fonts::installed().prepare(ui.ctx(), name, bold, italic);
+            }
+        }
+        if font_added {
+            ui.ctx().request_discard("Activate the default plan font");
             return;
         }
         self.poll_obj_export(ui.ctx());
         self.poll_stored_camera_photos(ui.ctx());
         self.poll_native_print(ui.ctx());
+        self.poll_print_capture(ui.ctx());
         self.tick_video_playback(ui.ctx());
         self.sync_action_states();
         self.restore_detached_3d_view_if_due(ui.ctx());
@@ -21676,7 +24093,7 @@ impl eframe::App for SweetHome3dApp {
                                 .max_rect(furniture_rect)
                                 .layout(Layout::top_down(Align::Min)),
                         );
-                        self.furniture_table(&mut furniture_ui);
+                        self.furniture_workspace(&mut furniture_ui);
                         theme::paint_card_frame(
                             &theme::card_frame_painter(ui),
                             furniture_card,
@@ -21825,9 +24242,19 @@ impl eframe::App for SweetHome3dApp {
                 });
             let _ = ensure_detached_window_owner(&detached_title);
             if apply_initial_bounds {
+                // The Win32 API takes physical pixels; viewport rectangles
+                // and the persisted placement use egui points.
+                let scale = ui.ctx().pixels_per_point();
+                let bounds = self.detached_3d_placement.bounds;
+                let physical_bounds = WindowRect::new(
+                    bounds.x * scale,
+                    bounds.y * scale,
+                    bounds.width * scale,
+                    bounds.height * scale,
+                );
                 let _ = set_detached_window_outer_bounds(
                     &detached_title,
-                    self.detached_3d_placement.bounds,
+                    physical_bounds,
                     self.detached_3d_placement.location_by_platform,
                 );
                 ui.ctx().request_repaint_after(ACTIVE_WORKER_POLL_INTERVAL);
@@ -21835,6 +24262,8 @@ impl eframe::App for SweetHome3dApp {
         }
         self.show_home_furniture_dialog(ui.ctx());
         self.show_site_editor(ui.ctx());
+        self.show_terrain_workspace(ui.ctx());
+        self.show_drawing_set_dialog(ui.ctx());
         self.show_compass_dialog(ui.ctx());
         self.show_wall_dialog(ui.ctx());
         self.show_room_dialog(ui.ctx());
@@ -21845,7 +24274,25 @@ impl eframe::App for SweetHome3dApp {
         self.show_level_dialog(ui.ctx());
         self.show_furniture_import_dialog(ui.ctx());
         self.show_archive_model_choice_dialog(ui.ctx());
+        self.show_fab_library_conversion(ui.ctx());
         self.show_furniture_workshop_window(ui.ctx());
+        #[cfg(debug_assertions)]
+        wall_material_repro::tick(self, ui.ctx());
+        let material_outcome = self.materials_panel.show(
+            ui.ctx(),
+            &mut self.home,
+            &mut self.undo_history,
+            self.current_path.as_deref(),
+        );
+        if material_outcome.committed {
+            self.save_undo_level += 1;
+            self.home.modified = true;
+        }
+        if material_outcome.changed || material_outcome.committed {
+            self.refresh_scene_assets();
+            self.invalidate_plan_assets();
+        }
+        self.route_finish_pick();
         self.show_texture_import_dialog(ui.ctx());
         self.show_asset_licence_review_dialog(ui.ctx());
         self.show_background_image_dialog(ui.ctx());
@@ -21863,10 +24310,18 @@ impl eframe::App for SweetHome3dApp {
         self.show_about_dialog(ui.ctx());
         self.show_close_prompt(ui.ctx());
         self.show_help_window(ui.ctx());
-        match sh3d_app::picker_history::flush(ui.ctx(), self.shell.portable_preferences(), self.shell.paths().map(|paths| paths.preferences_folder.as_path())) {
+        match sh3d_app::picker_history::flush(
+            ui.ctx(),
+            self.shell.portable_preferences(),
+            self.shell
+                .paths()
+                .map(|paths| paths.preferences_folder.as_path()),
+        ) {
             Ok(Some(preferences)) => self.shell.replace_portable_preferences(preferences),
-            Ok(None) => {},
-            Err(error) => self.status = format!("Couldn't save recent colors and textures: {error}"),
+            Ok(None) => {}
+            Err(error) => {
+                self.status = format!("Couldn't save recent colors and textures: {error}")
+            }
         }
         self.flush_native_close(ui.ctx());
         self.frame_profiler.finish_frame(frame_started);
@@ -22126,7 +24581,11 @@ fn library_display_name(path: &Path) -> String {
 }
 
 fn plain_resource_text(value: &str) -> String {
-    if !value.trim_start().to_ascii_lowercase().starts_with("<html>") {
+    if !value
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("<html>")
+    {
         return value.split_whitespace().collect::<Vec<_>>().join(" ");
     }
     let mut output = String::new();
@@ -22326,6 +24785,12 @@ fn prune_asset_manifest(manifest: &mut AssetLicenceManifest, locators: &BTreeSet
 }
 
 fn home_content_locators(home: &Home) -> BTreeSet<String> {
+    fn add_properties(object: &impl sh3d_core::HomeObject, output: &mut BTreeSet<String>) {
+        output.extend(object.properties().values().filter_map(|v| match v {
+            sh3d_core::PropertyValue::Content(c) => Some(c.0.clone()),
+            _ => None,
+        }));
+    }
     fn add_texture(texture: Option<&HomeTexture>, output: &mut BTreeSet<String>) {
         if let Some(texture) = texture {
             output.insert(texture.image.0.clone());
@@ -22333,6 +24798,7 @@ fn home_content_locators(home: &Home) -> BTreeSet<String> {
     }
 
     fn add_piece(piece: &HomePieceOfFurniture, output: &mut BTreeSet<String>) {
+        add_properties(piece, output);
         output.extend(
             [
                 piece.model.as_ref(),
@@ -22357,6 +24823,7 @@ fn home_content_locators(home: &Home) -> BTreeSet<String> {
         add_piece(piece, &mut output);
     }
     for wall in &home.walls {
+        add_properties(wall, &mut output);
         add_texture(wall.left_side_texture.as_ref(), &mut output);
         add_texture(wall.right_side_texture.as_ref(), &mut output);
         add_texture(
@@ -22373,6 +24840,7 @@ fn home_content_locators(home: &Home) -> BTreeSet<String> {
         );
     }
     for room in &home.rooms {
+        add_properties(room, &mut output);
         add_texture(room.floor_texture.as_ref(), &mut output);
         add_texture(room.ceiling_texture.as_ref(), &mut output);
     }
@@ -22521,6 +24989,41 @@ mod app_tests {
     use super::*;
 
     #[test]
+    fn embedded_info_press_uses_physical_corner_and_cannot_start_a_camera_drag() {
+        for pixels_per_point in [1.0, 1.5, 2.0] {
+            let canvas = Rect::from_min_size(Pos2::new(350.0, 580.0),
+                Vec2::new(1564.0 / pixels_per_point, 447.0 / pixels_per_point));
+            let center = Pos2::new(canvas.max.x - 30.0 / pixels_per_point,
+                canvas.min.y + 30.0 / pixels_per_point);
+            let mut viewport = Unreal3dViewport::disabled();
+            let mut pointer = UnrealInfoPointerState::default();
+            assert!(pointer.update(&mut viewport, canvas, pixels_per_point,
+                Some(center), false, false, true), "hover reserves the visible info control");
+            assert!(!viewport.info_panel_visible());
+            // A down/up click delivered in one host frame still activates.
+            assert!(pointer.update(&mut viewport, canvas, pixels_per_point,
+                Some(center), true, false, true));
+            assert!(viewport.info_panel_visible());
+            assert!(pointer.update(&mut viewport, canvas, pixels_per_point,
+                Some(center), false, true, true));
+            assert!(viewport.info_panel_visible(), "holding cannot toggle repeatedly");
+            let outside = canvas.center();
+            assert!(pointer.update(&mut viewport, canvas, pixels_per_point,
+                Some(outside), false, true, true), "an info press cannot become a camera drag");
+            assert!(pointer.update(&mut viewport, canvas, pixels_per_point,
+                Some(outside), false, false, true), "consume the release of the reserved press");
+            assert!(!pointer.update(&mut viewport, canvas, pixels_per_point,
+                Some(outside), false, false, true));
+            assert!(pointer.update(&mut viewport, canvas, pixels_per_point,
+                Some(center), true, false, true));
+            assert!(!viewport.info_panel_visible(), "a second fresh click closes info");
+            assert!(!pointer.update(&mut viewport, canvas, pixels_per_point,
+                Some(center), true, true, false), "a blocked dialog disables the underlying control");
+            assert!(!viewport.info_panel_visible());
+        }
+    }
+
+    #[test]
     fn unreal_toggle_defaults_off_and_remembers_both_choices() {
         let mut app = SweetHome3dApp::default();
         assert!(!app.unreal_enabled());
@@ -22558,6 +25061,48 @@ mod app_tests {
     }
 
     #[test]
+    fn printing_with_unreal_on_prints_its_still_or_says_why_it_could_not() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = SweetHome3dApp::default();
+        app.shell = ActionShell::with_paths(
+            java_source_root(),
+            sh3d_catalog::FileUserPreferencesPaths::new(
+                directory.path().join("preferences"),
+                [directory.path().join("application")],
+            ),
+            sh3d_catalog::PreferenceDefaults::for_language("en_US"),
+        )
+        .unwrap();
+        app.shell
+            .set_preference(UNREAL_ENABLED_PREFERENCE, "true")
+            .unwrap();
+        app.unreal_3d = Unreal3dViewport::disabled();
+        let fallback = directory.path().join("fallback.pdf");
+        assert!(app.begin_print(PrintJobKind::Pdf(fallback.clone())));
+        assert!(
+            app.pending_print_capture.is_none(),
+            "a viewer that isn't presenting is not waited for"
+        );
+        assert!(fallback.is_file());
+        assert!(
+            app.status.contains("printed with the built-in renderer"),
+            "{}",
+            app.status
+        );
+
+        app.captured_print_3d_page = Some(rgba8_to_pdf_raster(7, 5, &[200; 7 * 5 * 4]).unwrap());
+        let report = app
+            .print_to_pdf_path(&directory.path().join("unreal.pdf"))
+            .unwrap();
+        let pdf = String::from_utf8_lossy(&report.bytes);
+        assert!(
+            pdf.contains("/Width 7") && pdf.contains("/Height 5"),
+            "the Unreal still is the printed 3D view"
+        );
+        assert!(app.captured_print_3d_page.is_none());
+    }
+
+    #[test]
     fn unreal_toggle_keeps_previous_choice_if_saving_fails() {
         let directory = tempfile::tempdir().unwrap();
         let folder = directory.path().join("preferences");
@@ -22577,7 +25122,10 @@ mod app_tests {
         app.set_unreal_enabled(true);
         assert!(!app.unreal_enabled());
         assert!(!app.unreal_3d.is_configured());
-        assert!(app.status.contains("Could not save Unreal Engine preference"));
+        assert!(
+            app.status
+                .contains("Could not save Unreal Engine preference")
+        );
     }
 
     #[test]
@@ -22932,6 +25480,7 @@ mod app_tests {
             // Menus.
             "File",
             "Plan",
+            // The Workshop dropdown under "Add to home".
             WORKSHOP_MENU_NAME,
             // Ribbon group captions, one per Java toolbar separator group.
             "FILE",
@@ -23136,6 +25685,29 @@ mod app_tests {
             // Half-transparent ink keeps its alpha when it is re-lit.
             let ghost = SweetHome3dApp::themed_plan_color(PlanColor(0x8000_0000), StyleRole::Wall);
             assert_eq!(ghost.a(), 0x80);
+
+            // Java's white-sheet fills are re-lit instead of glaring on a
+            // dark canvas: walls sink into the canvas and rooms land on a dark
+            // tone that the ink-coloured room text reads on.
+            let wall = SweetHome3dApp::themed_plan_color(PlanColor(0xFFF0_F0F0), StyleRole::Wall);
+            let room = SweetHome3dApp::themed_plan_color(PlanColor(0xFF80_8080), StyleRole::Room);
+            let brightness =
+                |color: Color32| u32::from(color.r()) + u32::from(color.g()) + u32::from(color.b());
+            if theme.is_dark() {
+                let canvas = brightness(palette.editor);
+                let ink = brightness(palette.plan_ink);
+                assert!(
+                    brightness(wall).abs_diff(canvas) <= 6,
+                    "{wall:?} glares on {theme:?}"
+                );
+                assert!(
+                    canvas < brightness(room) && brightness(room) < (canvas + ink) / 2,
+                    "{room:?} is not a dark room tone on {theme:?}"
+                );
+            } else {
+                assert_eq!(wall, Color32::from_rgb(0xF0, 0xF0, 0xF0));
+                assert_eq!(room, Color32::from_rgb(0x80, 0x80, 0x80));
+            }
         }
         theme::set_current(AppTheme::default());
     }
@@ -23530,30 +26102,71 @@ mod app_tests {
         let mut app = SweetHome3dApp::default();
         let temporary = tempfile::tempdir().unwrap();
         image::RgbaImage::from_pixel(2, 2, image::Rgba([120, 80, 40, 255]))
-            .save(temporary.path().join("icon.png")).unwrap();
+            .save(temporary.path().join("icon.png"))
+            .unwrap();
         let mut piece = HomePieceOfFurniture::new("chair", "Chair", 40.0, 40.0, 80.0);
         piece.plan_icon = Some(sh3d_core::ContentProperty("icon.png".into()));
         app.home.furniture.push(piece);
-        let resolved = PlanAssetCache::new(PlanContentSource::standalone(temporary.path())).resolve_for_home(&app.home);
+        let resolved = PlanAssetCache::new(PlanContentSource::standalone(temporary.path()))
+            .resolve_for_home(&app.home);
         assert!(resolved.furniture(&"chair".into()).is_some());
         app.plan_assets = Some(PlanAssetsCache {
-            source_path: None, generation: app.plan_assets_generation,
-            pending_textures: pending_plan_textures(&resolved), resolved: resolved.clone(), textures: BTreeMap::new(),
+            source_path: None,
+            generation: app.plan_assets_generation,
+            pending_textures: pending_plan_textures(&resolved),
+            resolved: resolved.clone(),
+            textures: BTreeMap::new(),
         });
         let context = egui::Context::default();
         app.ensure_plan_assets(&context);
         app.ensure_plan_assets(&context);
-        let texture_ids = app.plan_assets.as_ref().unwrap().textures.iter().map(|(key, value)| (*key, value.id())).collect::<Vec<_>>();
+        let texture_ids = app
+            .plan_assets
+            .as_ref()
+            .unwrap()
+            .textures
+            .iter()
+            .map(|(key, value)| (*key, value.id()))
+            .collect::<Vec<_>>();
         app.invalidate_plan_assets();
-        assert!(app.plan_assets.as_ref().unwrap().resolved.furniture(&"chair".into()).is_some());
+        assert!(
+            app.plan_assets
+                .as_ref()
+                .unwrap()
+                .resolved
+                .furniture(&"chair".into())
+                .is_some()
+        );
         let (sender, receiver) = mpsc::channel();
-        app.plan_assets_job = Some(PlanAssetsJob { source_path: None, generation: app.plan_assets_generation, receiver });
+        app.plan_assets_job = Some(PlanAssetsJob {
+            source_path: None,
+            generation: app.plan_assets_generation,
+            receiver,
+        });
         sender.send(Ok(resolved)).unwrap();
         let scene_revision = app.scene_plan_revision;
         app.ensure_plan_assets(&context);
-        assert_eq!(app.plan_assets.as_ref().unwrap().textures.iter().map(|(key, value)| (*key, value.id())).collect::<Vec<_>>(), texture_ids);
-        assert!(app.plan_assets.as_ref().unwrap().pending_textures.is_empty());
-        assert_eq!(app.scene_plan_revision, scene_revision, "2D texture refresh must not update 3D");
+        assert_eq!(
+            app.plan_assets
+                .as_ref()
+                .unwrap()
+                .textures
+                .iter()
+                .map(|(key, value)| (*key, value.id()))
+                .collect::<Vec<_>>(),
+            texture_ids
+        );
+        assert!(
+            app.plan_assets
+                .as_ref()
+                .unwrap()
+                .pending_textures
+                .is_empty()
+        );
+        assert_eq!(
+            app.scene_plan_revision, scene_revision,
+            "2D texture refresh must not update 3D"
+        );
     }
 
     #[test]
@@ -23662,22 +26275,203 @@ mod app_tests {
         let viewport = plan_cache_test_viewport(0.5);
         let options = plan_cache_test_options(&app);
         let original = app.cached_plan_display_list(viewport, &options);
-        assert!(original.primitives().iter().any(|primitive| primitive.source.as_ref().is_some_and(|source| source.id == id)));
+        assert!(original.primitives().iter().any(|primitive| {
+            primitive
+                .source
+                .as_ref()
+                .is_some_and(|source| source.id == id)
+        }));
         assert!(app.add_level(false));
         let initial_id = app.home.levels[0].id.clone();
         let upper_id = app.home.levels[1].id.clone();
         assert_eq!(app.home.furniture[0].level_id, Some(initial_id.clone()));
         let options = plan_cache_test_options(&app);
         let upper = app.cached_plan_display_list(viewport, &options);
-        assert!(!upper.primitives().iter().any(|primitive| primitive.source.as_ref().is_some_and(|source| source.id == id)));
+        assert!(!upper.primitives().iter().any(|primitive| {
+            primitive
+                .source
+                .as_ref()
+                .is_some_and(|source| source.id == id)
+        }));
         assert!(app.select_level_tab(&initial_id));
         let lower = app.cached_plan_display_list(viewport, &options);
-        assert!(lower.primitives().iter().any(|primitive| primitive.source.as_ref().is_some_and(|source| source.id == id)));
+        assert!(lower.primitives().iter().any(|primitive| {
+            primitive
+                .source
+                .as_ref()
+                .is_some_and(|source| source.id == id)
+        }));
         assert!(app.select_level_tab(&upper_id));
         app.undo_history.undo(&mut app.home).unwrap();
         app.invalidate_plan_display_cache();
         assert!(app.home.levels.is_empty());
         assert!(app.home.furniture[0].level_id.is_none());
+    }
+
+    #[test]
+    fn accepted_preferences_apply_to_wall_preview_and_creation() {
+        let mut app = SweetHome3dApp::default();
+        let original_home_height = app.home.wall_height;
+        let mut preferences = app.shell.preferences_dialog();
+        preferences.draft.unit = PreferenceLengthUnit::Meter;
+        preferences.draft.new_wall_thickness = 23.0;
+        preferences.draft.new_wall_height = 270.0;
+        preferences.draft.new_wall_pattern = "crossHatch".to_owned();
+        assert!(app.apply_preferences_dialog(&mut preferences));
+        app.mode = PlanMode::Walls;
+        app.pending_plan_points_cm = vec![glam::Vec2::ZERO, glam::Vec2::new(100.0, 0.0)];
+        let preview = app.pending_wall_preview(None);
+        assert_eq!(preview[0].thickness, 23.0);
+        assert_eq!(preview[0].height, Some(270.0));
+        assert_eq!(preview[0].pattern.as_deref(), Some("crossHatch"));
+        assert!(app.finish_pending_plan_creation());
+        let wall = app.home.walls.last().unwrap();
+        assert_eq!(wall.thickness, 23.0);
+        assert_eq!(wall.height, Some(270.0));
+        assert_eq!(wall.pattern.as_deref(), Some("crossHatch"));
+        assert_eq!(app.home.wall_height, original_home_height);
+        assert_eq!(
+            app.plan_dialog_strings.centimeter_to_unit(wall.thickness),
+            0.23
+        );
+    }
+
+    #[test]
+    fn wall_creation_tooltip_uses_current_thickness_after_preferences_change() {
+        let mut app = SweetHome3dApp::default();
+        app.mode = PlanMode::Walls;
+        app.pending_plan_points_cm = vec![glam::Vec2::ZERO];
+        let raw = glam::Vec2::new(100.0, 0.0);
+        let viewport = plan_cache_test_viewport(1.0);
+        let snapping = PlanSnappingOptions::default();
+
+        for (thickness_cm, expected) in [(23.0, "Thickness: 0.23 m"), (15.0, "Thickness: 0.15 m")] {
+            let mut preferences = app.shell.preferences_dialog();
+            preferences.draft.language = "en".to_owned();
+            preferences.draft.unit = PreferenceLengthUnit::Meter;
+            preferences.draft.new_wall_thickness = thickness_cm;
+            assert!(app.apply_preferences_dialog(&mut preferences));
+            let feedback =
+                app.pending_plan_feedback(PlanCreationMode::Walls, raw, snapping, viewport);
+            let preview = app.pending_wall_preview(Some(feedback.resolved_point_cm));
+            assert_eq!(preview[0].thickness, thickness_cm);
+            assert_eq!(
+                feedback.tooltip.as_deref().unwrap().lines().last(),
+                Some(expected),
+            );
+        }
+
+        assert!(app.activate_plan_edition(raw));
+        app.plan_edition.tab(true);
+        assert_eq!(
+            app.plan_edition.focused_property(),
+            Some(EditableProperty::Thickness),
+        );
+        for character in "0.42".chars() {
+            assert!(app.type_plan_edition_char(character));
+        }
+        let feedback = app.pending_plan_feedback(PlanCreationMode::Walls, raw, snapping, viewport);
+        assert_eq!(
+            app.pending_wall_preview(Some(feedback.resolved_point_cm))[0].thickness,
+            42.0,
+        );
+        assert_eq!(
+            feedback.tooltip.as_deref().unwrap().lines().last(),
+            Some("Thickness: 0.42 m"),
+        );
+    }
+
+    #[test]
+    fn accepted_preferences_reschedule_and_disable_recovery() {
+        struct Clock(std::sync::atomic::AtomicU64);
+        impl sh3d_recovery::RecoveryClock for Clock {
+            fn now(&self) -> Duration {
+                Duration::from_millis(self.0.load(std::sync::atomic::Ordering::Relaxed))
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let clock = Arc::new(Clock(std::sync::atomic::AtomicU64::new(0)));
+        let mut dependencies = sh3d_recovery::RecoveryDependencies::production(directory.path());
+        dependencies.clock = clock.clone();
+        let mut app = SweetHome3dApp::default();
+        app.recovery = Some(
+            AppRecoveryCoordinator::with_dependencies(DESKTOP_RECOVERY_TICK, dependencies).unwrap(),
+        );
+        app.home.modified = true;
+        let mut preferences = app.shell.preferences_dialog();
+        preferences.draft.auto_save_delay_for_recovery_ms = 120_000;
+        assert!(app.apply_preferences_dialog(&mut preferences));
+        clock.0.store(30_000, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            app.recovery
+                .as_mut()
+                .unwrap()
+                .tick(&app.home, None)
+                .unwrap(),
+            TickResult::Waiting,
+        );
+        clock.0.store(120_000, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(
+            app.recovery
+                .as_mut()
+                .unwrap()
+                .tick(&app.home, None)
+                .unwrap(),
+            TickResult::Queued { dirty: 1, .. }
+        ));
+        preferences.draft.auto_save_delay_for_recovery_ms = 0;
+        assert!(app.apply_preferences_dialog(&mut preferences));
+        clock.0.store(300_000, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            app.recovery
+                .as_mut()
+                .unwrap()
+                .tick(&app.home, None)
+                .unwrap(),
+            TickResult::Disabled,
+        );
+    }
+
+    #[test]
+    fn accepted_preferences_refresh_catalog_language_and_plan_images() {
+        let mut app = SweetHome3dApp::default();
+        let image_generation = app.plan_assets_generation;
+        let mut preferences = app.shell.preferences_dialog();
+        preferences.draft.language = "fr".to_owned();
+        preferences.draft.furniture_catalog_viewed_in_tree = false;
+        preferences.draft.furniture_viewed_from_top = false;
+        preferences.draft.furniture_model_icon_size = 256;
+        assert!(app.apply_preferences_dialog(&mut preferences));
+        assert!(
+            app.catalog
+                .categories
+                .iter()
+                .any(|category| category.name == "Cuisine")
+        );
+        assert!(!app.shell.state().furniture_catalog_viewed_in_tree);
+        assert_eq!(app.plan_assets_generation, image_generation + 1);
+        assert!(
+            app.plan_dialog_strings
+                .text(sh3d_app::plan_dialog_localization::WALL_PANEL, "wall.title")
+                .contains("murs")
+        );
+    }
+
+    #[test]
+    fn accepted_preferences_apply_to_new_home_and_levels() {
+        let mut app = SweetHome3dApp::default();
+        let mut preferences = app.shell.preferences_dialog();
+        preferences.draft.new_wall_height = 285.0;
+        preferences.draft.new_floor_thickness = 18.0;
+        assert!(app.apply_preferences_dialog(&mut preferences));
+        app.sync_action_states();
+        assert!(app.execute_action(ActionId::NEW_HOME));
+        assert_eq!(app.home.wall_height, 285.0);
+        assert!(app.add_level(false));
+        assert_eq!(app.home.levels[0].height, 285.0);
+        assert_eq!(app.home.levels[1].height, 285.0);
+        assert_eq!(app.home.levels[1].floor_thickness, 18.0);
+        assert_eq!(app.home.levels[1].elevation, 303.0);
     }
 
     #[test]
@@ -23966,11 +26760,14 @@ mod app_tests {
     fn producer_driven_photo_polling_has_no_blanket_timer() {
         let mut app = SweetHome3dApp::default();
         let (result_sender, receiver) = mpsc::channel();
-        let (progress_sender, progress_receiver) = mpsc::channel();
+        let (progress_sender, progress_receiver) = mpsc::channel::<RenderProgressReport>();
         app.photo_render_job = Some(PhotoRenderJob {
             receiver,
             progress_receiver,
             cancellation: Arc::new(CancellationToken::default()),
+            started_at: Instant::now(),
+            renderer_label: Arc::new(Mutex::new("Test renderer".to_owned())),
+            fallback_reason: Arc::new(Mutex::new(None)),
         });
         let active_context = egui::Context::default();
         let active_delays = record_repaint_delays(&active_context);
@@ -24166,6 +26963,123 @@ mod app_tests {
     }
 
     #[test]
+    fn single_downloaded_model_offers_sh3f_conversion() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("table.glb");
+        std::fs::write(
+            &source,
+            sh3d_workshop::testing::TriangleGlb::default().build(),
+        )
+        .unwrap();
+        let prepared = FabFurnitureImportWorkflow::default()
+            .prepare_selected_asset(&source, FurnitureImportTarget::Catalog, "Fab furniture")
+            .unwrap();
+        assert!(prepared.library_parts.is_empty());
+        let mut app = SweetHome3dApp::default();
+        app.show_prepared_downloaded_furniture(prepared);
+        assert!(
+            app.fab_library_conversion.is_some(),
+            "single models must offer SH3F conversion"
+        );
+        assert!(app.furniture_import_dialog.is_none());
+        let mut dialog = app.fab_library_conversion.take().unwrap();
+        assert_eq!(dialog.selected, vec![true]);
+        assert_eq!(dialog.prepared.library_entries().len(), 1);
+        dialog.prepared.library_entries_mut()[0].furniture.name = "Converted table".into();
+        let library = directory.path().join("single-table.sh3f");
+        sh3d_app::fab_library::write_furniture_library(
+            &library,
+            &dialog.prepared.library_entries().iter().collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let catalog =
+            sh3d_catalog::load_furniture_library(&library, &CatalogLocale::en_us()).unwrap();
+        assert_eq!(catalog.items.len(), 1);
+        assert_eq!(catalog.items[0].name, "Converted table");
+        let strings = ImportWizardStrings::load(&app.shell, true);
+        app.show_downloaded_furniture_wizard(dialog.prepared, strings);
+        assert!(app.furniture_import_dialog.is_some());
+        assert!(app.fab_library_conversion.is_none());
+    }
+
+    #[test]
+    fn converted_library_provenance_survives_portable_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("chair.glb");
+        std::fs::write(
+            &source,
+            sh3d_workshop::testing::TriangleGlb::default().build(),
+        )
+        .unwrap();
+        let mut prepared = FabFurnitureImportWorkflow::default()
+            .prepare_selected_asset(&source, FurnitureImportTarget::Catalog, "Fab furniture")
+            .unwrap();
+        prepared.provenance = AssetProvenance {
+            source_url: Some("https://www.fab.com/listings/library-chair".into()),
+            ..Default::default()
+        };
+        let library = directory.path().join("chair.sh3f");
+        sh3d_app::fab_library::write_furniture_library(&library, &[&prepared, &prepared]).unwrap();
+        let catalog =
+            sh3d_catalog::load_furniture_library(&library, &CatalogLocale::en_us()).unwrap();
+        let item = catalog.items[0].clone();
+        let model_locator = catalog_content_property(&item.model).0;
+        let mut app = SweetHome3dApp::default();
+        app.catalog_asset_provenance.insert(
+            model_locator.clone(),
+            sh3d_app::fab_library::library_asset_provenance(&item).unwrap(),
+        );
+        append_user_furniture(&mut app.catalog, item.clone());
+        app.add_catalog_piece(&item);
+        assert!(app.ensure_used_catalog_asset_manifests(), "{}", app.status);
+        let manifest = app
+            .asset_licence_manifest
+            .as_ref()
+            .expect("used library provenance must survive saving");
+        assert!(
+            manifest
+                .assets
+                .iter()
+                .any(|entry| entry.archive_entry == model_locator)
+        );
+        assert!(
+            manifest
+                .assets
+                .iter()
+                .all(|entry| entry.provenance == prepared.provenance)
+        );
+        assert!(
+            manifest
+                .assets
+                .iter()
+                .all(|entry| entry.archive_entry.contains("!/piece-1/"))
+        );
+        let target = directory.path().join("portable.sh3d");
+        assert!(!app.save_to_path(&target, 0));
+        let mut review = app.asset_licence_review.take().unwrap();
+        review.accept_all(app.asset_licence_review_workflow.decisions_mut());
+        app.synchronize_asset_licence_availability();
+        app.pending_portable_save = None;
+        assert!(app.save_to_path(&target, 0), "{}", app.status);
+        let saved = read_home(File::open(&target).unwrap()).unwrap();
+        let saved_manifest = saved.asset_licence_manifest.unwrap();
+        assert!(!saved_manifest.assets.is_empty());
+        assert!(
+            saved_manifest
+                .assets
+                .iter()
+                .all(|entry| entry.provenance == prepared.provenance)
+        );
+        assert!(app.save_to_path(&target, 0), "{}", app.status);
+        assert_eq!(
+            read_home(File::open(&target).unwrap())
+                .unwrap()
+                .asset_licence_manifest,
+            Some(saved_manifest)
+        );
+    }
+
+    #[test]
     fn catalog_furniture_keeps_full_provenance_until_it_enters_a_home() {
         let directory = tempfile::tempdir().unwrap();
         let model_path = directory.path().join("chair.obj");
@@ -24187,7 +27101,8 @@ mod app_tests {
         assert!(app.asset_licence_manifest.is_none());
         let item = app.user_catalog_furniture.last().unwrap().clone();
         assert_eq!(
-            app.catalog_asset_provenance.get(&item.model.resource),
+            app.catalog_asset_provenance
+                .get(&catalog_content_property(&item.model).0),
             Some(&provenance)
         );
 
@@ -24706,6 +27621,26 @@ mod app_tests {
         events: Vec<egui::Event>,
         show_room_dialog: bool,
     ) {
+        run_plan_test_frame_with_modifiers(
+            app,
+            context,
+            time,
+            events,
+            egui::Modifiers::NONE,
+            show_room_dialog,
+        );
+    }
+
+    fn run_plan_test_frame_with_modifiers(
+        app: &mut SweetHome3dApp,
+        context: &egui::Context,
+        time: f64,
+        events: Vec<egui::Event>,
+        modifiers: egui::Modifiers,
+        show_room_dialog: bool,
+    ) {
+        let mut events = events;
+        events.insert(0, egui::Event::ModifiersChanged(modifiers));
         let output = context.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
@@ -24721,6 +27656,264 @@ mod app_tests {
             },
         );
         output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn middle_drag_freely_pans_both_axes_and_shift_middle_drag_rotates_only_plan() {
+        let mut app = SweetHome3dApp::default();
+        app.home.compass.visible = false;
+        app.home.rooms.push(sample_room("pan-room", None, None));
+        let camera_before = app.home.top_camera.clone();
+        let context = plan_modal_test_context();
+        let start = PLAN_MODAL_TEST_POINTER;
+        let moved = start + Vec2::new(75.0, 65.0);
+        run_plan_modal_test_frame(
+            &mut app,
+            &context,
+            0.0,
+            vec![egui::Event::PointerMoved(start)],
+            false,
+        );
+        run_plan_modal_test_frame(
+            &mut app,
+            &context,
+            0.1,
+            vec![egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Middle,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            false,
+        );
+        run_plan_modal_test_frame(
+            &mut app,
+            &context,
+            0.2,
+            vec![egui::Event::PointerMoved(moved)],
+            false,
+        );
+        assert_eq!(app.plan_view_offset_px, Vec2::new(75.0, 65.0));
+        run_plan_modal_test_frame(
+            &mut app,
+            &context,
+            0.3,
+            vec![egui::Event::PointerButton {
+                pos: moved,
+                button: egui::PointerButton::Middle,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            false,
+        );
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        run_plan_test_frame_with_modifiers(
+            &mut app,
+            &context,
+            0.4,
+            vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Middle,
+                    pressed: true,
+                    modifiers: shift,
+                },
+            ],
+            shift,
+            false,
+        );
+        assert!(
+            app.plan_middle_gesture.is_some(),
+            "shift middle press did not start the gesture"
+        );
+        assert!(
+            app.plan_middle_gesture.unwrap().rotating,
+            "shift was not captured"
+        );
+        run_plan_test_frame_with_modifiers(
+            &mut app,
+            &context,
+            0.5,
+            vec![egui::Event::PointerMoved(start + Vec2::new(100.0, 0.0))],
+            shift,
+            false,
+        );
+        assert!(
+            (app.plan_rotation_radians - 1.0).abs() < 1.0e-5,
+            "angle was {}",
+            app.plan_rotation_radians
+        );
+        assert_ne!(app.plan_view_offset_px, Vec2::new(75.0, 65.0));
+        assert_eq!(app.home.top_camera, camera_before);
+        assert!(!app.home.modified);
+    }
+
+    #[test]
+    fn plan_modal_blocks_middle_pan_and_rotation() {
+        let mut app = app_with_open_plan_modal();
+        let context = plan_modal_test_context();
+        let start = PLAN_MODAL_TEST_POINTER;
+        run_plan_modal_test_frame(
+            &mut app,
+            &context,
+            0.0,
+            vec![egui::Event::PointerMoved(start)],
+            true,
+        );
+        run_plan_test_frame_with_modifiers(
+            &mut app,
+            &context,
+            0.1,
+            vec![egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Middle,
+                pressed: true,
+                modifiers: egui::Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            }],
+            egui::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            true,
+        );
+        run_plan_test_frame_with_modifiers(
+            &mut app,
+            &context,
+            0.2,
+            vec![egui::Event::PointerMoved(start + Vec2::new(100.0, 50.0))],
+            egui::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            true,
+        );
+        assert_eq!(app.plan_view_offset_px, Vec2::ZERO);
+        assert_eq!(app.plan_rotation_radians, 0.0);
+    }
+
+    #[test]
+    fn rotate_plan_button_chooses_next_clockwise_cardinal_angle() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let close = |actual: f32, expected: f32| {
+            assert!((actual - expected).abs() < 1.0e-5, "{actual} != {expected}")
+        };
+        close(next_clockwise_plan_quarter_turn(0.0), FRAC_PI_2);
+        close(next_clockwise_plan_quarter_turn(0.3), FRAC_PI_2);
+        close(next_clockwise_plan_quarter_turn(FRAC_PI_2), PI);
+        close(next_clockwise_plan_quarter_turn(PI + 0.2), 3.0 * FRAC_PI_2);
+        close(next_clockwise_plan_quarter_turn(3.0 * FRAC_PI_2), 0.0);
+        close(next_clockwise_plan_quarter_turn(-0.2), 0.0);
+        close(next_clockwise_plan_quarter_turn(-0.000_001), 0.0);
+    }
+
+    #[test]
+    fn shift_middle_rotation_accepts_horizontal_and_vertical_drag() {
+        assert_eq!(plan_rotation_drag_pixels(Vec2::new(100.0, 20.0)), 100.0);
+        assert_eq!(plan_rotation_drag_pixels(Vec2::new(20.0, -100.0)), -100.0);
+    }
+
+    #[test]
+    fn plan_rotation_keeps_the_visible_center_fixed() {
+        let mut app = SweetHome3dApp::default();
+        app.home.rooms.push(sample_room("pivot-room", None, None));
+        app.last_plan_canvas_size = Vec2::new(800.0, 600.0);
+        app.plan_view_offset_px = Vec2::new(140.0, -80.0);
+        let canvas = Rect::from_min_size(Pos2::ZERO, app.last_plan_canvas_size);
+        let center = glam::Vec2::new(canvas.center().x, canvas.center().y);
+        let (min, max) = app.home_plan_bounds().unwrap();
+        let (base, _) = plan_transform(
+            &app.home,
+            canvas,
+            min,
+            max,
+            app.last_plan_scale_base * JAVA_REFERENCE_RESOLUTION_SCALE,
+        );
+        let before = base
+            .with_view(0.0, center, glam::Vec2::new(140.0, -80.0))
+            .screen_to_model(center);
+        app.rotate_plan_view_to(0.7);
+        let after = base
+            .with_view(
+                app.plan_rotation_radians,
+                center,
+                glam::Vec2::new(app.plan_view_offset_px.x, app.plan_view_offset_px.y),
+            )
+            .screen_to_model(center);
+        assert!((after - before).length() < 1.0e-4);
+    }
+
+    #[test]
+    fn distant_scene_resources_do_not_change_plan_zoom_or_selected_plan_bounds() {
+        let mut app = SweetHome3dApp::default();
+        app.home.compass.visible = false;
+        app.home.furniture.push(HomePieceOfFurniture::new("chair", "Chair", 40., 40., 90.));
+        let bounds = app.home_plan_bounds().unwrap();
+        let mut bank = HomePieceOfFurniture::new("bank", "Bank", 80000., 46500., 1049.8);
+        bank.set_plan_visible(false);
+        app.home.furniture.push(bank);
+        app.home.set_selected_items(vec!["bank".into()]);
+        assert_eq!(app.home_plan_bounds(), Some(bounds));
+        assert_eq!(selected_plan_bounds(&app.home), None);
+        assert!(app.home.furniture[1].visible);
+        app.home.furniture[1].set_plan_visible(true);
+        assert_ne!(app.home_plan_bounds(), Some(bounds));
+        assert!(selected_plan_bounds(&app.home).is_some());
+    }
+
+    #[test]
+    fn rotated_grid_bounds_cover_every_canvas_corner() {
+        let canvas = Rect::from_min_size(Pos2::new(20.0, 30.0), Vec2::new(800.0, 600.0));
+        let transform = PlanTransform::new(glam::Vec2::new(50.0, 70.0), 0.6).with_view(
+            0.7,
+            glam::Vec2::new(canvas.center().x, canvas.center().y),
+            glam::Vec2::new(75.0, -40.0),
+        );
+        let bounds = plan_grid_viewport(canvas, transform).bounds_cm;
+        for corner in [
+            canvas.left_top(),
+            canvas.right_top(),
+            canvas.right_bottom(),
+            canvas.left_bottom(),
+        ] {
+            let model = transform.screen_to_model(glam::Vec2::new(corner.x, corner.y));
+            assert!(model.cmpge(bounds.min).all() && model.cmple(bounds.max).all());
+        }
+    }
+
+    #[test]
+    fn plan_rulers_follow_rotated_screen_axes() {
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let center = glam::Vec2::new(canvas.center().x, canvas.center().y);
+        let transform = PlanTransform::new(glam::Vec2::ZERO, 1.0).with_view(
+            std::f32::consts::FRAC_PI_2,
+            center,
+            glam::Vec2::ZERO,
+        );
+        let (horizontal, reverse_horizontal) = rotated_ruler_display_list(
+            canvas,
+            transform,
+            17.0,
+            LengthUnitSystem::Metric,
+            PlanRulerOrientation::Horizontal,
+        );
+        let (vertical, reverse_vertical) = rotated_ruler_display_list(
+            canvas,
+            transform,
+            17.0,
+            LengthUnitSystem::Metric,
+            PlanRulerOrientation::Vertical,
+        );
+        assert!(reverse_horizontal);
+        assert!(!reverse_vertical);
+        assert!(!horizontal.primitives().is_empty());
+        assert!(!vertical.primitives().is_empty());
     }
 
     fn app_with_open_plan_modal() -> SweetHome3dApp {
@@ -24851,6 +28044,146 @@ mod app_tests {
         assert_eq!(active.pending_plan_points_cm.len(), 1);
     }
 
+    fn click_wall_creation_test_point(
+        app: &mut SweetHome3dApp,
+        context: &egui::Context,
+        time: f64,
+        pointer: Pos2,
+    ) {
+        for (offset, pressed) in [(0.0, true), (0.05, false)] {
+            run_plan_modal_test_frame(
+                app,
+                context,
+                time + offset,
+                vec![
+                    egui::Event::PointerMoved(pointer),
+                    egui::Event::PointerButton {
+                        pos: pointer,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                false,
+            );
+        }
+    }
+
+    #[test]
+    fn wall_creation_escape_keeps_confirmed_segments_and_discards_preview() {
+        let mut app = plan_plain_window_test_app(PlanMode::Walls, false);
+        let mut preferences = app.shell.state().clone();
+        preferences.magnetism_enabled = false;
+        preferences.new_wall_thickness = 23.0;
+        app.shell.apply_preferences(preferences).unwrap();
+        let context = plan_modal_test_context();
+        run_plan_modal_test_frame(&mut app, &context, 0.0, Vec::new(), false);
+        for (index, pointer) in [
+            Pos2::new(400.0, 250.0),
+            Pos2::new(600.0, 250.0),
+            Pos2::new(600.0, 400.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            click_wall_creation_test_point(&mut app, &context, index as f64 + 1.0, pointer);
+        }
+        let confirmed_points = app.pending_plan_points_cm.clone();
+        assert_eq!(confirmed_points.len(), 3);
+        run_plan_modal_test_frame(
+            &mut app,
+            &context,
+            4.0,
+            vec![egui::Event::PointerMoved(Pos2::new(450.0, 400.0))],
+            false,
+        );
+        run_plan_modal_test_frame(
+            &mut app,
+            &context,
+            4.1,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            false,
+        );
+        assert_eq!(
+            app.home.walls.len(),
+            2,
+            "Escape must keep both confirmed walls"
+        );
+        for (wall, points) in app.home.walls.iter().zip(confirmed_points.windows(2)) {
+            assert_eq!(glam::Vec2::new(wall.x_start, wall.y_start), points[0]);
+            assert_eq!(glam::Vec2::new(wall.x_end, wall.y_end), points[1]);
+            assert_eq!(wall.thickness, 23.0);
+        }
+        assert_eq!(
+            app.home.walls[0].wall_at_end_id.as_ref(),
+            Some(&app.home.walls[1].id)
+        );
+        assert_eq!(
+            app.home.walls[1].wall_at_start_id.as_ref(),
+            Some(&app.home.walls[0].id)
+        );
+        assert!(app.pending_plan_points_cm.is_empty());
+        assert!(app.pending_plan_snap_targets.is_empty());
+        assert!(app.pending_wall_thickness_cm.is_empty());
+        assert!(app.pending_wall_preview(Some(glam::Vec2::ZERO)).is_empty());
+        assert!(!app.plan_edition.is_active());
+        assert_eq!(app.mode, PlanMode::Walls);
+        assert!(app.home.modified);
+        assert_eq!(app.undo_history.past_len(), 1);
+        assert!(!app.cancel_pending_plan_creation());
+        app.undo_history.undo(&mut app.home).unwrap();
+        assert!(app.home.walls.is_empty());
+        app.undo_history.redo(&mut app.home).unwrap();
+        assert_eq!(app.home.walls.len(), 2);
+    }
+
+    #[test]
+    fn wall_creation_double_click_finishes_chain_in_separate_or_batched_frames() {
+        for batched in [false, true] {
+            let mut app = plan_plain_window_test_app(PlanMode::Walls, false);
+            let mut preferences = app.shell.state().clone();
+            preferences.magnetism_enabled = false;
+            app.shell.apply_preferences(preferences).unwrap();
+            let context = plan_modal_test_context();
+            run_plan_modal_test_frame(&mut app, &context, 0.0, Vec::new(), false);
+            click_wall_creation_test_point(&mut app, &context, 1.0, Pos2::new(400.0, 250.0));
+            click_wall_creation_test_point(&mut app, &context, 2.0, Pos2::new(600.0, 250.0));
+            let pointer = Pos2::new(600.0, 400.0);
+            if batched {
+                let mut events = vec![egui::Event::PointerMoved(pointer)];
+                events.extend([true, false, true, false].into_iter().map(|pressed| {
+                    egui::Event::PointerButton {
+                        pos: pointer,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }
+                }));
+                run_plan_modal_test_frame(&mut app, &context, 3.0, events, false);
+            } else {
+                click_wall_creation_test_point(&mut app, &context, 3.0, pointer);
+                click_wall_creation_test_point(&mut app, &context, 3.1, pointer);
+            }
+            assert_eq!(app.home.walls.len(), 2, "batched={batched}");
+            assert!(app.pending_plan_points_cm.is_empty(), "batched={batched}");
+            assert!(app.pending_wall_preview(Some(glam::Vec2::ZERO)).is_empty());
+            assert_eq!(app.mode, PlanMode::Walls);
+            assert_eq!(app.undo_history.past_len(), 1);
+            click_wall_creation_test_point(&mut app, &context, 4.0, Pos2::new(450.0, 400.0));
+            assert_eq!(app.pending_plan_points_cm.len(), 1);
+            assert_eq!(app.home.walls.len(), 2);
+            assert!(app.cancel_pending_plan_creation());
+            assert_eq!(app.home.walls.len(), 2);
+            assert_eq!(app.undo_history.past_len(), 1);
+        }
+    }
+
     #[test]
     fn plain_window_blocks_room_point_click_but_idle_plan_allows_it() {
         let mut blocked = plan_plain_window_test_app(PlanMode::Rooms, true);
@@ -24900,7 +28233,8 @@ mod app_tests {
     #[test]
     fn furniture_plan_double_click_opens_modify_even_when_clicks_arrive_in_one_frame() {
         let mut app = plan_plain_window_test_app(PlanMode::Select, false);
-        let mut piece = sh3d_core::HomePieceOfFurniture::new("clicked-chair", "Chair", 1000.0, 1000.0, 80.0);
+        let mut piece =
+            sh3d_core::HomePieceOfFurniture::new("clicked-chair", "Chair", 1000.0, 1000.0, 80.0);
         piece.x = 500.0;
         piece.y = 500.0;
         app.home.furniture.push(piece);
@@ -24908,12 +28242,28 @@ mod app_tests {
         app.clipboard.set_focus(AppClipboardFocus::Plan);
         let context = plan_modal_test_context();
         let pointer = PLAN_MODAL_TEST_POINTER;
-        run_plan_modal_test_frame(&mut app, &context, 0.0, vec![egui::Event::PointerMoved(pointer)], false);
-        let events = [true, false, true, false].into_iter().map(|pressed| egui::Event::PointerButton {
-            pos: pointer, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-        }).collect();
+        run_plan_modal_test_frame(
+            &mut app,
+            &context,
+            0.0,
+            vec![egui::Event::PointerMoved(pointer)],
+            false,
+        );
+        let events = [true, false, true, false]
+            .into_iter()
+            .map(|pressed| egui::Event::PointerButton {
+                pos: pointer,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .collect();
         run_plan_modal_test_frame(&mut app, &context, 0.1, events, false);
-        assert!(app.home_furniture_dialog.is_some(), "Double-click selected {:?} but did not open Modify", app.home.selected_item_ids());
+        assert!(
+            app.home_furniture_dialog.is_some(),
+            "Double-click selected {:?} but did not open Modify",
+            app.home.selected_item_ids()
+        );
     }
 
     #[test]
@@ -24922,7 +28272,8 @@ mod app_tests {
         let mut preferences = app.shell.state().clone();
         preferences.editing_in_3d_view_enabled = false;
         app.shell.apply_preferences(preferences).unwrap();
-        let mut piece = HomePieceOfFurniture::new("click-cache-chair", "Chair", 1000.0, 1000.0, 80.0);
+        let mut piece =
+            HomePieceOfFurniture::new("click-cache-chair", "Chair", 1000.0, 1000.0, 80.0);
         piece.x = 500.0;
         piece.y = 500.0;
         app.home.furniture.push(piece);
@@ -24937,25 +28288,50 @@ mod app_tests {
         app.clipboard.set_focus(AppClipboardFocus::Plan);
         let context = plan_modal_test_context();
         let pointer = PLAN_MODAL_TEST_POINTER;
-        run_plan_modal_test_frame(&mut app, &context, 0.0, vec![egui::Event::PointerMoved(pointer)], false);
+        run_plan_modal_test_frame(
+            &mut app,
+            &context,
+            0.0,
+            vec![egui::Event::PointerMoved(pointer)],
+            false,
+        );
         let original_key = app.ensure_raster_scene();
         let original_scene = Arc::clone(&app.raster_scene_cache.as_ref().unwrap().scene);
         for (index, pressed) in [true, false, true, false].into_iter().enumerate() {
-            run_plan_modal_test_frame(&mut app, &context, 0.05 * (index + 1) as f64, vec![egui::Event::PointerButton {
-                pos: pointer, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-            }], false);
-            assert_eq!(app.ensure_raster_scene(), original_key, "A selection-only click must not rebuild or upload 3D geometry (event {index})");
-            assert!(Arc::ptr_eq(&original_scene, &app.raster_scene_cache.as_ref().unwrap().scene));
+            run_plan_modal_test_frame(
+                &mut app,
+                &context,
+                0.05 * (index + 1) as f64,
+                vec![egui::Event::PointerButton {
+                    pos: pointer,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                false,
+            );
+            assert_eq!(
+                app.ensure_raster_scene(),
+                original_key,
+                "A selection-only click must not rebuild or upload 3D geometry (event {index})"
+            );
+            assert!(Arc::ptr_eq(
+                &original_scene,
+                &app.raster_scene_cache.as_ref().unwrap().scene
+            ));
         }
         assert!(app.home_furniture_dialog.is_some());
     }
 
     fn popup_action_ids(entries: &[MenuEntry]) -> Vec<ActionId> {
-        entries.iter().flat_map(|entry| match entry {
-            MenuEntry::Action(action) => vec![action.id],
-            MenuEntry::Submenu(menu) => popup_action_ids(&menu.entries),
-            MenuEntry::Separator => Vec::new(),
-        }).collect()
+        entries
+            .iter()
+            .flat_map(|entry| match entry {
+                MenuEntry::Action(action) => vec![action.id],
+                MenuEntry::Submenu(menu) => popup_action_ids(&menu.entries),
+                MenuEntry::Separator => Vec::new(),
+            })
+            .collect()
     }
 
     #[test]
@@ -24965,19 +28341,31 @@ mod app_tests {
         preferences.editing_in_3d_view_enabled = false;
         app.shell.apply_preferences(preferences).unwrap();
         let mut piece = HomePieceOfFurniture::new("popup-chair", "Chair", 5000.0, 5000.0, 80.0);
-        piece.x = 2500.0; piece.y = 2500.0;
+        piece.x = 2500.0;
+        piece.y = 2500.0;
         app.home.furniture.push(piece);
         app.plan_assets = Some(PlanAssetsCache {
-            source_path: None, generation: app.plan_assets_generation,
-            resolved: ResolvedPlanAssets::default(), textures: BTreeMap::new(), pending_textures: VecDeque::new(),
+            source_path: None,
+            generation: app.plan_assets_generation,
+            resolved: ResolvedPlanAssets::default(),
+            textures: BTreeMap::new(),
+            pending_textures: VecDeque::new(),
         });
         app.home.set_selected_items(Vec::new());
         let context = plan_modal_test_context();
         run_plan_modal_test_frame(&mut app, &context, 0.0, vec![], false);
         let before = app.ensure_raster_scene();
         let scene = Arc::clone(&app.raster_scene_cache.as_ref().unwrap().scene);
-        assert!(click_plan_test_pointer(&mut app, &context, egui::PointerButton::Secondary, false));
-        assert!(app.home.selected_item_ids().is_empty(), "right click must not replace Java's selection");
+        assert!(click_plan_test_pointer(
+            &mut app,
+            &context,
+            egui::PointerButton::Secondary,
+            false
+        ));
+        assert!(
+            app.home.selected_item_ids().is_empty(),
+            "right click must not replace Java's selection"
+        );
         assert!(!app.plan_context_hits.is_empty());
         let menu = Arc::clone(&app.plan_context_entries);
         let hits = Arc::clone(&app.plan_context_hits);
@@ -24986,7 +28374,10 @@ mod app_tests {
             assert!(Arc::ptr_eq(&menu, &app.plan_context_entries));
             assert!(Arc::ptr_eq(&hits, &app.plan_context_hits));
             assert_eq!(app.ensure_raster_scene(), before);
-            assert!(Arc::ptr_eq(&scene, &app.raster_scene_cache.as_ref().unwrap().scene));
+            assert!(Arc::ptr_eq(
+                &scene,
+                &app.raster_scene_cache.as_ref().unwrap().scene
+            ));
         }
     }
 
@@ -24994,8 +28385,11 @@ mod app_tests {
     fn plan_context_room_points_require_an_exclusive_room_selection_and_vertex() {
         let mut app = plan_plain_window_test_app(PlanMode::Select, false);
         app.home.rooms.push(sample_room("context-room", None, None));
-        app.home.furniture.push(HomePieceOfFurniture::new("chair", "Chair", 40.0, 40.0, 80.0));
-        app.home.set_selected_items(vec!["context-room".into(), "chair".into()]);
+        app.home.furniture.push(HomePieceOfFurniture::new(
+            "chair", "Chair", 40.0, 40.0, 80.0,
+        ));
+        app.home
+            .set_selected_items(vec!["context-room".into(), "chair".into()]);
         app.sync_action_states();
         app.prepare_plan_context_menu(glam::Vec2::ZERO, vec![]);
         assert!(!popup_action_ids(&app.plan_context_entries).contains(&ActionId::ADD_ROOM_POINT));
@@ -25005,8 +28399,13 @@ mod app_tests {
         app.prepare_plan_context_menu(vertex, vec![]);
         assert!(popup_action_ids(&app.plan_context_entries).contains(&ActionId::DELETE_ROOM_POINT));
         app.prepare_plan_context_menu(glam::Vec2::splat(10000.0), vec![]);
-        assert!(!popup_action_ids(&app.plan_context_entries).contains(&ActionId::DELETE_ROOM_POINT));
-        assert!(app.actions[ActionId::DELETE_ROOM_POINT].enabled, "popup filtering must not overwrite shared action state");
+        assert!(
+            !popup_action_ids(&app.plan_context_entries).contains(&ActionId::DELETE_ROOM_POINT)
+        );
+        assert!(
+            app.actions[ActionId::DELETE_ROOM_POINT].enabled,
+            "popup filtering must not overwrite shared action state"
+        );
     }
 
     #[test]
@@ -25015,19 +28414,38 @@ mod app_tests {
         let mut preferences = app.shell.state().clone();
         preferences.editing_in_3d_view_enabled = false;
         app.shell.apply_preferences(preferences).unwrap();
-        app.home.furniture.push(HomePieceOfFurniture::new("chair", "Chair", 40.0, 40.0, 80.0));
+        app.home.furniture.push(HomePieceOfFurniture::new(
+            "chair", "Chair", 40.0, 40.0, 80.0,
+        ));
         app.home.set_selected_items(vec!["chair".into()]);
         let before = app.ensure_raster_scene();
         let scene = Arc::clone(&app.raster_scene_cache.as_ref().unwrap().scene);
         let generation = (app.scene_assets_generation, app.plan_assets_generation);
-        for id in [ActionId::LOCK_BASE_PLAN, ActionId::UNDO, ActionId::REDO,
-            ActionId::UNLOCK_BASE_PLAN, ActionId::TOGGLE_BOLD_STYLE, ActionId::UNDO, ActionId::REDO,
-            ActionId::ZOOM_IN, ActionId::ZOOM_OUT, ActionId::PAN, ActionId::SELECT] {
+        for id in [
+            ActionId::LOCK_BASE_PLAN,
+            ActionId::UNDO,
+            ActionId::REDO,
+            ActionId::UNLOCK_BASE_PLAN,
+            ActionId::TOGGLE_BOLD_STYLE,
+            ActionId::UNDO,
+            ActionId::REDO,
+            ActionId::ZOOM_IN,
+            ActionId::ZOOM_OUT,
+            ActionId::PAN,
+            ActionId::SELECT,
+        ] {
             app.sync_action_states();
             assert!(app.execute_action(id), "{id}");
             assert_eq!(app.ensure_raster_scene(), before, "{id} rebuilt the scene");
-            assert!(Arc::ptr_eq(&scene, &app.raster_scene_cache.as_ref().unwrap().scene));
-            assert_eq!((app.scene_assets_generation, app.plan_assets_generation), generation, "{id}");
+            assert!(Arc::ptr_eq(
+                &scene,
+                &app.raster_scene_cache.as_ref().unwrap().scene
+            ));
+            assert_eq!(
+                (app.scene_assets_generation, app.plan_assets_generation),
+                generation,
+                "{id}"
+            );
         }
     }
 
@@ -25051,13 +28469,32 @@ mod app_tests {
         let reloaded = read_home_xml(Cursor::new(xml)).unwrap().home;
         assert_eq!(reloaded.labels, app.home.labels);
         assert_eq!(reloaded.labels[0].text, "First line\nSecond line");
-        assert_eq!(reloaded.labels[0].style.as_ref().unwrap().font_name.as_deref(), Some("Arial Narrow"));
-        for id in [ActionId::UNDO, ActionId::UNDO, ActionId::REDO, ActionId::REDO] {
+        assert_eq!(
+            reloaded.labels[0]
+                .style
+                .as_ref()
+                .unwrap()
+                .font_name
+                .as_deref(),
+            Some("Arial Narrow")
+        );
+        for id in [
+            ActionId::UNDO,
+            ActionId::UNDO,
+            ActionId::REDO,
+            ActionId::REDO,
+        ] {
             app.sync_action_states();
             assert!(app.execute_action(id));
             assert_eq!(app.ensure_raster_scene(), before);
-            assert!(Arc::ptr_eq(&scene, &app.raster_scene_cache.as_ref().unwrap().scene));
-            assert_eq!((app.scene_assets_generation, app.plan_assets_generation), generation);
+            assert!(Arc::ptr_eq(
+                &scene,
+                &app.raster_scene_cache.as_ref().unwrap().scene
+            ));
+            assert_eq!(
+                (app.scene_assets_generation, app.plan_assets_generation),
+                generation
+            );
         }
     }
 
@@ -25077,17 +28514,33 @@ mod app_tests {
         let check = |app: &mut SweetHome3dApp, visible: bool| {
             app.ensure_raster_scene();
             for scene in [&app.raster_scene_cache, &app.unreal_raster_scene_cache] {
-                assert_eq!(scene.as_ref().unwrap().scene.triangle_groups.iter().any(|g| g.group == group), visible);
+                assert_eq!(
+                    scene
+                        .as_ref()
+                        .unwrap()
+                        .scene
+                        .triangle_groups
+                        .iter()
+                        .any(|g| g.group == group),
+                    visible
+                );
             }
-            assert_eq!((app.scene_assets_generation, app.plan_assets_generation), generation);
+            assert_eq!(
+                (app.scene_assets_generation, app.plan_assets_generation),
+                generation
+            );
         };
         check(&mut app, true);
         let mut edit = LabelDialogState::from_home(&app.home).unwrap();
         edit.visible_in_3d.set(false);
         assert!(app.apply_label_dialog(&mut edit));
         check(&mut app, false);
-        for (action, visible) in [(ActionId::UNDO, true), (ActionId::UNDO, false),
-            (ActionId::REDO, true), (ActionId::REDO, false)] {
+        for (action, visible) in [
+            (ActionId::UNDO, true),
+            (ActionId::UNDO, false),
+            (ActionId::REDO, true),
+            (ActionId::REDO, false),
+        ] {
             app.sync_action_states();
             assert!(app.execute_action(action));
             check(&mut app, visible);
@@ -25095,9 +28548,278 @@ mod app_tests {
     }
 
     #[test]
+    fn furniture_nudge_keeps_loaded_scene_assets() {
+        let mut app = plan_plain_window_test_app(PlanMode::Select, false);
+        app.home.furniture.push(HomePieceOfFurniture::new(
+            "chair", "Chair", 40.0, 40.0, 80.0,
+        ));
+        app.home.set_selected_items(vec!["chair".into()]);
+        let models = Arc::new(SceneFurnitureModels::default());
+        app.furniture_models = Some(Arc::clone(&models));
+        app.unreal_furniture_models = Some(Arc::clone(&models));
+        app.scene_assets_source_path = Some(None);
+        assert!(app.move_selected_plan_items(10.0, 0.0));
+        assert!(
+            app.furniture_models.is_some(),
+            "moving furniture discarded every loaded model in WGPU"
+        );
+        assert!(
+            app.unreal_furniture_models.is_some(),
+            "moving furniture discarded every loaded model in Unreal"
+        );
+    }
+
+    #[test]
+    #[ignore = "loads the user-provided large home for incremental viewport timing"]
+    fn real_home_furniture_updates_retain_scene_geometry() {
+        let path = PathBuf::from(std::env::var_os("SH3D_REAL_FIXTURE").expect("SH3D_REAL_FIXTURE"));
+        let mut app = SweetHome3dApp::default();
+        app.unreal_3d.disable_for_tests();
+        app.home = read_home(File::open(&path).unwrap()).unwrap().home;
+        app.current_path = Some(path);
+        let mut preferences = app.shell.state().clone();
+        preferences.editing_in_3d_view_enabled = false;
+        app.shell.apply_preferences(preferences).unwrap();
+        let context = plan_modal_test_context();
+        let deadline = Instant::now() + Duration::from_secs(90);
+        loop {
+            app.ensure_scene_assets(&context);
+            if app.scene_assets_job.is_none() && app.furniture_models.is_some() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "asset loading timed out");
+            thread::sleep(Duration::from_millis(10));
+        }
+        loop {
+            app.ensure_raster_scene_async(&context);
+            if app.scene_geometry_job.is_none() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "geometry loading timed out");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let piece = app
+            .home
+            .furniture
+            .iter()
+            .find(|piece| {
+                matches!(piece.kind, FurnitureKind::Piece)
+                    && piece.visible
+                    && app
+                        .furniture_models
+                        .as_ref()
+                        .unwrap()
+                        .instances
+                        .iter()
+                        .any(|instance| instance.source_id == piece.id)
+            })
+            .expect("a loaded furniture piece");
+        let id = piece.id.clone();
+        println!(
+            "moving {} ({id}), {} triangles",
+            piece.name,
+            app.raster_scene_cache
+                .as_ref()
+                .unwrap()
+                .scene
+                .triangles
+                .len()
+        );
+        app.home.set_selected_items(vec![id.clone()]);
+        let fallback = Arc::clone(&app.raster_scene_cache.as_ref().unwrap().scene);
+        let unreal = Arc::clone(&app.unreal_raster_scene_cache.as_ref().unwrap().scene);
+        let assets = Arc::clone(&app.furniture_models.as_ref().unwrap().assets);
+        let generation = app.scene_assets_generation;
+        let mut elapsed = Vec::new();
+        for _ in 0..12 {
+            let started = Instant::now();
+            assert!(app.move_selected_plan_items(1.0, 0.0));
+            app.ensure_raster_scene_async(&context);
+            elapsed.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert!(Arc::ptr_eq(
+                &fallback,
+                &app.raster_scene_cache.as_ref().unwrap().scene
+            ));
+            assert!(Arc::ptr_eq(
+                &unreal,
+                &app.unreal_raster_scene_cache.as_ref().unwrap().scene
+            ));
+            assert!(Arc::ptr_eq(
+                &assets,
+                &app.furniture_models.as_ref().unwrap().assets
+            ));
+            assert!(app.scene_geometry_job.is_none());
+            assert_eq!(app.scene_assets_generation, generation);
+        }
+        println!("furniture update milliseconds: {elapsed:?}");
+        let original_piece = find_table_furniture(&app.home.furniture, &id)
+            .unwrap()
+            .clone();
+        let start = glam::Vec2::new(original_piece.x, original_piece.y);
+        let snapping = PlanSnappingOptions {
+            preference_enabled: false,
+            ..Default::default()
+        };
+        let mut drag = ActivePlanMoveDrag::begin(
+            &app.home,
+            start,
+            PlanTransform::new(glam::Vec2::ZERO, 1.0),
+            snapping,
+        )
+        .unwrap();
+        let undo_count = app.undo_history.past_len();
+        for step in 1..=12 {
+            assert!(
+                drag.preview(&mut app.home, start + glam::Vec2::new(step as f32, 2.0))
+                    .unwrap()
+                    > 0
+            );
+            app.invalidate_plan_display_cache();
+            app.ensure_raster_scene_async(&context);
+            assert!(Arc::ptr_eq(
+                &fallback,
+                &app.raster_scene_cache.as_ref().unwrap().scene
+            ));
+            let piece = find_table_furniture(&app.home.furniture, &id).unwrap();
+            assert_eq!(
+                app.furniture_models.as_ref().unwrap().source_furniture[&id].x,
+                piece.x
+            );
+            assert_ne!(piece.x, original_piece.x);
+            assert_eq!(
+                app.undo_history.past_len(),
+                undo_count,
+                "preview must update before release/commit"
+            );
+        }
+        drag.cancel(&mut app.home);
+        app.invalidate_plan_display_cache();
+        app.ensure_raster_scene_async(&context);
+        for kind in [PlanHandleKind::Rotate, PlanHandleKind::Resize] {
+            let viewport = plan_cache_test_viewport(0.5);
+            let options = plan_cache_test_options(&app);
+            let display = app.cached_plan_display_list(viewport, &options);
+            let interaction = PlanInteractionOptions {
+                selected_outlines_visible: true,
+                resize_handles_visible: true,
+                ..Default::default()
+            };
+            let overlay = app.cached_plan_overlay(&display, viewport, &interaction);
+            let handle = overlay
+                .handles()
+                .iter()
+                .find(|handle| handle.kind == kind && handle.source.id == id)
+                .unwrap()
+                .clone();
+            app.plan_handle_drag = Some(
+                ActivePlanHandleDrag::begin(
+                    &app.home,
+                    &handle,
+                    handle.position_cm,
+                    PlanTransform::new(glam::Vec2::ZERO, 1.0),
+                    snapping,
+                )
+                .unwrap(),
+            );
+            for step in 1..=12 {
+                assert!(app.preview_active_plan_handle_drag(
+                    snapping,
+                    handle.position_cm + glam::Vec2::new(step as f32 * 2.0, step as f32)
+                ));
+                app.ensure_raster_scene_async(&context);
+                assert!(
+                    Arc::ptr_eq(&fallback, &app.raster_scene_cache.as_ref().unwrap().scene),
+                    "{kind:?} preview {step}"
+                );
+                assert_eq!(
+                    &app.furniture_models.as_ref().unwrap().source_furniture[&id],
+                    find_table_furniture(&app.home.furniture, &id).unwrap()
+                );
+                assert_eq!(app.undo_history.past_len(), undo_count);
+            }
+            app.plan_handle_drag.take().unwrap().cancel(&mut app.home);
+            app.invalidate_plan_display_cache();
+            app.ensure_raster_scene_async(&context);
+        }
+        println!(
+            "36 live drag/rotation/resize previews reached both scene caches before mouse release"
+        );
+        app.sync_action_states();
+        assert!(app.execute_action(ActionId::UNDO));
+        app.ensure_raster_scene_async(&context);
+        assert!(Arc::ptr_eq(
+            &fallback,
+            &app.raster_scene_cache.as_ref().unwrap().scene
+        ));
+        assert_eq!(app.scene_assets_generation, generation);
+        let mut dialog = HomeFurnitureDialogState::from_home(&app.home).unwrap();
+        dialog.x.set(*dialog.x.value() + 10.0);
+        assert!(app.apply_home_furniture_dialog(&mut dialog));
+        app.ensure_raster_scene_async(&context);
+        assert!(Arc::ptr_eq(
+            &fallback,
+            &app.raster_scene_cache.as_ref().unwrap().scene
+        ));
+        for step in 0..5 {
+            let mut dialog = HomeFurnitureDialogState::from_home(&app.home).unwrap();
+            match step {
+                0 => dialog
+                    .angle_degrees
+                    .set(*dialog.angle_degrees.value() + 10.0),
+                1 => dialog.width.set(*dialog.width.value() + 5.0),
+                2 => dialog.model_mirrored.set(!*dialog.model_mirrored.value()),
+                3 => dialog
+                    .shininess
+                    .set(sh3d_app::home_furniture_dialog::FurnitureShininessChoice::Shiny),
+                _ => {
+                    dialog
+                        .paint
+                        .set(sh3d_app::home_furniture_dialog::FurniturePaintChoice::Color);
+                    dialog.color = 0xff336699;
+                }
+            }
+            let started = Instant::now();
+            assert!(app.apply_home_furniture_dialog(&mut dialog));
+            app.ensure_raster_scene_async(&context);
+            println!(
+                "furniture dialog step {step}: {:.3} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            assert!(
+                Arc::ptr_eq(&fallback, &app.raster_scene_cache.as_ref().unwrap().scene),
+                "step {step}"
+            );
+            assert!(
+                Arc::ptr_eq(
+                    &unreal,
+                    &app.unreal_raster_scene_cache.as_ref().unwrap().scene
+                ),
+                "step {step}"
+            );
+            assert_eq!(app.scene_assets_generation, generation, "step {step}");
+            app.sync_action_states();
+            assert!(app.execute_action(ActionId::UNDO));
+            app.ensure_raster_scene_async(&context);
+            assert!(
+                Arc::ptr_eq(&fallback, &app.raster_scene_cache.as_ref().unwrap().scene),
+                "undo step {step}"
+            );
+        }
+        // CPU photo/print consumers need a materialized world-space snapshot.
+        app.ensure_raster_scene();
+        assert!(!app.raster_scene_cache.as_ref().unwrap().state_overrides);
+        assert!(!Arc::ptr_eq(
+            &fallback,
+            &app.raster_scene_cache.as_ref().unwrap().scene
+        ));
+    }
+
+    #[test]
     fn model_edit_retains_loaded_assets_until_replacement_is_ready() {
         let mut app = plan_plain_window_test_app(PlanMode::Select, false);
-        app.home.furniture.push(HomePieceOfFurniture::new("chair", "Chair", 40.0, 40.0, 80.0));
+        app.home.furniture.push(HomePieceOfFurniture::new(
+            "chair", "Chair", 40.0, 40.0, 80.0,
+        ));
         app.home.set_selected_items(vec!["chair".into()]);
         let models = Arc::new(SceneFurnitureModels::default());
         app.furniture_models = Some(Arc::clone(&models));
@@ -25106,7 +28828,10 @@ mod app_tests {
         app.sync_action_states();
         assert!(app.execute_action(ActionId::FLIP_HORIZONTALLY));
         assert!(Arc::ptr_eq(&models, app.furniture_models.as_ref().unwrap()));
-        assert!(Arc::ptr_eq(&models, app.unreal_furniture_models.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(
+            &models,
+            app.unreal_furniture_models.as_ref().unwrap()
+        ));
         assert!(app.scene_assets_source_path.is_none());
         assert_eq!(app.scene_assets_generation, 1);
     }
@@ -25114,14 +28839,21 @@ mod app_tests {
     #[test]
     fn async_geometry_keeps_a_complete_snapshot_and_discards_superseded_work() {
         let mut app = plan_plain_window_test_app(PlanMode::Select, false);
-        app.home.furniture.push(HomePieceOfFurniture::new("chair", "Chair", 40.0, 40.0, 80.0));
+        app.home.furniture.push(HomePieceOfFurniture::new(
+            "chair", "Chair", 40.0, 40.0, 80.0,
+        ));
         let context = plan_modal_test_context();
         let settle = |app: &mut SweetHome3dApp| {
             let deadline = Instant::now() + Duration::from_secs(3);
             loop {
                 app.ensure_raster_scene_async(&context);
-                if app.scene_geometry_job.is_none() { break; }
-                assert!(Instant::now() < deadline, "geometry worker did not complete");
+                if app.scene_geometry_job.is_none() {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "geometry worker did not complete"
+                );
                 thread::sleep(Duration::from_millis(2));
             }
         };
@@ -25130,25 +28862,57 @@ mod app_tests {
         app.home.furniture.last_mut().unwrap().x = 125.0;
         app.scene_revision += 1;
         app.ensure_raster_scene_async(&context);
-        assert!(Arc::ptr_eq(&before, &app.raster_scene_cache.as_ref().unwrap().scene));
-        assert_eq!(app.scene_geometry_furniture.as_ref().unwrap().home.furniture.last().unwrap().x, 0.0);
+        assert!(Arc::ptr_eq(
+            &before,
+            &app.raster_scene_cache.as_ref().unwrap().scene
+        ));
+        assert_eq!(
+            app.scene_geometry_furniture
+                .as_ref()
+                .unwrap()
+                .home
+                .furniture
+                .last()
+                .unwrap()
+                .x,
+            0.0
+        );
         // The first pending edit is obsolete before it can be accepted.
         app.home.furniture.last_mut().unwrap().x = 275.0;
         app.scene_revision += 1;
         settle(&mut app);
-        assert_eq!(app.scene_geometry_furniture.as_ref().unwrap().home.furniture.last().unwrap().x, 275.0);
-        assert_eq!(app.raster_scene_cache.as_ref().unwrap().key.request_key(), app.raster_geometry_request_key());
+        assert_eq!(
+            app.scene_geometry_furniture
+                .as_ref()
+                .unwrap()
+                .home
+                .furniture
+                .last()
+                .unwrap()
+                .x,
+            275.0
+        );
+        assert_eq!(
+            app.raster_scene_cache.as_ref().unwrap().key.request_key(),
+            app.raster_geometry_request_key()
+        );
         let stable = Arc::clone(&app.raster_scene_cache.as_ref().unwrap().scene);
-        for _ in 0..20 { app.ensure_raster_scene_async(&context); }
+        for _ in 0..20 {
+            app.ensure_raster_scene_async(&context);
+        }
         assert!(app.scene_geometry_job.is_none());
-        assert!(Arc::ptr_eq(&stable, &app.raster_scene_cache.as_ref().unwrap().scene));
+        assert!(Arc::ptr_eq(
+            &stable,
+            &app.raster_scene_cache.as_ref().unwrap().scene
+        ));
         assert_eq!(app.raster_scene_rebuild_count, 2);
     }
 
     #[test]
     fn furniture_plan_context_menu_offers_modify() {
         let mut app = plan_plain_window_test_app(PlanMode::Select, false);
-        let mut piece = sh3d_core::HomePieceOfFurniture::new("context-chair", "Chair", 1000.0, 1000.0, 80.0);
+        let mut piece =
+            sh3d_core::HomePieceOfFurniture::new("context-chair", "Chair", 1000.0, 1000.0, 80.0);
         piece.x = 500.0;
         piece.y = 500.0;
         app.home.furniture.push(piece);
@@ -25157,23 +28921,43 @@ mod app_tests {
         app.clipboard.set_focus(AppClipboardFocus::Plan);
         app.sync_action_states();
         let context = plan_modal_test_context();
-        assert!(click_plan_test_pointer(&mut app, &context, egui::PointerButton::Secondary, false));
-        let output = context.run_ui(egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
-            time: Some(0.3),
-            ..Default::default()
-        }, |ui| app.plan_view(ui));
+        assert!(click_plan_test_pointer(
+            &mut app,
+            &context,
+            egui::PointerButton::Secondary,
+            false
+        ));
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+                time: Some(0.3),
+                ..Default::default()
+            },
+            |ui| app.plan_view(ui),
+        );
         fn collect(shape: &egui::Shape, text: &mut String) {
             match shape {
-                egui::Shape::Text(shape) => { text.push_str(shape.galley.text()); text.push('\n'); }
-                egui::Shape::Vec(shapes) => for shape in shapes { collect(shape, text); },
+                egui::Shape::Text(shape) => {
+                    text.push_str(shape.galley.text());
+                    text.push('\n');
+                }
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        collect(shape, text);
+                    }
+                }
                 _ => {}
             }
         }
         let mut text = String::new();
-        for shape in &output.shapes { collect(&shape.shape, &mut text); }
+        for shape in &output.shapes {
+            collect(&shape.shape, &mut text);
+        }
         output.drop_without_applying_deltas();
-        assert!(text.contains("Modify furniture"), "Missing Modify furniture in context menu: {text}");
+        assert!(
+            text.contains("Modify furniture"),
+            "Missing Modify furniture in context menu: {text}"
+        );
     }
 
     #[test]
@@ -25207,6 +28991,271 @@ mod app_tests {
             false,
         );
         assert!(popup_open);
+    }
+
+    #[test]
+    fn releasing_a_terrain_plan_drag_mid_frame_keeps_the_plan_caches_consistent() {
+        let mut app = plan_plain_window_test_app(PlanMode::Select, false);
+        let mut terrain = sh3d_core::terrain::Terrain::default();
+        let control = sh3d_app::terrain_workspace::add_default_control_with_limit(
+            &mut terrain,
+            sh3d_app::terrain_workspace::DefaultGradingControlKind::FlatPad,
+            sh3d_core::terrain::PlanPoint::new(100.0, 200.0),
+            35.0,
+        );
+        app.home.terrain = Some(terrain);
+        app.home.set_selected_items(vec![control.id.clone()]);
+        let source = PrimitiveSource {
+            kind: PlanItemKind::TerrainControl,
+            id: control.id.clone(),
+        };
+        assert!(app.begin_terrain_object_drag(&source, glam::Vec2::new(100.0, 200.0)));
+        let context = plan_modal_test_context();
+        let press = PLAN_WINDOW_TEST_POINTER;
+        let moved = Pos2::new(press.x + 40.0, press.y + 25.0);
+        let _ = run_plan_plain_window_test_frame(
+            &mut app,
+            &context,
+            0.0,
+            vec![
+                egui::Event::PointerMoved(press),
+                egui::Event::PointerButton {
+                    pos: press,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            false,
+        );
+        let _ = run_plan_plain_window_test_frame(
+            &mut app,
+            &context,
+            0.1,
+            vec![egui::Event::PointerMoved(moved)],
+            false,
+        );
+        assert_eq!(
+            app.terrain_plan_drag_moved(),
+            Some(true),
+            "the drag preview must register the pointer move"
+        );
+        // Releasing commits the gesture while the plan is still painting; the
+        // commit invalidates the plan caches, which used to panic the frame.
+        let _ = run_plan_plain_window_test_frame(
+            &mut app,
+            &context,
+            0.2,
+            vec![
+                egui::Event::PointerMoved(moved),
+                egui::Event::PointerButton {
+                    pos: moved,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            false,
+        );
+        assert!(app.terrain_plan_drag_moved().is_none());
+        assert!(app.home.modified);
+        let committed = app.home.terrain.as_ref().unwrap().control(&control.id);
+        assert!(committed.is_some_and(|committed| *committed != control));
+        // The next frame rebuilds the plan from the committed terrain.
+        let _ = run_plan_plain_window_test_frame(
+            &mut app,
+            &context,
+            0.3,
+            vec![egui::Event::PointerMoved(moved)],
+            false,
+        );
+        assert!(app.plan_display_cache.is_some());
+    }
+
+    #[test]
+    fn elevation_edits_publish_terrain_without_reloading_home_assets() {
+        let mut app = plan_plain_window_test_app(PlanMode::Select, false);
+        app.home.site = Some(sh3d_core::Site::default());
+        app.furniture_models = Some(Arc::new(SceneFurnitureModels::default()));
+        app.unreal_furniture_models = app.furniture_models.clone();
+        app.surface_textures = Some(Arc::new(SceneSurfaceTextures::default()));
+        app.unreal_surface_textures = app.surface_textures.clone();
+        app.scene_assets_source_path = Some(app.current_path.clone());
+        let graph = SceneGraph::from_home(&app.home);
+        app.environment_3d = Some(Arc::new(project_environment_3d(
+            &app.home,
+            &graph,
+            &Sh3dArchiveModelResolver::external(),
+            &Environment3dOptions::default(),
+        )));
+        app.unreal_environment_3d = app.environment_3d.clone();
+        let models = app.furniture_models.clone().unwrap();
+        let textures = app.surface_textures.clone().unwrap();
+        let generation = app.scene_assets_generation;
+        let mut terrain = sh3d_core::Terrain::default();
+        sh3d_app::terrain_workspace::place_sketch_point(
+            &mut terrain,
+            app.home.site.as_ref(),
+            sh3d_core::terrain::PlanPoint::new(0.0, 0.0),
+            0.0,
+        );
+        sh3d_app::terrain_workspace::place_sketch_point(
+            &mut terrain,
+            app.home.site.as_ref(),
+            sh3d_core::terrain::PlanPoint::new(1000.0, 0.0),
+            -300.0,
+        );
+        sh3d_command::TerrainController::apply(
+            &mut app.home,
+            &mut app.undo_history,
+            Some(terrain),
+            "Place Elevation Point",
+        )
+        .unwrap();
+        app.finish_terrain_change("Set elevation");
+        app.sync_terrain_evaluation(&egui::Context::default());
+        assert_eq!(app.scene_assets_generation, generation);
+        assert_eq!(app.scene_assets_source_path, Some(app.current_path.clone()));
+        assert!(Arc::ptr_eq(&models, app.furniture_models.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(
+            &textures,
+            app.surface_textures.as_ref().unwrap()
+        ));
+        assert!(app.scene_assets_job.is_none());
+        assert!(
+            app.environment_3d
+                .as_ref()
+                .unwrap()
+                .meshes
+                .iter()
+                .any(|m| m.key == "site:terrain:ground")
+        );
+        app.actions[ActionId::UNDO].enabled = true;
+        assert!(app.execute_action(ActionId::UNDO));
+        assert!(app.home.terrain.is_none());
+        assert_eq!(app.scene_assets_generation, generation);
+        assert!(app.scene_assets_job.is_none());
+        app.actions[ActionId::REDO].enabled = true;
+        assert!(app.execute_action(ActionId::REDO));
+        app.sync_terrain_evaluation(&egui::Context::default());
+        assert!(app.home.terrain.is_some());
+        assert_eq!(app.scene_assets_generation, generation);
+        assert!(app.scene_assets_job.is_none());
+        assert!(Arc::ptr_eq(&models, app.furniture_models.as_ref().unwrap()));
+        let floor_id = app.home.rooms[0].id.clone();
+        app.home.set_selected_items(vec![floor_id]);
+        let placement = sh3d_core::terrain_placement::TerrainPlacement {
+            mode: sh3d_core::terrain_placement::TerrainPlacementMode::FollowTerrain,
+            offset_cm: 5.0,
+        };
+        assert_eq!(
+            sh3d_command::TerrainController::place_selected_objects(
+                &mut app.home,
+                &mut app.undo_history,
+                placement,
+            )
+            .unwrap(),
+            1
+        );
+        app.finish_terrain_change("Place floor on terrain");
+        assert_eq!(app.scene_assets_generation, generation);
+        assert!(app.scene_assets_job.is_none());
+        assert!(Arc::ptr_eq(&models, app.furniture_models.as_ref().unwrap()));
+        app.actions[ActionId::UNDO].enabled = true;
+        assert!(app.execute_action(ActionId::UNDO));
+        assert_eq!(
+            sh3d_core::terrain_placement::TerrainPlacement::read(&app.home.rooms[0].properties),
+            Default::default()
+        );
+        assert!(app.home.terrain.is_some());
+        app.actions[ActionId::REDO].enabled = true;
+        assert!(app.execute_action(ActionId::REDO));
+        assert_eq!(
+            sh3d_core::terrain_placement::TerrainPlacement::read(&app.home.rooms[0].properties),
+            placement
+        );
+        assert_eq!(app.scene_assets_generation, generation);
+        assert!(app.scene_assets_job.is_none());
+        assert!(Arc::ptr_eq(
+            &textures,
+            app.surface_textures.as_ref().unwrap()
+        ));
+    }
+
+    #[test]
+    fn terrain_placement_updates_loaded_furniture_models_without_reloading_assets() {
+        let beds = load_bundled_bed_catalog();
+        let piece = plan_drop::home_piece_from_catalog(
+            &beds.items[0],
+            "terrain-bed",
+            glam::Vec2::new(500., 0.),
+        );
+        let mut app = SweetHome3dApp::default();
+        app.home = Home::default();
+        app.home.site = Some(sh3d_core::Site::default());
+        app.home.furniture.push(piece);
+        let mut terrain = sh3d_core::Terrain::default();
+        sh3d_app::terrain_workspace::place_sketch_point(
+            &mut terrain,
+            app.home.site.as_ref(),
+            sh3d_core::terrain::PlanPoint::new(0., 0.),
+            0.,
+        );
+        sh3d_app::terrain_workspace::place_sketch_point(
+            &mut terrain,
+            app.home.site.as_ref(),
+            sh3d_core::terrain::PlanPoint::new(1000., 0.),
+            -200.,
+        );
+        app.home.terrain = Some(terrain);
+        let models = Arc::new(project_furniture_models(
+            &app.home,
+            &Sh3dArchiveModelResolver::external(),
+            &FurnitureModelOptions::default(),
+        ));
+        assert_eq!(models.instances.len(), 1);
+        let before = models.instances[0].model_to_world.w_axis.y;
+        app.furniture_models = Some(Arc::clone(&models));
+        app.unreal_furniture_models = Some(Arc::clone(&models));
+        app.surface_textures = Some(Arc::new(SceneSurfaceTextures::default()));
+        app.unreal_surface_textures = app.surface_textures.clone();
+        app.scene_assets_source_path = Some(app.current_path.clone());
+        app.environment_3d = Some(Arc::new(project_environment_3d(
+            &app.home,
+            &SceneGraph::from_home(&app.home),
+            &Sh3dArchiveModelResolver::external(),
+            &Environment3dOptions::default(),
+        )));
+        app.unreal_environment_3d = app.environment_3d.clone();
+        app.sync_terrain_evaluation(&egui::Context::default());
+        app.home.set_selected_items(vec!["terrain-bed".into()]);
+        sh3d_command::TerrainController::place_selected_objects(
+            &mut app.home,
+            &mut app.undo_history,
+            sh3d_core::terrain_placement::TerrainPlacement {
+                mode: sh3d_core::terrain_placement::TerrainPlacementMode::FollowTerrain,
+                offset_cm: 0.,
+            },
+        )
+        .unwrap();
+        app.finish_terrain_change("Place Objects on Terrain");
+        assert!((app.home.furniture[0].elevation + 100.).abs() < 0.01);
+        assert!(
+            (app.furniture_models.as_ref().unwrap().instances[0]
+                .model_to_world
+                .w_axis
+                .y
+                - before
+                + 100.)
+                .abs()
+                < 0.01,
+            "the displayed model must move with its actual furniture elevation"
+        );
+        assert!(Arc::ptr_eq(
+            &models.assets,
+            &app.furniture_models.as_ref().unwrap().assets
+        ));
+        assert!(app.scene_assets_job.is_none());
     }
 
     #[test]
@@ -25889,6 +29938,7 @@ mod app_tests {
                 }
                 PlanItemKind::Label => assert!(app.label_dialog.take().is_some()),
                 PlanItemKind::Compass => assert!(app.compass_dialog.take().is_some()),
+                _ => unreachable!("the table only contains traditional plan items"),
             }
         }
     }
@@ -25907,7 +29957,7 @@ mod app_tests {
                 glam::Vec2::new(50.0, 50.0),
                 home.selected_item_ids(),
             ),
-            egui::CursorIcon::Move
+            PlanCursor::java(JavaPlanCursor::Move, egui::CursorIcon::Move)
         );
         assert_eq!(
             plan_hover_cursor(
@@ -25916,7 +29966,7 @@ mod app_tests {
                 glam::Vec2::new(500.0, 500.0),
                 home.selected_item_ids(),
             ),
-            egui::CursorIcon::Default
+            PlanCursor::DEFAULT
         );
 
         let text_handle = PlanHandle {
@@ -25940,7 +29990,7 @@ mod app_tests {
                 glam::Vec2::new(50.0, 50.0),
                 home.selected_item_ids(),
             ),
-            egui::CursorIcon::ResizeHorizontal
+            PlanCursor::java(JavaPlanCursor::Resize, egui::CursorIcon::ResizeHorizontal)
         );
         let offset_handle = PlanHandle {
             source: PrimitiveSource {
@@ -25958,7 +30008,7 @@ mod app_tests {
         };
         assert_eq!(
             plan_cursor_for_handle(&offset_handle),
-            egui::CursorIcon::ResizeVertical
+            PlanCursor::java(JavaPlanCursor::Height, egui::CursorIcon::ResizeVertical)
         );
     }
 
@@ -26068,6 +30118,10 @@ mod app_tests {
         assert!(app.cancel_pending_plan_creation());
         assert!(!app.plan_edition.is_active());
         assert!(app.pending_plan_points_cm.is_empty());
+        assert_eq!(app.home.walls.len(), 1);
+        assert_eq!(app.home.walls[0].thickness, 10.0);
+        assert!((app.home.walls[0].x_end - 5.0).abs() < 1e-3);
+        assert!((app.home.walls[0].y_end + 103.0).abs() < 1e-3);
     }
 
     #[test]
@@ -26140,21 +30194,30 @@ mod app_tests {
         drag.preview(&mut home, glam::Vec2::new(120.0, 100.0))
             .unwrap();
         assert_eq!(home.furniture.len(), 1);
-        assert_eq!(plan_move_cursor(&drag), egui::CursorIcon::Move);
+        assert_eq!(
+            plan_move_cursor(&drag),
+            PlanCursor::java(JavaPlanCursor::Move, egui::CursorIcon::Move)
+        );
 
         drag.set_duplication_requested(true);
         drag.preview(&mut home, glam::Vec2::new(130.0, 100.0))
             .unwrap();
         assert!(drag.is_duplicating());
         assert_eq!(home.furniture.len(), 2);
-        assert_eq!(plan_move_cursor(&drag), egui::CursorIcon::Copy);
+        assert_eq!(
+            plan_move_cursor(&drag),
+            PlanCursor::icon(egui::CursorIcon::Copy)
+        );
 
         drag.set_duplication_requested(false);
         drag.preview(&mut home, glam::Vec2::new(140.0, 100.0))
             .unwrap();
         assert!(!drag.is_duplicating());
         assert_eq!(home.furniture.len(), 1);
-        assert_eq!(plan_move_cursor(&drag), egui::CursorIcon::Move);
+        assert_eq!(
+            plan_move_cursor(&drag),
+            PlanCursor::java(JavaPlanCursor::Move, egui::CursorIcon::Move)
+        );
         drag.cancel(&mut home);
         assert_eq!(home.furniture.len(), 1);
         assert_eq!((home.furniture[0].x, home.furniture[0].y), (100.0, 100.0));
@@ -26482,6 +30545,53 @@ mod app_tests {
     }
 
     #[test]
+    fn printing_includes_furniture_icons_and_floor_textures_before_the_plan_loads_them() {
+        let source = Path::new(r"C:\Users\naved\OneDrive\Documents\our-new-home-v2.sh3d");
+        if !source.is_file() {
+            return;
+        }
+        let mut app = SweetHome3dApp::default();
+        app.load_initial_home(source);
+        assert!(app.plan_assets.is_none(), "the plan view never painted");
+        let mut print = app.home.print.clone().unwrap_or(sh3d_core::HomePrint {
+            paper_orientation: sh3d_core::PaperOrientation::Portrait,
+            paper_width: 612.0,
+            paper_height: 792.0,
+            paper_top_margin: 36.0,
+            paper_left_margin: 36.0,
+            paper_bottom_margin: 36.0,
+            paper_right_margin: 36.0,
+            furniture_printed: true,
+            plan_printed: true,
+            printed_level_ids: None,
+            view_3d_printed: true,
+            plan_scale: None,
+            header_format: None,
+            footer_format: None,
+        });
+        print.view_3d_printed = false;
+        app.home.print = Some(print);
+        let temporary = tempfile::tempdir().unwrap();
+        let report = app
+            .print_to_pdf_path(&temporary.path().join("home.pdf"))
+            .unwrap();
+        let plan_assets = app
+            .plan_assets
+            .as_ref()
+            .expect("printing resolves the plan images itself");
+        assert_eq!(plan_assets.generation, app.plan_assets_generation);
+        assert!(plan_assets.resolved.furniture_images().len() > 10);
+        assert!(plan_assets.resolved.room_floor_images().len() > 1);
+        assert_eq!(report.plan_pages, 1);
+        let pdf = String::from_utf8_lossy(&report.bytes);
+        assert!(
+            pdf.matches("/Subtype /Image").count() > 10,
+            "floor textures and furniture icons are embedded"
+        );
+        assert_eq!(pdf.matches("/XObject <<").count(), 1);
+    }
+
+    #[test]
     fn real_fixture_loads_embedded_obj_geometry_without_writing_the_archive() {
         let source = Path::new(r"C:\Users\naved\OneDrive\Documents\our-new-home-v2.sh3d");
         if !source.is_file() {
@@ -26722,10 +30832,12 @@ mod app_tests {
                     fraction: 0.0,
                 },
                 first_frame_completed_at: None,
+                frame_detail: String::new(),
             })),
             cancellation: Arc::new(CancellationToken::default()),
             started_at: Instant::now(),
-            renderer_label: "Test renderer".to_owned(),
+            renderer_label: Arc::new(Mutex::new("Test renderer".to_owned())),
+            fallback_reason: Arc::new(Mutex::new(None)),
             temporary_output,
         });
 
@@ -27247,6 +31359,66 @@ mod app_tests {
     }
 
     #[test]
+    fn saving_terrain_retains_the_complete_asset_set_during_archive_refresh() {
+        let mut app = SweetHome3dApp::default();
+        app.home = Home::default();
+        app.home.site = Some(sh3d_core::Site::default());
+        let mut terrain = sh3d_core::Terrain::default();
+        terrain
+            .existing
+            .sketch
+            .add_point(sh3d_core::terrain::PlanPoint::new(0.0, 0.0), 0.0);
+        terrain
+            .existing
+            .sketch
+            .add_point(sh3d_core::terrain::PlanPoint::new(1000.0, 0.0), -300.0);
+        app.home.terrain = Some(terrain);
+        let graph = SceneGraph::from_home(&app.home);
+        let environment = Arc::new(project_environment_3d(
+            &app.home,
+            &graph,
+            &Sh3dArchiveModelResolver::external(),
+            &Environment3dOptions::default(),
+        ));
+        assert!(
+            environment
+                .meshes
+                .iter()
+                .any(|m| m.key == "site:terrain:ground")
+        );
+        let models = Arc::new(SceneFurnitureModels::default());
+        let textures = Arc::new(SceneSurfaceTextures::default());
+        app.furniture_models = Some(models.clone());
+        app.unreal_furniture_models = Some(models.clone());
+        app.surface_textures = Some(textures.clone());
+        app.unreal_surface_textures = Some(textures.clone());
+        app.environment_3d = Some(environment.clone());
+        app.unreal_environment_3d = Some(environment.clone());
+        app.environment_3d_hash = environment.semantic_hash64();
+        app.unreal_environment_3d_hash = app.environment_3d_hash;
+        app.scene_assets_source_path = Some(app.current_path.clone());
+        let directory = tempfile::tempdir().unwrap();
+        assert!(app.save_to_path(&directory.path().join("sloped-home.sh3d"), 9));
+        for current in [&app.environment_3d, &app.unreal_environment_3d] {
+            assert!(
+                current
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(&environment, current)),
+                "saving must not publish a scene without the terrain while canonical assets reload"
+            );
+        }
+        assert!(Arc::ptr_eq(&models, app.furniture_models.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(
+            &textures,
+            app.surface_textures.as_ref().unwrap()
+        ));
+        assert!(
+            app.scene_assets_source_path.is_none(),
+            "renamed archive locators still need refreshing"
+        );
+    }
+
+    #[test]
     fn save_path_writes_a_reopenable_current_archive_and_marks_home_clean() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("saved-home.sh3d");
@@ -27294,10 +31466,13 @@ mod app_tests {
         let mut app = plan_plain_window_test_app(PlanMode::Select, false);
         let piece = HomePieceOfFurniture::new("undo-chair", "Chair", 100.0, 80.0, 75.0);
         app.home.furniture.push(piece);
-        app.home.set_selected_items(vec![ObjectId::from("undo-chair")]);
+        app.home
+            .set_selected_items(vec![ObjectId::from("undo-chair")]);
         assert!(app.save_to_path(&path, 0));
         std::fs::rename(&path, directory.path().join("offline.sh3d")).unwrap();
-        app.home.properties.insert("live-view-state".into(), "keep".into());
+        app.home
+            .properties
+            .insert("live-view-state".into(), "keep".into());
         app.sync_action_states();
         assert!(app.execute_action(ActionId::TOGGLE_BOLD_STYLE));
         assert!(app.execute_action(ActionId::ZOOM_OUT));
@@ -27466,6 +31641,7 @@ mod app_tests {
             scene.camera.transform.matrix().inverse(),
             rectangle,
             scene.camera.field_of_view_radians,
+            scene.camera.projection_offset,
             scene.environment.walls_alpha,
         )
         .unwrap();
@@ -27484,6 +31660,38 @@ mod app_tests {
             app.closest_scene_item_at(&scene, rectangle, pointer),
             Some(ObjectId::from("box"))
         );
+    }
+
+    #[test]
+    fn shifted_preview_pixels_and_inverse_drag_ray_agree() {
+        let mut camera = SceneCamera::from_home(&Home::default());
+        camera.transform = sh3d_scene::SceneTransform::IDENTITY;
+        camera.field_of_view_radians = std::f32::consts::FRAC_PI_2;
+        camera.projection_offset = [0.25, -0.4];
+        let rectangle = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0));
+        let triangle = PreviewTriangle {
+            source_id: Some("shifted".into()),
+            positions: [
+                glam::Vec3::new(-10.0, -10.0, -100.0),
+                glam::Vec3::new(10.0, -10.0, -100.0),
+                glam::Vec3::new(0.0, 10.0, -100.0),
+            ],
+            normal: glam::Vec3::Z,
+            color: 0x00ff_ffff,
+            walls_alpha: false,
+            opacity: 1.0,
+            cull_back_face: true,
+        };
+        let projected = SweetHome3dApp::project_preview_triangle(
+            &triangle, glam::Mat4::IDENTITY, rectangle,
+            camera.field_of_view_radians, camera.projection_offset, 0.0,
+        ).unwrap();
+        assert_eq!(projected.points.len(), triangle.positions.len());
+        for pixel in projected.points {
+            let point = three_d_virtual_world_point(&camera, rectangle, pixel).unwrap();
+            let ray = glam::Vec3::new(point.x, point.z, point.y).normalize();
+            assert!(triangle.positions.iter().any(|position| ray.distance(position.normalize()) < 0.000001));
+        }
     }
 
     #[test]
@@ -27508,6 +31716,7 @@ mod app_tests {
             glam::Mat4::IDENTITY,
             rectangle,
             1.0,
+            [0.0; 2],
             0.0,
         )
         .expect("the part beyond the Java front clip plane remains visible");
@@ -27998,6 +32207,88 @@ mod app_tests {
     }
 
     #[test]
+    fn terrain_docked_height_editor_keeps_plan_shortcuts_out_of_text_input() {
+        let mut app = SweetHome3dApp::default();
+        app.home.furniture = vec![
+            HomePieceOfFurniture::new("selected", "Selected", 10.0, 10.0, 10.0),
+            HomePieceOfFurniture::new("other", "Other", 10.0, 10.0, 10.0),
+        ];
+        app.home.set_selected_items(vec!["selected".into()]);
+        app.sync_action_states();
+        let context = egui::Context::default();
+        let mut text = "-0.97".to_owned();
+        let editor_id = egui::Id::new("docked-height-test");
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut text).id(editor_id))
+                .request_focus();
+        });
+        output.drop_without_applying_deltas();
+        for (key, command) in [(egui::Key::A, true), (egui::Key::Delete, false)] {
+            let modifiers = egui::Modifiers {
+                ctrl: command,
+                command,
+                ..Default::default()
+            };
+            let output = context.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    }],
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(ui.ctx().text_edit_focused());
+                    app.handle_shortcuts(ui.ctx(), false);
+                    ui.add(egui::TextEdit::singleline(&mut text).id(editor_id));
+                },
+            );
+            output.drop_without_applying_deltas();
+            assert_eq!(app.home.furniture.len(), 2, "Delete must edit height text");
+            assert_eq!(
+                app.home.selected_item_ids(),
+                &[ObjectId::from("selected")],
+                "Select All must stay within height text"
+            );
+        }
+        assert!(text.is_empty());
+        let modifiers = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        let output = context.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                let (response, _) =
+                    ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+                response.request_focus();
+                assert!(!ui.ctx().text_edit_focused());
+                app.handle_shortcuts(ui.ctx(), false);
+            },
+        );
+        output.drop_without_applying_deltas();
+        assert!(
+            app.home
+                .selected_item_ids()
+                .contains(&ObjectId::from("other")),
+            "plan shortcuts still work after returning focus to the plan"
+        );
+    }
+
+    #[test]
     fn surroundings_live_objects_survive_ordinary_asset_invalidation() {
         let mut app = SweetHome3dApp::default();
         app.select_surroundings("subron");
@@ -28360,6 +32651,48 @@ mod app_tests {
         assert_eq!(std::fs::read(destination).unwrap(), report.bytes);
         assert_eq!(app.home.selected_item_ids(), &[selected]);
         assert!(!app.home.modified);
+    }
+
+    #[test]
+    fn printed_plan_and_furniture_follow_the_preferred_length_unit() {
+        for unit in [
+            PreferenceLengthUnit::Millimeter,
+            PreferenceLengthUnit::Centimeter,
+            PreferenceLengthUnit::Meter,
+            PreferenceLengthUnit::Inch,
+            PreferenceLengthUnit::InchFraction,
+            PreferenceLengthUnit::InchDecimals,
+            PreferenceLengthUnit::FootDecimals,
+        ] {
+            for value in [0.0, 37.0, -37.0, 88.0, 88.26, 210.5] {
+                assert_eq!(
+                    PdfUnits::for_preference(unit)
+                        .furniture_lengths
+                        .format(value),
+                    format_furniture_length(unit, value),
+                    "{unit:?} {value}"
+                );
+            }
+        }
+
+        let mut app = SweetHome3dApp::default();
+        let mut preferences = app.shell.preferences_dialog();
+        preferences.draft.unit = PreferenceLengthUnit::Meter;
+        app.apply_preferences_dialog(&mut preferences);
+        assert_eq!(app.shell.state().unit, PreferenceLengthUnit::Meter);
+        app.home.furniture.push(HomePieceOfFurniture::new(
+            "pdf-desk", "Desk", 120.0, 60.0, 75.0,
+        ));
+        assert_eq!(app.pdf_units().plan, app.plan_unit_system());
+
+        let document = app.build_print_preview_document().unwrap();
+        let row = &document.furniture_rows(0)[0];
+        assert_eq!(row.width_text, "1.20 m");
+        assert!(
+            row.cells
+                .iter()
+                .any(|(header, value)| header == "Width (m)" && value == "1.20")
+        );
     }
 
     #[test]
@@ -28814,6 +33147,23 @@ mod app_tests {
         assert!(app.actions[ActionId::MODIFY_WALL].enabled);
         assert!(app.actions[ActionId::SPLIT_WALL].enabled);
         assert!(app.execute_action(ActionId::MODIFY_WALL));
+        let dialog = app.wall_dialog.as_ref().unwrap();
+        assert!(!app.texture_catalog.is_empty());
+        for texture in &app.texture_catalog {
+            let expected = catalog_home_texture(texture);
+            assert!(dialog.available_textures.contains(&expected));
+            assert_eq!(
+                dialog.texture_catalog_labels.get(&expected.image.0),
+                Some(&format!("{} - {}", texture.category, texture.name))
+            );
+        }
+        assert_eq!(
+            dialog.editable_texture_images,
+            app.user_catalog_textures
+                .iter()
+                .map(|texture| catalog_home_texture(texture).image)
+                .collect::<Vec<_>>()
+        );
         let mut wall = app.wall_dialog.take().unwrap();
         let old_thickness = app.home.walls[0].thickness;
         wall.thickness.set(old_thickness + 1.0);
@@ -28987,6 +33337,38 @@ mod app_tests {
             "false"
         );
         assert!(!app.home.modified);
+    }
+
+    #[test]
+    fn detached_initial_placement_stops_after_native_window_reports_rounded_bounds() {
+        let mut app = SweetHome3dApp::default();
+        let requested = WindowRect::new(120.0, 140.0, 800.0, 600.0);
+        app.last_attached_3d_bounds = Some(requested);
+        assert!(app.detach_3d_view());
+        // Native decorations, DPI rounding, and minimum sizes may prevent an
+        // exact match. Initialization must still stop before the user moves.
+        app.update_detached_window_info(&egui::ViewportInfo {
+            outer_rect: Some(Rect::from_min_size(
+                Pos2::new(121.6, 140.8),
+                Vec2::new(803.2, 604.8),
+            )),
+            native_pixels_per_point: Some(1.25),
+            ..Default::default()
+        });
+        assert!(
+            !app.detached_3d_initial_bounds_pending,
+            "native placement would be reapplied every frame"
+        );
+        assert_eq!(app.detached_3d_placement.bounds, requested);
+        let moved = WindowRect::new(320.0, 240.0, 900.0, 640.0);
+        app.update_detached_window_info(&egui::ViewportInfo {
+            outer_rect: Some(Rect::from_min_size(
+                Pos2::new(moved.x, moved.y),
+                Vec2::new(moved.width, moved.height),
+            )),
+            ..Default::default()
+        });
+        assert_eq!(app.detached_3d_placement.bounds, moved);
     }
 
     #[test]
@@ -29590,6 +33972,31 @@ mod app_tests {
         }
     }
 
+    #[test]
+    fn rotate_plan_icon_sits_immediately_after_magnetism_in_the_plan_ribbon() {
+        let toolbar = toolbar_actions(&MenuContext::default());
+        let plan = toolbar
+            .into_iter()
+            .filter(|action| action.group == 3)
+            .collect::<Vec<_>>();
+        let square = SweetHome3dApp::ribbon_runs(&plan)
+            .into_iter()
+            .find(|(kind, run)| {
+                *kind == RibbonButtonKind::Square
+                    && run
+                        .iter()
+                        .any(|action| action.id == ActionId::DISABLE_MAGNETISM)
+            })
+            .unwrap();
+        let entries = SweetHome3dApp::ribbon_run_entries(&square.1);
+        let magnetism = entries
+            .iter()
+            .position(|entry| entry.is_some_and(|action| action.id == ActionId::DISABLE_MAGNETISM))
+            .unwrap();
+        assert_eq!(entries[magnetism + 1], None);
+        assert_eq!(entries.iter().filter(|entry| entry.is_none()).count(), 1);
+    }
+
     fn assert_close(actual: f32, expected: f32) {
         assert!(
             (actual - expected).abs() <= 1.0e-5,
@@ -30063,6 +34470,103 @@ mod app_tests {
         exercise_nonmodal_camera_navigation(&mut app);
     }
 
+    fn dialog_frame_text(app: &mut SweetHome3dApp) -> String {
+        let context = plan_modal_test_context();
+        let mut text = String::new();
+        // The first frame lays the window out; the second paints it settled.
+        for frame in 0..2 {
+            let output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0))),
+                    time: Some(f64::from(frame) * 0.1),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx();
+                    if app.photo_dialog.is_some() {
+                        app.show_photo_dialog(ctx);
+                    }
+                    if app.video_dialog.is_some() {
+                        app.show_video_dialog(ctx);
+                    }
+                },
+            );
+            text = output_text(&output);
+            output.drop_without_applying_deltas();
+        }
+        text
+    }
+
+    #[test]
+    fn photo_dialog_paints_size_quality_renderer_sections_and_footer() {
+        let mut app = SweetHome3dApp::default();
+        app.photo_dialog = Some(PhotoDialogState::from_home(&app.home, 4.0 / 3.0));
+        app.photo_dialog.as_mut().unwrap().set_quality(2);
+
+        let text = dialog_frame_text(&mut app);
+        for expected in [
+            "Create photo",
+            "Image size",
+            "Width:",
+            "Height:",
+            "Keep proportions:",
+            "Full HD",
+            "4K",
+            "Quality",
+            "Advanced",
+            "Date:",
+            "Time:",
+            "Lens:",
+            "Renderer:",
+            "Close",
+            "Create",
+            "Save…",
+        ] {
+            assert!(
+                text.contains(expected),
+                "photo dialog lacks {expected:?}:\n{text}"
+            );
+        }
+        assert!(
+            text.contains("SunFlow-compatible CPU"),
+            "without a running viewer the photo dialog must announce the CPU renderer:\n{text}"
+        );
+        assert!(
+            !text.contains("Couldn't"),
+            "a freshly opened photo dialog shows no error:\n{text}"
+        );
+    }
+
+    #[test]
+    fn video_dialog_paints_format_quality_renderer_sections_and_footer() {
+        let mut app = SweetHome3dApp::default();
+        app.video_dialog = Some(VideoDialogState::from_home(&app.home));
+        app.video_dialog.as_mut().unwrap().set_quality(2);
+
+        let text = dialog_frame_text(&mut app);
+        for expected in [
+            "Create video",
+            "Video format",
+            "Quality",
+            "Renderer",
+            "Advanced",
+            "Date:",
+            "Time:",
+            "Close",
+            "Create",
+            "Save…",
+        ] {
+            assert!(
+                text.contains(expected),
+                "video dialog lacks {expected:?}:\n{text}"
+            );
+        }
+        assert!(
+            !text.contains("Couldn't"),
+            "a freshly opened video dialog shows no error:\n{text}"
+        );
+    }
+
     #[test]
     fn video_dialog_allows_camera_navigation_and_path_recording() {
         let mut app = SweetHome3dApp::default();
@@ -30288,6 +34792,7 @@ mod app_tests {
             scene.camera.transform.matrix().inverse(),
             rect,
             scene.camera.field_of_view_radians,
+            scene.camera.projection_offset,
             scene.environment.walls_alpha,
         )
         .unwrap();
@@ -30539,6 +35044,58 @@ mod app_tests {
     }
 
     #[test]
+    fn video_renders_the_walls_opaque_whatever_the_transparency_slider() {
+        let mut home = Home::default();
+        home.walls.push(Wall {
+            id: "video-wall".into(),
+            properties: Default::default(),
+            x_start: 0.0,
+            y_start: 0.0,
+            x_end: 300.0,
+            y_end: 0.0,
+            thickness: 7.5,
+            height: Some(250.0),
+            height_at_end: None,
+            arc_extent: None,
+            level_id: None,
+            wall_at_start_id: None,
+            wall_at_end_id: None,
+            left_side_color: None,
+            left_side_texture: None,
+            left_side_shininess: 0.0,
+            left_side_baseboard: None,
+            right_side_color: None,
+            right_side_texture: None,
+            right_side_shininess: 0.0,
+            right_side_baseboard: None,
+            symmetric: false,
+            pattern: None,
+            top_color: None,
+        });
+        home.environment.walls_alpha = 0.6;
+        let models = SceneFurnitureModels::default();
+        let translucent = RasterScene::from_scene(&SceneGraph::from_home(&home), &models);
+        assert!(
+            translucent
+                .triangles
+                .iter()
+                .any(|triangle| triangle.color.w < 1.0),
+            "the 3D view shows the slider's transparency"
+        );
+
+        make_walls_opaque_for_video(&mut home);
+        let video = RasterScene::from_scene(&SceneGraph::from_home(&home), &models);
+        assert!(!video.triangles.is_empty());
+        assert!(
+            video
+                .triangles
+                .iter()
+                .all(|triangle| triangle.color.w == 1.0),
+            "video walls are fully opaque"
+        );
+    }
+
+    #[test]
     fn navigation_auto_repeat_keeps_a_future_deadline() {
         let now = 10.0;
         let (tick, deadline) = navigation_repeat_deadline(now, None);
@@ -30647,8 +35204,8 @@ mod app_tests {
     #[test]
     fn navigation_pad_glyph_hit_areas_are_reachable_and_inside_the_panel() {
         let origin = Pos2::new(17.0, 23.0);
-        let unit = NAVIGATION_PANEL_SIZE.x / NAVIGATION_PAD_DESIGN_SIZE;
-        let panel = Rect::from_min_size(origin, NAVIGATION_PANEL_SIZE);
+        let unit = 1.5;
+        let panel = Rect::from_min_size(origin, Vec2::splat(NAVIGATION_PAD_DESIGN_SIZE * unit));
         assert_eq!(NavigationGlyph::ALL.len(), 10);
         let scale = NAVIGATION_SVG_SCALE * unit;
         for (glyph, button) in NavigationGlyph::ALL {
@@ -30692,8 +35249,8 @@ mod app_tests {
             }
         }
         assert!(!points.is_empty());
-        // Half of the widest stroke the pad paints, plus its halo.
-        let margin = (8.0 + 5.0) / 2.0;
+        // Half of the widest stroke the pad paints along its artwork (bloom).
+        let margin = navigation_pad::WIDEST_GLYPH_STROKE / 2.0;
         for point in points {
             assert!(
                 point[0] >= margin
@@ -30701,6 +35258,55 @@ mod app_tests {
                     && point[0] <= NAVIGATION_SVG_ARTBOARD - margin
                     && point[1] <= NAVIGATION_SVG_ARTBOARD - margin,
                 "artwork point {point:?} escapes the artboard"
+            );
+        }
+    }
+
+    /// Each rotation loop ends in a symmetric arrowhead that carries the
+    /// curve on along its end tangent and points back at the pad's centre.
+    #[test]
+    fn navigation_loop_arrowheads_sit_square_on_their_curves() {
+        let center = NAVIGATION_SVG_ARTBOARD / 2.0;
+        let loops = [
+            (NavigationGlyph::LoopLeft, [1.0, 0.0]),
+            (NavigationGlyph::LoopRight, [-1.0, 0.0]),
+            (NavigationGlyph::LoopTop, [0.0, 1.0]),
+            (NavigationGlyph::LoopBottom, [0.0, -1.0]),
+        ];
+        for (glyph, inward) in loops {
+            let (path, [tip, base_a, base_b]) = glyph.loop_art().expect("loop art");
+            let curve = navigation_path_points(&path);
+            let end = curve[curve.len() - 1];
+            let before = curve[curve.len() - 2];
+            let base_mid = [(base_a[0] + base_b[0]) / 2.0, (base_a[1] + base_b[1]) / 2.0];
+            assert!(
+                (base_mid[0] - end[0]).abs() < 1e-3 && (base_mid[1] - end[1]).abs() < 1e-3,
+                "{glyph:?} arrowhead base is not centred on the curve's end"
+            );
+            let axis = [tip[0] - base_mid[0], tip[1] - base_mid[1]];
+            let length = axis[0].hypot(axis[1]);
+            let axis = [axis[0] / length, axis[1] / length];
+            let tangent = [end[0] - before[0], end[1] - before[1]];
+            let tangent_length = tangent[0].hypot(tangent[1]);
+            let alignment = (axis[0] * tangent[0] + axis[1] * tangent[1]) / tangent_length;
+            assert!(
+                alignment > 0.999,
+                "{glyph:?} arrowhead is skewed off the curve ({alignment})"
+            );
+            assert!(
+                (axis[0] - inward[0]).abs() < 1e-3 && (axis[1] - inward[1]).abs() < 1e-3,
+                "{glyph:?} arrowhead points {axis:?}, not at the pad's centre"
+            );
+            let base = [base_b[0] - base_a[0], base_b[1] - base_a[1]];
+            assert!(
+                (base[0] * axis[0] + base[1] * axis[1]).abs() < 1e-3,
+                "{glyph:?} arrowhead is not symmetric"
+            );
+            // The loop sits on its own side of the pad.
+            let side = [end[0] - center, end[1] - center];
+            assert!(
+                side[0] * inward[0] + side[1] * inward[1] < 0.0,
+                "{glyph:?} ends on the wrong side of the pad"
             );
         }
     }
@@ -30792,6 +35398,137 @@ mod app_tests {
         );
     }
 
+    fn aerial_test_home() -> Home {
+        let mut home = Home::default();
+        home.active_camera = CameraKind::Top;
+        home.furniture
+            .push(HomePieceOfFurniture::new("p", "P", 200.0, 100.0, 250.0));
+        home.top_camera.yaw = 0.4;
+        home.top_camera.pitch = 0.5;
+        TopCameraController::default().update_camera_from_home_bounds(&mut home, false);
+        home
+    }
+
+    fn pad_button(glyph: NavigationGlyph) -> NavigationButton {
+        NavigationGlyph::ALL
+            .into_iter()
+            .find(|(bound, _)| *bound == glyph)
+            .expect("glyph on the pad")
+            .1
+    }
+
+    /// The aerial camera's right in plan coordinates: yaw 0 looks south along
+    /// `+y`, so its right is west.
+    fn aerial_camera_right(camera: &Camera) -> [f32; 2] {
+        [-camera.yaw.cos(), -camera.yaw.sin()]
+    }
+
+    /// Every pad control moves the aerial camera towards the side it sits on:
+    /// the left loop orbits it left, the top loop lifts it and so on, which
+    /// swings the scene's near side the way the loop's arrowhead points.
+    #[test]
+    fn navigation_pad_loops_orbit_the_aerial_camera_towards_their_side() {
+        for (glyph, sideways, upwards) in [
+            (NavigationGlyph::LoopLeft, -1.0, 0.0),
+            (NavigationGlyph::LoopRight, 1.0, 0.0),
+            (NavigationGlyph::LoopTop, 0.0, 1.0),
+            (NavigationGlyph::LoopBottom, 0.0, -1.0),
+        ] {
+            let mut home = aerial_test_home();
+            let before = home.top_camera.clone();
+            let mut pan = TopCameraPan::ZERO;
+            apply_navigation_button(&mut home, &mut pan, pad_button(glyph), true, false);
+            let after = &home.top_camera;
+            let right = aerial_camera_right(&before);
+            let moved = [after.x - before.x, after.y - before.y];
+            let moved_right = moved[0] * right[0] + moved[1] * right[1];
+            if sideways != 0.0 {
+                assert!(
+                    moved_right * sideways > 1.0,
+                    "{glyph:?} moved the camera {moved_right} cm to its right"
+                );
+                assert_close(after.pitch, before.pitch);
+            } else {
+                assert!(
+                    (after.pitch - before.pitch) * upwards > 0.0,
+                    "{glyph:?} tilted the camera from {} to {}",
+                    before.pitch,
+                    after.pitch
+                );
+                assert!((after.z - before.z) * upwards > 0.0);
+                assert_close(after.yaw, before.yaw);
+            }
+        }
+    }
+
+    /// The observer turns the way it always has: the left loop turns it left
+    /// and the top loop makes it look up.
+    #[test]
+    fn navigation_pad_loops_turn_the_observer_towards_their_side() {
+        let mut home = Home::default();
+        home.active_camera = CameraKind::Observer;
+        home.observer_camera.yaw = 0.0;
+        home.observer_camera.pitch = 0.2;
+        let mut pan = TopCameraPan::ZERO;
+        apply_navigation_button(
+            &mut home,
+            &mut pan,
+            pad_button(NavigationGlyph::LoopLeft),
+            true,
+            false,
+        );
+        assert!(home.observer_camera.yaw < 0.0 || home.observer_camera.yaw > std::f32::consts::PI);
+        apply_navigation_button(
+            &mut home,
+            &mut pan,
+            pad_button(NavigationGlyph::LoopTop),
+            true,
+            false,
+        );
+        assert!(home.observer_camera.pitch < 0.2);
+    }
+
+    /// The translation triangles move the aerial camera towards their side
+    /// by the same share of the view at any zoom.
+    #[test]
+    fn navigation_pad_triangles_pan_the_aerial_view_in_proportion_to_its_size() {
+        let step = |distance_factor: f32, glyph: NavigationGlyph| {
+            let mut home = aerial_test_home();
+            if distance_factor != 1.0 {
+                let controller = TopCameraController::default();
+                let distance = controller.distance_to_view_center(&home);
+                controller.move_camera(&mut home, -(distance_factor - 1.0) * distance / 5.0);
+                assert_close(
+                    controller.distance_to_view_center(&home),
+                    distance * distance_factor,
+                );
+            }
+            let before = home.top_camera.clone();
+            let mut pan = TopCameraPan::ZERO;
+            apply_navigation_button(&mut home, &mut pan, pad_button(glyph), true, false);
+            let after = &home.top_camera;
+            let moved = [after.x - before.x, after.y - before.y, after.z - before.z];
+            (before, moved)
+        };
+
+        let (camera, left) = step(1.0, NavigationGlyph::TriangleLeft);
+        let right = aerial_camera_right(&camera);
+        let left_along_right = left[0] * right[0] + left[1] * right[1];
+        assert!(
+            left_along_right < 0.0,
+            "the left triangle moved the camera right"
+        );
+        let (_, up) = step(1.0, NavigationGlyph::TriangleUp);
+        assert!(up[2] > 0.0, "the up triangle lowered the camera");
+
+        let (_, far_left) = step(2.0, NavigationGlyph::TriangleLeft);
+        let far_left_along_right = far_left[0] * right[0] + far_left[1] * right[1];
+        assert!(
+            (far_left_along_right / left_along_right - 2.0).abs() < 0.01,
+            "panning does not scale with the distance ({left_along_right} vs {far_left_along_right})"
+        );
+    }
+
     #[test]
     fn navigation_panel_visibility_follows_java_preference_and_view_visibility() {
         assert!(navigation_panel_visible(None, true));
@@ -30812,8 +35549,10 @@ mod app_tests {
         assert_eq!(layout.unit, 1.0);
         assert_eq!(layout.pad_center(), Pos2::new(320.0, 951.0));
         assert_eq!(layout.pad_origin(), Pos2::new(270.0, 901.0));
-        assert_eq!(layout.rail_rect().width(), 112.0);
-        assert_eq!(layout.rail_rect().height(), canvas.height());
+        assert_eq!(
+            layout.pad_rect(),
+            Rect::from_min_size(Pos2::new(270.0, 901.0), Vec2::splat(100.0))
+        );
 
         let origin = layout.pad_origin();
         let scale = NAVIGATION_SVG_SCALE * layout.unit;
@@ -30900,15 +35639,17 @@ mod app_tests {
         )
         .expect("layout");
         assert_eq!(short.pad_center(), Pos2::new(56.0, 150.0));
+        // The view crops the part of the pad that falls below it.
+        assert!(short.pad_rect().max.y > 160.0);
 
-        // High DPI keeps the rail the same size in physical pixels.
+        // High DPI keeps the pad the same size in physical pixels.
         let hidpi = UnrealHudLayout::new(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)),
             2.0,
         )
         .expect("layout");
         assert_eq!(hidpi.unit, 0.75);
-        assert_eq!(hidpi.rail_rect().width() * 2.0, 168.0);
+        assert_eq!(hidpi.pad_rect().width() * 2.0, 150.0);
 
         assert!(UnrealHudLayout::new(Rect::NOTHING, 1.0).is_none());
         assert!(

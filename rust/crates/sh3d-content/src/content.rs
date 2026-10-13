@@ -1,10 +1,13 @@
 use crate::Sha1Digest;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use sha1::{Digest, Sha1};
+use std::collections::VecDeque;
 use std::fs::File;
 use std::hash::Hash;
 use std::io::{self, Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 use thiserror::Error;
 use url::Url;
 use zip::ZipArchive;
@@ -142,6 +145,142 @@ pub struct EmbeddedContent {
     pub selected_suffix: String,
     /// Entries in the same deterministic order as Java's content writer.
     pub entries: Vec<EmbeddedContentEntry>,
+}
+
+/// Bounded, resolver-local preparation of repeated multipart ZIP resources.
+/// Every read checks archive metadata and central-directory content identity
+/// before reusing prepared bytes from that source generation.
+/// Loose files remain uncached because their sibling directories may change.
+pub struct EmbeddedContentCache {
+    scopes: VecDeque<CachedEmbeddedScope>,
+    max_bytes: usize,
+}
+
+impl std::fmt::Debug for EmbeddedContentCache {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EmbeddedContentCache")
+            .field("scope_count", &self.scopes.len())
+            .field(
+                "cached_bytes",
+                &self.scopes.iter().map(|scope| scope.bytes).sum::<usize>(),
+            )
+            .field("max_bytes", &self.max_bytes)
+            .finish()
+    }
+}
+
+#[derive(Debug)]
+struct CachedEmbeddedScope {
+    archive: PathBuf,
+    scope: ContentScope,
+    prefix: Option<String>,
+    generation: ArchiveGeneration,
+    logical_size: u64,
+    bytes: usize,
+    content: Arc<EmbeddedContent>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ArchiveGeneration {
+    length: u64,
+    modified: Option<SystemTime>,
+    directory_digest: Sha1Digest,
+}
+
+impl Default for EmbeddedContentCache {
+    fn default() -> Self {
+        Self {
+            scopes: VecDeque::new(),
+            max_bytes: 128 * 1024 * 1024,
+        }
+    }
+}
+
+impl EmbeddedContentCache {
+    /// Returns the Java logical size and original embedding entry set.
+    /// Returned byte vectors are owned by the caller and cannot alter the cache.
+    pub fn read(&mut self, content: &ContentRef) -> Result<(u64, EmbeddedContent), ContentError> {
+        let ContentLocator::ZipEntry {
+            archive: archive_path,
+            entry: selected,
+        } = content.locator()
+        else {
+            return Ok((content.size()?, content.embedded_content()?));
+        };
+        let (selected_suffix, prefix, strip_at, _) = zip_selection(content.scope, selected);
+        if strip_at.is_none() {
+            return Ok((content.size()?, content.embedded_content()?));
+        }
+        let file = File::open(archive_path)?;
+        let metadata = file.metadata()?;
+        let mut archive = ZipArchive::new(file)?;
+        ensure_zip_entry(&mut archive, archive_path, selected)?;
+        let mut digest = Sha1::new();
+        for index in 0..archive.len() {
+            let entry = archive.by_index_raw(index)?;
+            digest.update((entry.name_raw().len() as u64).to_le_bytes());
+            digest.update(entry.name_raw());
+            digest.update(entry.crc32().to_le_bytes());
+            digest.update(entry.size().to_le_bytes());
+            digest.update(entry.compressed_size().to_le_bytes());
+            match entry.data_start() {
+                Some(offset) => {
+                    digest.update([1]);
+                    digest.update(offset.to_le_bytes());
+                }
+                None => digest.update([0]),
+            }
+        }
+        let generation = ArchiveGeneration {
+            length: metadata.len(),
+            modified: metadata.modified().ok(),
+            directory_digest: Sha1Digest::from_bytes(digest.finalize().into()),
+        };
+        self.scopes
+            .retain(|cached| cached.archive != *archive_path || cached.generation == generation);
+        if let Some(index) = self.scopes.iter().position(|cached| {
+            cached.archive == *archive_path
+                && cached.scope == content.scope
+                && cached.prefix == prefix
+        }) {
+            let cached = self.scopes.remove(index).expect("located cached scope");
+            let mut embedded = cached.content.as_ref().clone();
+            embedded.selected_suffix = selected_suffix;
+            let logical_size = cached.logical_size;
+            self.scopes.push_front(cached);
+            return Ok((logical_size, embedded));
+        }
+        let logical_size = content.zip_size_from(&mut archive, archive_path, selected)?;
+        let embedded = content.embedded_zip_from(&mut archive, archive_path, selected)?;
+        let bytes = embedded
+            .entries
+            .iter()
+            .map(|entry| entry.bytes.len())
+            .sum::<usize>();
+        if bytes <= self.max_bytes {
+            while self.scopes.iter().map(|cached| cached.bytes).sum::<usize>()
+                > self.max_bytes - bytes
+            {
+                self.scopes.pop_back();
+            }
+            self.scopes.push_front(CachedEmbeddedScope {
+                archive: archive_path.clone(),
+                scope: content.scope,
+                prefix,
+                generation,
+                logical_size,
+                bytes,
+                content: Arc::new(embedded.clone()),
+            });
+        }
+        Ok((logical_size, embedded))
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static MULTIPART_ZIP_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl ContentRef {
@@ -393,30 +532,20 @@ impl ContentRef {
         selected: &str,
     ) -> Result<EmbeddedContent, ContentError> {
         let mut archive = ZipArchive::new(File::open(archive_path)?)?;
-        ensure_zip_entry(&mut archive, archive_path, selected)?;
+        self.embedded_zip_from(&mut archive, archive_path, selected)
+    }
 
-        let (selected_suffix, prefix, strip_at, whole_archive) = match self.scope {
-            ContentScope::Single => (String::new(), None, None, false),
-            ContentScope::WholeArchive => (format!("/{selected}"), None, Some(0_usize), true),
-            ContentScope::HomeTopLevelDirectory => match selected.find('/') {
-                Some(index) if index > 0 => (
-                    selected[index..].to_owned(),
-                    Some(selected[..=index].to_owned()),
-                    Some(index),
-                    false,
-                ),
-                _ => (String::new(), None, None, false),
-            },
-            ContentScope::ContainingDirectory => match selected.rfind('/') {
-                Some(index) => (
-                    selected[index..].to_owned(),
-                    Some(selected[..=index].to_owned()),
-                    Some(index),
-                    false,
-                ),
-                None => (String::new(), None, None, false),
-            },
-        };
+    fn embedded_zip_from(
+        &self,
+        archive: &mut ZipArchive<File>,
+        archive_path: &Path,
+        selected: &str,
+    ) -> Result<EmbeddedContent, ContentError> {
+        #[cfg(test)]
+        MULTIPART_ZIP_READS.with(|count| count.set(count.get() + 1));
+        ensure_zip_entry(archive, archive_path, selected)?;
+        let (selected_suffix, prefix, strip_at, whole_archive) =
+            zip_selection(self.scope, selected);
 
         if strip_at.is_none() {
             return Ok(EmbeddedContent {
@@ -520,9 +649,18 @@ impl ContentRef {
 
     fn zip_size(&self, archive_path: &Path, selected: &str) -> Result<u64, ContentError> {
         let mut archive = ZipArchive::new(File::open(archive_path)?)?;
-        ensure_zip_entry(&mut archive, archive_path, selected)?;
+        self.zip_size_from(&mut archive, archive_path, selected)
+    }
+
+    fn zip_size_from(
+        &self,
+        archive: &mut ZipArchive<File>,
+        archive_path: &Path,
+        selected: &str,
+    ) -> Result<u64, ContentError> {
+        ensure_zip_entry(archive, archive_path, selected)?;
         match self.scope {
-            ContentScope::Single => Ok(find_zip_entry_size(&mut archive, selected)?),
+            ContentScope::Single => Ok(find_zip_entry_size(archive, selected)?),
             ContentScope::WholeArchive => {
                 let mut size = 0;
                 for index in 0..archive.len() {
@@ -532,15 +670,15 @@ impl ContentRef {
             }
             ContentScope::HomeTopLevelDirectory => {
                 let Some(prefix) = home_directory_prefix(selected) else {
-                    return find_zip_entry_size(&mut archive, selected);
+                    return find_zip_entry_size(archive, selected);
                 };
-                sum_zip_prefix(&mut archive, prefix)
+                sum_zip_prefix(archive, prefix)
             }
             ContentScope::ContainingDirectory => {
                 let Some(prefix) = containing_directory_prefix(selected) else {
-                    return find_zip_entry_size(&mut archive, selected);
+                    return find_zip_entry_size(archive, selected);
                 };
-                sum_zip_prefix(&mut archive, prefix)
+                sum_zip_prefix(archive, prefix)
             }
         }
     }
@@ -738,6 +876,34 @@ fn home_directory_prefix(entry: &str) -> Option<&str> {
         .map(|index| &entry[..=index])
 }
 
+fn zip_selection(
+    scope: ContentScope,
+    selected: &str,
+) -> (String, Option<String>, Option<usize>, bool) {
+    match scope {
+        ContentScope::Single => (String::new(), None, None, false),
+        ContentScope::WholeArchive => (format!("/{selected}"), None, Some(0), true),
+        ContentScope::HomeTopLevelDirectory => match selected.find('/') {
+            Some(index) if index > 0 => (
+                selected[index..].to_owned(),
+                Some(selected[..=index].to_owned()),
+                Some(index),
+                false,
+            ),
+            _ => (String::new(), None, None, false),
+        },
+        ContentScope::ContainingDirectory => match selected.rfind('/') {
+            Some(index) => (
+                selected[index..].to_owned(),
+                Some(selected[..=index].to_owned()),
+                Some(index),
+                false,
+            ),
+            None => (String::new(), None, None, false),
+        },
+    }
+}
+
 fn containing_directory_prefix(entry: &str) -> Option<&str> {
     entry.rfind('/').map(|index| &entry[..=index])
 }
@@ -761,4 +927,181 @@ fn update_digest(hasher: &mut Sha1, mut reader: impl Read) -> Result<(), io::Err
 
 fn java_string_cmp(left: &str, right: &str) -> std::cmp::Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn write_archive(path: &Path, second: &[u8]) {
+        let mut writer = zip::ZipWriter::new(File::create(path).unwrap());
+        let options: zip::write::FileOptions<'_, ()> =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, bytes) in [
+            ("0/a.obj", &b"first"[..]),
+            ("0/b.obj", second),
+            ("0/tex/map.png", &b"pixels"[..]),
+            ("0/LICENSE.TXT", &b"license"[..]),
+            ("1/c.obj", &b"other-scope"[..]),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    fn archive_path() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "sh3d-prepared-content-{}-{}.zip",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn multipart_zip_prepares_shared_entries_once_for_distinct_selected_models() {
+        let path = archive_path();
+        write_archive(&path, b"second");
+        let first = ContentRef::home_entry(&path, "0/a.obj");
+        let second = ContentRef::home_entry(&path, "0/b.obj");
+        let expected_first = (first.size().unwrap(), first.embedded_content().unwrap());
+        let expected_second = (second.size().unwrap(), second.embedded_content().unwrap());
+        let mut cache = EmbeddedContentCache::default();
+        MULTIPART_ZIP_READS.with(|count| count.set(0));
+        assert_eq!(cache.read(&first).unwrap(), expected_first);
+        assert_eq!(cache.read(&second).unwrap(), expected_second);
+        MULTIPART_ZIP_READS.with(|count| {
+            assert_eq!(
+                count.get(),
+                1,
+                "one resolver generation must decompress each multipart scope only once"
+            )
+        });
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn multipart_cache_invalidates_rewrites_with_same_path_length_and_modified_time() {
+        let path = archive_path();
+        write_archive(&path, b"second");
+        let metadata = path.metadata().unwrap();
+        let reference = ContentRef::home_entry(&path, "0/b.obj");
+        let mut cache = EmbeddedContentCache::default();
+        let before = cache.read(&reference).unwrap();
+        write_archive(&path, b"SECOND");
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(metadata.modified().unwrap()))
+            .unwrap();
+        drop(file);
+        assert_eq!(metadata.len(), path.metadata().unwrap().len());
+        assert_eq!(
+            metadata.modified().unwrap(),
+            path.metadata().unwrap().modified().unwrap()
+        );
+        let after = cache.read(&reference).unwrap();
+        assert_ne!(before, after);
+        assert_eq!(
+            after,
+            (
+                reference.size().unwrap(),
+                reference.embedded_content().unwrap()
+            )
+        );
+        let fresh = EmbeddedContentCache::default().read(&reference).unwrap();
+        assert_eq!(after, fresh);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn prepared_content_preserves_scopes_selected_validation_and_owned_bytes() {
+        let path = archive_path();
+        write_archive(&path, b"second");
+        let source_before = std::fs::read(&path).unwrap();
+        let mut cache = EmbeddedContentCache::default();
+        for reference in [
+            ContentRef::home_entry(&path, "0/a.obj"),
+            ContentRef::home_entry(&path, "0/tex/map.png"),
+            ContentRef::multipart_zip_entry(&path, "0/tex/map.png"),
+            ContentRef::archive_entry(&path, "1/c.obj"),
+            ContentRef::simple_zip_entry(&path, "0/b.obj"),
+        ] {
+            let expected = (
+                reference.size().unwrap(),
+                reference.embedded_content().unwrap(),
+            );
+            let mut returned = cache.read(&reference).unwrap();
+            assert_eq!(returned, expected);
+            returned.1.entries[0].bytes.fill(0);
+            assert_eq!(
+                cache.read(&reference).unwrap(),
+                expected,
+                "caller-owned payload edits cannot mutate the prepared source"
+            );
+        }
+        assert!(matches!(
+            cache.read(&ContentRef::home_entry(&path, "0/missing.obj")),
+            Err(ContentError::MissingZipEntry { .. })
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), source_before);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn multipart_cache_keeps_archives_separate_and_bounds_retained_bytes() {
+        let path = archive_path();
+        let other = archive_path();
+        write_archive(&path, b"second");
+        write_archive(&other, b"SECOND");
+        let mut cache = EmbeddedContentCache {
+            max_bytes: 24,
+            ..Default::default()
+        };
+        for reference in [
+            ContentRef::home_entry(&path, "0/a.obj"),
+            ContentRef::home_entry(&other, "0/b.obj"),
+            ContentRef::home_entry(&path, "1/c.obj"),
+            ContentRef::home_entry(&path, "0/b.obj"),
+        ] {
+            assert_eq!(
+                cache.read(&reference).unwrap(),
+                (
+                    reference.size().unwrap(),
+                    reference.embedded_content().unwrap()
+                )
+            );
+            assert!(cache.scopes.iter().map(|scope| scope.bytes).sum::<usize>() <= cache.max_bytes);
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(other).unwrap();
+    }
+
+    #[test]
+    fn loose_multipart_resources_are_refreshed_without_caching_directory_state() {
+        let directory = archive_path().with_extension("dir");
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("model.obj");
+        std::fs::write(&path, b"model").unwrap();
+        std::fs::write(directory.join("model.mtl"), b"before").unwrap();
+        let reference = ContentRef::multipart_file(&path);
+        let mut cache = EmbeddedContentCache::default();
+        let before = cache.read(&reference).unwrap();
+        std::fs::write(directory.join("model.mtl"), b"after!").unwrap();
+        let after = cache.read(&reference).unwrap();
+        assert_ne!(before, after);
+        assert_eq!(
+            after,
+            (
+                reference.size().unwrap(),
+                reference.embedded_content().unwrap()
+            )
+        );
+        assert!(cache.scopes.is_empty());
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(directory.join("model.mtl")).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+    }
 }

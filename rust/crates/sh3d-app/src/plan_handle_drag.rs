@@ -6,8 +6,10 @@ use sh3d_command::{
     PlanHandleSession, PlanHandleTargetKind, PlanMoveSession, PlanSnap, PlanSnappingOptions,
     PlanTextTarget,
 };
-use sh3d_core::{Home, ObjectId};
-use sh3d_render::{PlanHandle, PlanHandleKind, PlanItemKind, PlanTextHandleTarget, PlanTransform};
+use sh3d_core::{DimensionLine, Home, ObjectId, Wall};
+use sh3d_render::{
+    PlanHandle, PlanHandleKind, PlanItemKind, PlanTextHandleTarget, PlanTransform, PlanViewport,
+};
 use sh3d_undo::ContextUndoHistory;
 
 pub(crate) struct ActivePlanHandleDrag {
@@ -223,6 +225,18 @@ fn target_kind(kind: PlanItemKind) -> PlanHandleTargetKind {
         PlanItemKind::DimensionLine => PlanHandleTargetKind::DimensionLine,
         PlanItemKind::Label => PlanHandleTargetKind::Label,
         PlanItemKind::Compass => PlanHandleTargetKind::Compass,
+        PlanItemKind::TerrainControl
+        | PlanItemKind::TerrainSurveyPoint
+        | PlanItemKind::TerrainSurveyContour
+        | PlanItemKind::TerrainSurveyBreakline
+        | PlanItemKind::TerrainSurveyRegion
+        | PlanItemKind::TerrainSurveyStep
+        | PlanItemKind::TerrainReferenceLine
+        | PlanItemKind::TerrainSketchPoint
+        | PlanItemKind::TerrainSketchLink
+        | PlanItemKind::SectionMarker => {
+            unreachable!("terrain plan handles use TerrainController gestures")
+        }
     }
 }
 
@@ -257,11 +271,71 @@ fn text_target(handle: &PlanHandle) -> Option<PlanTextTarget> {
     }
 }
 
+/// Java `WallResizeState.getDimensionLinesAlongWall`, using the joined wall
+/// outline so inside and outside lengths include endpoint miters.
+pub(crate) fn wall_side_dimension_lines(
+    home: &Home,
+    wall: &Wall,
+    viewport: PlanViewport,
+) -> Vec<DimensionLine> {
+    if wall.arc_extent.unwrap_or_default().abs() > f32::EPSILON {
+        return Vec::new();
+    }
+    let points = home.wall_plan_points(wall);
+    if points.len() < 4 {
+        return Vec::new();
+    }
+    let side_indexes = [
+        (0, points.len() / 2 - 1, "wall-left-side"),
+        (points.len() / 2, points.len() - 1, "wall-right-side"),
+    ];
+    let offset = -20.0 / viewport.pixels_per_centimeter.max(f32::EPSILON);
+    let mut lines = side_indexes
+        .into_iter()
+        .filter_map(|(start_index, end_index, suffix)| {
+            let start = points[start_index];
+            let end = points[end_index];
+            (start.distance(end) >= 0.01).then(|| DimensionLine {
+                id: ObjectId::from(format!("gesture-feedback-{suffix}")),
+                properties: Default::default(),
+                x_start: start.x,
+                y_start: start.y,
+                elevation_start: 0.0,
+                x_end: end.x,
+                y_end: end.y,
+                elevation_end: 0.0,
+                offset,
+                end_mark_size: 10.0,
+                pitch: 0.0,
+                length_style: None,
+                color: Some(0x38_75D6),
+                visible_in_3d: false,
+                level_id: None,
+            })
+        })
+        .collect::<Vec<_>>();
+    if lines.len() == 2 {
+        let lengths = lines
+            .iter()
+            .map(|line| {
+                let start = glam::Vec2::new(line.x_start, line.y_start);
+                let end = glam::Vec2::new(line.x_end, line.y_end);
+                start.distance(end)
+            })
+            .collect::<Vec<_>>();
+        if (lengths[0] - lengths[1]).abs() < 0.01 {
+            lines.pop();
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use sh3d_core::HomePieceOfFurniture;
-    use sh3d_render::{HandleHitShape, PlanLayer, PrimitiveSource};
+    use sh3d_render::{HandleHitShape, ModelRect, PlanLayer, PrimitiveSource};
+    use std::collections::BTreeMap;
 
     fn handle(kind: PlanHandleKind, angle: f32) -> PlanHandle {
         PlanHandle {
@@ -395,5 +469,82 @@ mod tests {
         assert_eq!(history.past_len(), 1);
         history.undo(&mut home).unwrap();
         assert_eq!((home.furniture[0].x, home.furniture[0].y), (100.0, 100.0));
+    }
+
+    fn wall(id: &str, start: glam::Vec2, end: glam::Vec2) -> Wall {
+        Wall {
+            id: id.into(),
+            properties: BTreeMap::new(),
+            x_start: start.x,
+            y_start: start.y,
+            x_end: end.x,
+            y_end: end.y,
+            thickness: 20.0,
+            height: None,
+            height_at_end: None,
+            arc_extent: None,
+            level_id: None,
+            wall_at_start_id: None,
+            wall_at_end_id: None,
+            left_side_color: None,
+            left_side_texture: None,
+            left_side_shininess: 0.0,
+            left_side_baseboard: None,
+            right_side_color: None,
+            right_side_texture: None,
+            right_side_shininess: 0.0,
+            right_side_baseboard: None,
+            symmetric: true,
+            pattern: None,
+            top_color: None,
+        }
+    }
+
+    #[test]
+    fn wall_side_dimensions_use_joined_interior_and_exterior_lengths() {
+        let mut vertical = wall("vertical", glam::Vec2::ZERO, glam::Vec2::new(0.0, 200.0));
+        let mut horizontal = wall(
+            "horizontal",
+            glam::Vec2::new(0.0, 200.0),
+            glam::Vec2::new(200.0, 200.0),
+        );
+        vertical.wall_at_end_id = Some(horizontal.id.clone());
+        horizontal.wall_at_start_id = Some(vertical.id.clone());
+        let mut home = Home::default();
+        home.walls = vec![vertical, horizontal];
+        let viewport = PlanViewport::new(
+            ModelRect::new(glam::Vec2::ZERO, glam::Vec2::splat(400.0)),
+            1.0,
+        );
+
+        let lines = wall_side_dimension_lines(&home, &home.walls[0], viewport);
+
+        assert_eq!(lines.len(), 2);
+        let mut lengths = lines
+            .iter()
+            .map(|line| {
+                glam::Vec2::new(line.x_start, line.y_start)
+                    .distance(glam::Vec2::new(line.x_end, line.y_end))
+            })
+            .collect::<Vec<_>>();
+        lengths.sort_by(f32::total_cmp);
+        assert_eq!(lengths, vec![190.0, 210.0]);
+        assert!(lines.iter().all(|line| line.offset == -20.0));
+    }
+
+    #[test]
+    fn equal_wall_side_dimensions_are_not_duplicated() {
+        let mut home = Home::default();
+        home.walls
+            .push(wall("wall", glam::Vec2::ZERO, glam::Vec2::new(200.0, 0.0)));
+        let viewport = PlanViewport::new(
+            ModelRect::new(glam::Vec2::ZERO, glam::Vec2::splat(400.0)),
+            2.0,
+        );
+
+        let lines = wall_side_dimension_lines(&home, &home.walls[0], viewport);
+
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].offset, -10.0);
     }
 }

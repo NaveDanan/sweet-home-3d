@@ -410,6 +410,7 @@ where
 {
     let lines = logical_lines(bytes, options.limits.max_logical_line_bytes)?;
     let mut current = None;
+    let mut optical_directives = BTreeMap::new();
     for (line_number, line) in lines {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -436,13 +437,17 @@ where
                 index
             };
             current = Some(index);
+            optical_directives.remove(&index);
             continue;
         }
         match keyword {
-            "Ka" | "Kd" | "Ks" => {
+            "Ka" | "Kd" | "Ks" | "Ke" => {
                 let values = parse_float_values(rest, line_number)?;
                 if values.len() != 3 {
                     return format_error(line_number, "color requires r g b");
+                }
+                if keyword == "Ke" && values.iter().any(|value| *value < 0.0) {
+                    return format_error(line_number, "emission requires nonnegative r g b");
                 }
                 if let Some(index) = current {
                     let color = [values[0], values[1], values[2]];
@@ -450,6 +455,10 @@ where
                     match keyword {
                         "Ka" => material.ambient = color,
                         "Kd" => material.diffuse = color,
+                        "Ke" => {
+                            material.emissive_color_linear =
+                                Some(color.map(|value| if value == 0.0 { 0.0 } else { value }))
+                        }
                         "Ks" if material.illumination_model.is_none_or(|value| value >= 2) => {
                             material.specular = color;
                         }
@@ -481,10 +490,42 @@ where
                 }
             }
             "Ni" => {
-                let value = one_float(rest, line_number)?;
+                let value = one_float(rest, line_number).map_err(|error| {
+                    if let (Some(index), ImportError::Format { line, message }) = (current, &error)
+                    {
+                        ImportError::Format {
+                            line: *line,
+                            message: format!("material {:?}: Ni {message}", materials[index].name),
+                        }
+                    } else {
+                        error
+                    }
+                })?;
                 if let Some(index) = current {
                     materials[index].optical_density = Some(value);
                 }
+            }
+            "sh3d_optics" => {
+                let Some(index) = current else {
+                    return format_error(
+                        line_number,
+                        "sh3d_optics requires a preceding material name",
+                    );
+                };
+                materials[index].optical_surface_mode = Some(match rest {
+                    "thin" => crate::OpticalSurfaceMode::Thin,
+                    "solid" => crate::OpticalSurfaceMode::Solid,
+                    _ => {
+                        return format_error(
+                            line_number,
+                            &format!(
+                                "material {:?}: sh3d_optics expects thin or solid",
+                                materials[index].name
+                            ),
+                        );
+                    }
+                });
+                optical_directives.insert(index, line_number);
             }
             "sharpness" => {
                 let value = one_float(rest, line_number)?;
@@ -556,6 +597,37 @@ where
                 }
             }
             _ => {}
+        }
+    }
+    // OBJ exporters write Ke0 even for ordinary materials. Preserve their old
+    // default identities, but retain explicit zero when it disables map_Ke.
+    for material in materials.iter_mut() {
+        if material.emissive_color_linear == Some([0.0; 3]) && material.emissive_map.is_none() {
+            material.emissive_color_linear = None;
+        }
+    }
+    for (index, line) in optical_directives {
+        let material = &materials[index];
+        if !material
+            .optical_density
+            .is_some_and(|value| value.is_finite() && (1.0..=3.0).contains(&value))
+        {
+            return format_error(
+                line,
+                &format!(
+                    "material {:?}: sh3d_optics requires finite Ni in [1,3]",
+                    material.name
+                ),
+            );
+        }
+        if !(material.opacity > 0.0 && material.opacity < 0.999) {
+            return format_error(
+                line,
+                &format!(
+                    "material {:?}: sh3d_optics requires 0 < opacity < 0.999",
+                    material.name
+                ),
+            );
         }
     }
     Ok(())

@@ -42,22 +42,22 @@ impl RuntimeInstallState {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::CheckingFiles => "Checking the local inference files…".to_owned(),
-            Self::Downloading(item) => format!("Downloading {item}…"),
+            Self::CheckingFiles => "Checking the local inference filesâ€¦".to_owned(),
+            Self::Downloading(item) => format!("Downloading {item}â€¦"),
             Self::Extracting => {
-                "Download complete. Extracting the inference runtime (this may take several minutes)…"
+                "Download complete. Extracting the inference runtime (this may take several minutes)â€¦"
                     .to_owned()
             }
             Self::DownloadingBackgroundModel => {
-                "Installing the background-removal model…".to_owned()
+                "Installing the background-removal modelâ€¦".to_owned()
             }
             Self::DownloadingShapeModel => {
-                "Installing the Hunyuan3D shape model (final download)…".to_owned()
+                "Installing the Hunyuan3D shape model (final download)â€¦".to_owned()
             }
             Self::VerifyingModels => {
-                "Download complete. Verifying the model files before launch…".to_owned()
+                "Download complete. Verifying the model files before launchâ€¦".to_owned()
             }
-            Self::Ready => "Models verified. Starting local inference…".to_owned(),
+            Self::Ready => "Models verified. Starting local inferenceâ€¦".to_owned(),
             Self::Failed(error) => format!("Model installation failed: {error}"),
         }
     }
@@ -296,9 +296,155 @@ fn development_runtime_root(
 pub struct RuntimeInstaller {
     state: Arc<Mutex<RuntimeInstallState>>,
     runtime: WorkshopRuntime,
+    native_models: Option<PathBuf>,
+    full_models: bool,
 }
 
 impl RuntimeInstaller {
+    pub fn start_full_hunyuan(runtime: WorkshopRuntime) -> Self {
+        let state = Arc::new(Mutex::new(RuntimeInstallState::CheckingFiles));
+        let worker_state = Arc::clone(&state);
+        let worker_runtime = runtime.clone();
+        thread::Builder::new()
+            .name("sh3d-full-hunyuan-installer".to_owned())
+            .spawn(move || {
+                let result = (|| -> Result<(), String> {
+                    install_base(&worker_runtime, &worker_state)?;
+                    for (name, contents) in [
+                        (
+                            "hunyuan-setup.ps1",
+                            include_str!("../../../tools/workshop-runtime/hunyuan-setup.ps1"),
+                        ),
+                        (
+                            "hunyuan_download.py",
+                            include_str!("../../../tools/workshop-runtime/hunyuan_download.py"),
+                        ),
+                        (
+                            "hunyuan-models.json",
+                            include_str!("../../../tools/workshop-runtime/hunyuan-models.json"),
+                        ),
+                    ] {
+                        std::fs::write(worker_runtime.root.join(name), contents)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    set_state(
+                        &worker_state,
+                        RuntimeInstallState::Downloading(
+                            "full Hunyuan multiview and Paint, about 14.4 GB; see full-setup.log"
+                                .to_owned(),
+                        ),
+                    );
+                    let log = File::create(worker_runtime.root.join("full-setup.log"))
+                        .map_err(|e| e.to_string())?;
+                    let mut command = Command::new("powershell.exe");
+                    command
+                        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                        .arg(worker_runtime.root.join("hunyuan-setup.ps1"))
+                        .arg("-Destination")
+                        .arg(&worker_runtime.root)
+                        .stdin(Stdio::null())
+                        .stdout(log.try_clone().map_err(|e| e.to_string())?)
+                        .stderr(log);
+                    sh3d_workshop::native::hide_window(&mut command);
+                    let status = command.status().map_err(|e| e.to_string())?;
+                    if !status.success()
+                        || !sh3d_workshop::hunyuan::HunyuanRuntime::at_root(&worker_runtime.root)
+                            .ready()
+                    {
+                        return Err(format!(
+                            "Full Hunyuan setup failed. See {}",
+                            worker_runtime.root.join("full-setup.log").display()
+                        ));
+                    }
+                    Ok(())
+                })();
+                set_state(
+                    &worker_state,
+                    match result {
+                        Ok(()) => RuntimeInstallState::Ready,
+                        Err(e) => RuntimeInstallState::Failed(e),
+                    },
+                );
+            })
+            .expect("full runtime installer thread");
+        Self {
+            state,
+            runtime,
+            native_models: None,
+            full_models: true,
+        }
+    }
+
+    pub fn start_trellis(runtime: sh3d_workshop::native::NativeRuntime) -> Self {
+        let state = Arc::new(Mutex::new(RuntimeInstallState::CheckingFiles));
+        let worker_state = Arc::clone(&state);
+        let worker_runtime = runtime.clone();
+        thread::Builder::new()
+            .name("sh3d-trellis-installer".to_owned())
+            .spawn(move || {
+                let result = (|| -> Result<(), String> {
+                    std::fs::create_dir_all(&worker_runtime.root).map_err(|e| e.to_string())?;
+                    let script = worker_runtime.root.join("setup.ps1");
+                    std::fs::write(
+                        &script,
+                        include_str!("../../../tools/workshop-runtime/setup.ps1"),
+                    )
+                    .map_err(|e| e.to_string())?;
+                    std::fs::write(
+                        worker_runtime.root.join("runtime.patch"),
+                        include_str!("../../../tools/workshop-runtime/runtime.patch"),
+                    )
+                    .map_err(|e| e.to_string())?;
+                    std::fs::write(
+                        worker_runtime.root.join("models.json"),
+                        include_str!("../../../tools/workshop-runtime/models.json"),
+                    )
+                    .map_err(|e| e.to_string())?;
+                    set_state(
+                        &worker_state,
+                        RuntimeInstallState::Downloading(
+                            "TRELLIS.2 4B FP16, about 16.5 GB; see setup.log for progress"
+                                .to_owned(),
+                        ),
+                    );
+                    let log = File::create(worker_runtime.root.join("setup.log"))
+                        .map_err(|e| e.to_string())?;
+                    let mut command = Command::new("powershell.exe");
+                    command
+                        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                        .arg(&script)
+                        .arg("-Destination")
+                        .arg(&worker_runtime.root)
+                        .stdout(log.try_clone().map_err(|e| e.to_string())?)
+                        .stderr(log)
+                        .stdin(Stdio::null());
+                    sh3d_workshop::native::hide_window(&mut command);
+                    let status = command.status().map_err(|e| e.to_string())?;
+                    if !status.success() || !worker_runtime.ready() {
+                        return Err(format!(
+                            "TRELLIS.2 setup failed. See {}",
+                            worker_runtime.root.join("setup.log").display()
+                        ));
+                    }
+                    Ok(())
+                })();
+                set_state(
+                    &worker_state,
+                    match result {
+                        Ok(()) => RuntimeInstallState::Ready,
+                        Err(error) => RuntimeInstallState::Failed(error),
+                    },
+                );
+            })
+            .expect("runtime installer thread");
+        Self {
+            state,
+            native_models: Some(runtime.models()),
+            full_models: false,
+            runtime: WorkshopRuntime::at_root(runtime.root),
+        }
+    }
+
     pub fn start(runtime: WorkshopRuntime) -> Self {
         let state = Arc::new(Mutex::new(RuntimeInstallState::CheckingFiles));
         let worker_state = Arc::clone(&state);
@@ -316,7 +462,12 @@ impl RuntimeInstaller {
                 );
             })
             .expect("the runtime installer thread must start");
-        Self { state, runtime }
+        Self {
+            state,
+            runtime,
+            native_models: None,
+            full_models: false,
+        }
     }
 
     #[must_use]
@@ -331,6 +482,34 @@ impl RuntimeInstaller {
     pub fn download_progress(&self) -> Option<f32> {
         if !matches!(self.state(), RuntimeInstallState::Downloading(_)) {
             return None;
+        }
+        let full_folder = self.runtime.root.join("models");
+        let folder = self
+            .native_models
+            .as_ref()
+            .or_else(|| (self.full_models && self.runtime.runtime_ready()).then_some(&full_folder));
+        if let Some(folder) = folder {
+            let manifest: serde_json::Value = serde_json::from_str(if self.full_models {
+                include_str!("../../../tools/workshop-runtime/hunyuan-models.json")
+            } else {
+                include_str!("../../../tools/workshop-runtime/models.json")
+            })
+            .ok()?;
+            let mut total = 0_u64;
+            let mut downloaded = 0_u64;
+            for file in manifest.as_array()? {
+                let size = file.get("size")?.as_u64()?;
+                total += size;
+                let path = folder.join(file.get("name")?.as_str()?);
+                let partial =
+                    path.with_file_name(format!("{}.partial", path.file_name()?.to_string_lossy()));
+                downloaded += path
+                    .metadata()
+                    .or_else(|_| partial.metadata())
+                    .map_or(0, |m| m.len().min(size));
+            }
+            // Once files are present, compilation is indeterminate.
+            return (downloaded < total).then_some(downloaded as f32 / total.max(1) as f32);
         }
         let downloads = self.runtime.install_parent().join(DOWNLOAD_FOLDER);
         let downloaded = [
@@ -349,6 +528,20 @@ impl RuntimeInstaller {
 }
 
 fn install(
+    runtime: &WorkshopRuntime,
+    state: &Arc<Mutex<RuntimeInstallState>>,
+) -> Result<(), String> {
+    install_base(runtime, state)?;
+    set_state(state, RuntimeInstallState::DownloadingShapeModel);
+    download_hunyuan_models(runtime)?;
+    set_state(state, RuntimeInstallState::VerifyingModels);
+    if !runtime.models_ready() {
+        return Err("The Hunyuan mini model files are incomplete".to_owned());
+    }
+    Ok(())
+}
+
+fn install_base(
     runtime: &WorkshopRuntime,
     state: &Arc<Mutex<RuntimeInstallState>>,
 ) -> Result<(), String> {
@@ -395,22 +588,6 @@ fn install(
     set_state(state, RuntimeInstallState::DownloadingBackgroundModel);
     let u2net = runtime.root.join("models").join("u2net").join("u2net.onnx");
     download(U2NET_URL, &u2net, None)?;
-    set_state(state, RuntimeInstallState::DownloadingShapeModel);
-    download_hunyuan_models(runtime)?;
-    set_state(state, RuntimeInstallState::VerifyingModels);
-    if !runtime.models_ready() {
-        return Err(
-            "the Hunyuan3D model download finished without both required weights".to_owned(),
-        );
-    }
-    // Cleanup must not delay model launch after verification. The archives are
-    // no longer needed, so remove them independently while inference starts.
-    thread::Builder::new()
-        .name("sh3d-workshop-download-cleanup".to_owned())
-        .spawn(move || {
-            let _ = std::fs::remove_dir_all(downloads);
-        })
-        .ok();
     Ok(())
 }
 

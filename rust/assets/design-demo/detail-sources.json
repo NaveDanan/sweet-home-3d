@@ -1,0 +1,29 @@
+{
+  "geometry": "Original deterministic Blender reconstruction by project; GPL-2.0-or-later",
+  "generated_textures": "Original deterministic analytic wool/yarn textures; GPL-2.0-or-later",
+  "shared_textures": "See models/textures/sources.json; generated Viola and fabric maps are original project assets",
+  "reference": "rust/docs/design-demo.pdf; visual reference only, no copyrighted photograph embedded in output",
+  "coordinates": "Authoring metres Z up; OBJ exported Y up",
+  "models": [
+    "ivory_black_rug",
+    "ivory_rug",
+    "gray_rug",
+    "marble_wall_panel",
+    "vanity_mirror",
+    "wall_toilet",
+    "glass_shower_screen",
+    "black_arc_chandelier",
+    "games_table",
+    "kitchen_base_cabinets",
+    "bbq_island",
+    "bbq_grill",
+    "timber_canopy",
+    "woven_headboard",
+    "bedroom_media_wall",
+    "ivory_wardrobe",
+    "bedside_upholstered_wing",
+    "bedside_reading_sconce",
+    "bedroom_linen_wall",
+    "bedroom_linen_sliding_door"
+  ]
+}

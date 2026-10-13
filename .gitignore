@@ -1,4 +1,5 @@
 # Rust build output
+# Reuse target/ for normal builds; retain target-*/ for older local caches.
 /rust/target/
 /rust/target-*/
 
@@ -40,8 +41,6 @@
 /rust/unreal/**/Build/Windows/FileOpenOrder/
 
 # Local verification artifacts
-/.scratch/
-/.codex/
 /rust/tmp/
 /.scratch/**/*.log
 /.scratch/**/*.exe
@@ -51,51 +50,13 @@
 /.scratch/**/*.txt
 /cargo run -p sh3d-app -- CUsersnave.txt
 
-# Source-only GitHub repository
-*.exe
-*.dll
-*.pdb
-*.lib
-*.obj
-*.o
-*.a
-*.so
-*.dylib
-*.jar
-*.class
-*.zip
-*.7z
-*.rar
-*.sh3f
-*.sh3d
-*.uasset
-*.umap
-*.glb
-*.blend
-*.mesh
-*.png
-*.jpg
-*.jpeg
-*.gif
-*.bmp
-*.ico
-*.webp
-*.tif
-*.tiff
-*.mp3
-*.wav
-*.mp4
-*.mov
-*.ttf
-*.otf
-*.woff
-*.woff2
-
 # Local tools and generated verification output
 .tools/
 output/
 /tmp/
 /video-verify-temp/
+/rust/video-verify-temp/
 .playwright-mcp/
-.pyc
+__pycache__/
+*.pyc
 *.zip

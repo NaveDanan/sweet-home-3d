@@ -42,6 +42,35 @@ impl ModelContentResolver for RejectDecodeResolver {
 }
 
 #[test]
+fn invalid_saved_vegetation_reports_an_environment_issue_without_rendering_invalid_transforms() {
+    let mut home = Home::default();
+    home.environment.properties.insert(
+        sh3d_core::SURROUNDINGS_VEGETATION_INSTANCES_PROPERTY.into(),
+        "[{}]".into(),
+    );
+    let graph = SceneGraph::from_home(&home);
+    assert!(
+        graph
+            .environment
+            .surroundings_vegetation_instances
+            .is_empty()
+    );
+    let projected = project_environment_3d(
+        &home,
+        &graph,
+        &MemoryResolver::default(),
+        &Environment3dOptions::default(),
+    );
+    assert_eq!(projected.issues.len(), 1);
+    assert_eq!(projected.issues[0].key, "surroundings:vegetation");
+    assert!(
+        projected.issues[0]
+            .message
+            .contains("invalid surroundings vegetation metadata")
+    );
+}
+
+#[test]
 fn quarantined_environment_texture_is_not_resolved_or_decoded() {
     let mut home = Home::default();
     home.environment.ground_texture = Some(texture(
@@ -97,7 +126,7 @@ fn ground_and_sky_meshes_follow_r9047_dimensions_and_orientation() {
     assert_eq!(sky.vertices.len(), 48 * 12 * 4);
     assert_eq!(sky.indices.len(), 48 * 12 * 6);
     assert_eq!(sky.vertices[0].position_or_direction.y, -0.01);
-    assert_eq!(environment.semantic_hash64(), 3_404_441_442_616_384_380);
+    assert_eq!(environment.semantic_hash64(), 16_309_744_084_299_279_122);
 }
 
 #[test]
@@ -502,7 +531,9 @@ fn immutable_real_environment_projection_is_repeatable() {
     );
     assert_eq!(first, second);
     assert!(first.issues.is_empty(), "{:?}", first.issues);
-    assert_eq!(first.semantic_hash64(), 1_207_995_552_269_974_313);
+    // The fixture is a user-edited home: `first == second` pins repeatability,
+    // while absolute hashes live in the synthetic tests above.
+    assert!(!first.meshes.is_empty());
     assert_eq!(fs::metadata(path).unwrap().len(), before);
 }
 

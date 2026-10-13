@@ -1,0 +1,131 @@
+{
+  "ground_tile_cm": [
+    250.99999904632568,
+    250.99999904632568
+  ],
+  "ground_uv": "World-plan cm / measured tile cm on each triangle dominant plane",
+  "ground_source_info": "provenance/grass-ground-info.json",
+  "ground_source_files": "provenance/grass-ground-files.json",
+  "dimension_units_source": "https://github.com/Poly-Haven/Public-API/blob/master/swagger.yml",
+  "grass_license_source": "https://polyhaven.com/license",
+  "textures": [
+    {
+      "role": "Diffuse",
+      "path": "textures/grass-ground-diffuse-1k.jpg",
+      "bytes": 876584,
+      "sha256": "a79cc5ed65af0f80261b39a383b64a8c5272c5144d724deb43dbc29f0e4cd19b",
+      "md5": "299047258586c762735b7284d3c662c3",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "source": "https://polyhaven.com/a/grass_ground",
+      "download": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grass_ground/grass_ground_diff_1k.jpg",
+      "license": "CC0-1.0",
+      "authors": {
+        "Charlotte Baglioni": "All"
+      },
+      "color_space": "sRGB",
+      "unchanged_vendor_bytes": true
+    },
+    {
+      "role": "nor_gl",
+      "path": "textures/grass-ground-normal-gl-1k.jpg",
+      "bytes": 1310516,
+      "sha256": "7000e2ccd479bb7b66dcdf4faef7b47554324566886314ca620cbf03e274e826",
+      "md5": "d518c5b2af6f2c0297bc807b351f511f",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "source": "https://polyhaven.com/a/grass_ground",
+      "download": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grass_ground/grass_ground_nor_gl_1k.jpg",
+      "license": "CC0-1.0",
+      "authors": {
+        "Charlotte Baglioni": "All"
+      },
+      "color_space": "Linear OpenGL normal",
+      "unchanged_vendor_bytes": true
+    },
+    {
+      "role": "Rough",
+      "path": "textures/grass-ground-rough-1k.png",
+      "bytes": 1648048,
+      "sha256": "3f9d83af217765364d96fbffcbf384e57c0e9f7b88c9150d4c8657b2c5ef2f13",
+      "md5": "7dc49108560aaf4cc506756875d61ac3",
+      "pixels": [
+        1024,
+        1024
+      ],
+      "source": "https://polyhaven.com/a/grass_ground",
+      "download": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/grass_ground/grass_ground_rough_1k.png",
+      "license": "CC0-1.0",
+      "authors": {
+        "Charlotte Baglioni": "All"
+      },
+      "color_space": "Linear scalar",
+      "unchanged_vendor_bytes": true
+    },
+    {
+      "role": "water normal",
+      "path": "textures/calm-lake-normal-gl-1k.png",
+      "sha256": "655ab4eafac947192fe5e7b1e3a1b5b5d16005806a4071c88ac0c0a96125dc11",
+      "bytes": 277581,
+      "pixels": [
+        1024,
+        1024
+      ],
+      "color_space": "Linear OpenGL normal",
+      "physical_repeat_cm": [
+        3200,
+        3200
+      ],
+      "generator": "Analytic original periodic physical wave slopes; no backdrop pixels",
+      "waves": [
+        {
+          "cycles_xy": [
+            50,
+            19
+          ],
+          "height_amplitude_m": 0.0015,
+          "wavelength_m": 0.5982614915765433
+        },
+        {
+          "cycles_xy": [
+            22,
+            -34
+          ],
+          "height_amplitude_m": 0.001,
+          "wavelength_m": 0.7901836773196717
+        },
+        {
+          "cycles_xy": [
+            9,
+            6
+          ],
+          "height_amplitude_m": 0.0018,
+          "wavelength_m": 2.958401046534555
+        }
+      ],
+      "max_normal_tilt_degrees": 1.2746625297641552,
+      "convention": "Runtime native decoder flips green exactly once; preserve GL source bytes",
+      "limitations": "Static calm first candidate. No flow animation, depth absorption, caustics or displacement."
+    }
+  ],
+  "water": {
+    "illumination_model": 9,
+    "opacity": 0.45,
+    "roughness": 0.055,
+    "metallic": 0,
+    "diffuse_linear": [
+      0.4,
+      0.54,
+      0.5
+    ],
+    "specular": 0.5,
+    "source_ior": 1.333,
+    "optical_intent": "Explicit illum9/d.45 selects ThinTranslucent; no material-name heuristic",
+    "geometric_closure": "Only top has optical material. Bottom/sides are zero-opacity closure for positive Home dimensions.",
+    "native_limits": "ThinTranslucent tint/reflection family; Ni is imported but not propagated to UnrealMaterial. No claim of SingleLayerWater/depth absorption or IOR refraction."
+  }
+}

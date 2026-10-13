@@ -15,6 +15,7 @@ members = [
     "crates/sh3d-render",
     "crates/sh3d-recovery",
     "crates/sh3d-scene",
+    "crates/sh3d-terrain",
     "crates/sh3d-unreal",
     "crates/sh3d-viewport-fixture",
     "crates/sh3d-undo",
@@ -29,7 +30,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.5.0"
+version = "1.6.0"
 edition = "2024"
 license = "GPL-2.0-or-later"
 rust-version = "1.95"
@@ -44,7 +45,7 @@ egui-wgpu = "0.36.1"
 egui_extras = { version = "0.36.1", default-features = false, features = ["image"] }
 geo = "0.31.0"
 glam = { version = "0.33.3", features = ["serde"] }
-image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 java-properties = "2.0.0"
 rfd = "0.17.2"
 rustc-hash = "2.1.1"

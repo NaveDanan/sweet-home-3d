@@ -8,9 +8,9 @@ use sh3d_scene::{FurnitureSceneState, SceneCamera, SceneFurnitureModels, SceneGr
 use sh3d_unreal::live_ipc::{
     CameraFeedback, CameraFeedbackMode, CameraSequence, CameraStateUpdate, CameraSunState,
     CompleteScenePublication, EnvironmentSequence, FurnitureGeometryProjection, GeometrySequence,
-    LightSequence, LiveCameraKind, LiveSceneConfig, LiveSceneEvent,
-    MaterialSequence, ModelGeneration, ObjectStateSequence, SessionId, Sha256Digest,
-    ViewportQuality, ViewportSequence, ViewportStateUpdate,
+    LightSequence, LiveCameraKind, LiveSceneConfig, LiveSceneEvent, MaterialSequence,
+    ModelGeneration, ObjectStateSequence, SessionId, Sha256Digest, ViewportQuality,
+    ViewportSequence, ViewportStateUpdate,
 };
 use sh3d_unreal::live_runtime::{
     LiveResource, LiveViewportDecision, LiveViewportObservation, LiveViewportPolicy,
@@ -19,23 +19,31 @@ use sh3d_unreal::live_runtime::{
 use sh3d_unreal::{
     PROTOCOL_VERSION, UnrealCameraFeedback, UnrealCameraSnapshot, UnrealEnvironment, UnrealLight,
     UnrealNavigationState, UnrealPeerAdapter, UnrealPeerExit, UnrealPeerLaunch, UnrealPeerProcess,
-    UnrealRendererStatus, WGPU_FALLBACK_EVIDENCE_ENV, camera_snapshot, project_live_architecture,
-    project_live_environment, project_live_furniture_scene,
-    project_live_lights, publish_navigation_state, read_camera_feedback, read_renderer_status,
+    UnrealPrintCaptureRequest, UnrealPrintStill, UnrealRendererStatus, WGPU_FALLBACK_EVIDENCE_ENV,
+    camera_snapshot, cinematic_tile_pixel_budget, project_live_architecture,
+    project_live_environment, project_live_furniture_scene, project_live_lights,
+    publish_navigation_state, publish_print_capture_request, read_camera_feedback,
+    read_print_capture_result, read_renderer_status, take_print_capture_image,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Condvar, Mutex, mpsc},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
 };
 use tempfile::TempDir;
 
+use crate::cinematic_render::CinematicCaptureSession;
+
 type SceneKey = [u64; 7];
-type CameraKey = [u32; 19];
+type CameraKey = [u32; 21];
 
 const CAMERA_FEEDBACK_ACTIVE_POLL: Duration = Duration::from_millis(8);
 const CAMERA_FEEDBACK_IDLE_POLL: Duration = Duration::from_millis(16);
@@ -47,6 +55,10 @@ const RENDERER_STATUS_POLL: Duration = Duration::from_millis(50);
 // Detailed scene materialization can occupy Unreal's game thread for about ten
 // seconds. Treat shorter heartbeat gaps as long frames rather than process death.
 const RENDERER_HANG_TIMEOUT: Duration = Duration::from_secs(15);
+// The first path-traced frame on a machine blocks the engine while the driver
+// compiles its ray tracing pipeline, half a minute on a fast GPU; a photo or
+// video capture in flight earns the viewer that much silence.
+const CINEMATIC_CAPTURE_HANG_TIMEOUT: Duration = Duration::from_secs(240);
 /// Corner radius the embedded renderer's window is clipped to.
 ///
 /// The 3D card is drawn with [`crate::theme::Palette::CARD_RADIUS`] and its
@@ -74,6 +86,7 @@ pub enum Unreal3dStatus {
 
 #[derive(Clone)]
 pub struct Unreal3dFrame {
+    pub wall_view: sh3d_render::wall_view::WallViewState,
     pub scene_key: [u64; 7],
     pub scene: Arc<RasterScene>,
     pub graph: Arc<SceneGraph>,
@@ -396,10 +409,15 @@ fn renderer_hang_confirmed(
     heartbeat_at: Option<Instant>,
     renderer_ready: bool,
     renderer_responsive: bool,
+    cinematic_capture_in_flight: bool,
 ) -> bool {
+    let tolerance = if cinematic_capture_in_flight {
+        CINEMATIC_CAPTURE_HANG_TIMEOUT
+    } else {
+        RENDERER_HANG_TIMEOUT
+    };
     renderer_ready
-        && heartbeat_at
-            .is_some_and(|heartbeat| now.duration_since(heartbeat) >= RENDERER_HANG_TIMEOUT)
+        && heartbeat_at.is_some_and(|heartbeat| now.duration_since(heartbeat) >= tolerance)
         && !renderer_responsive
 }
 
@@ -493,7 +511,9 @@ fn complete_scene_publication(
 }
 
 fn assemble_scene_publication(
-    sequence: u64, scene_key: SceneKey, graph: &SceneGraph,
+    sequence: u64,
+    scene_key: SceneKey,
+    graph: &SceneGraph,
     furniture: sh3d_unreal::LiveFurnitureSceneProjection,
     architecture: sh3d_unreal::LiveArchitectureProjection,
 ) -> std::io::Result<CompleteScenePublication> {
@@ -602,9 +622,14 @@ struct PreparedLiveScene {
 }
 
 impl PreparedLiveScene {
-    fn build(key: SceneKey, graph: Arc<SceneGraph>, scene: Arc<RasterScene>,
-        models: Arc<SceneFurnitureModels>, state: Arc<FurnitureSceneState>,
-        previous: Option<Arc<Self>>) -> Result<Self, String> {
+    fn build(
+        key: SceneKey,
+        graph: Arc<SceneGraph>,
+        scene: Arc<RasterScene>,
+        models: Arc<SceneFurnitureModels>,
+        state: Arc<FurnitureSceneState>,
+        previous: Option<Arc<Self>>,
+    ) -> Result<Self, String> {
         let furniture = if let Some(previous) = &previous
             && furniture_models_differ_only_in_state(&previous.models, &models)
             && previous.furniture.scene_objects.len() == state.objects.len()
@@ -615,17 +640,39 @@ impl PreparedLiveScene {
             project_live_furniture_scene(&models, &state).map_err(|error| error.to_string())?
         };
         let architecture = if let Some(previous) = &previous
-            && previous.scene.as_ref() == scene.as_ref()
-            && previous.graph.nodes_depth_first().into_iter().filter(|node| matches!(node.kind,
-                sh3d_scene::SceneNodeKind::Wall(_) | sh3d_scene::SceneNodeKind::Room(_) | sh3d_scene::SceneNodeKind::Label(_)))
-                .eq(graph.nodes_depth_first().into_iter().filter(|node| matches!(node.kind,
-                    sh3d_scene::SceneNodeKind::Wall(_) | sh3d_scene::SceneNodeKind::Room(_) | sh3d_scene::SceneNodeKind::Label(_))))
-        {
+            && (Arc::ptr_eq(&previous.scene, &scene) || previous.scene.as_ref() == scene.as_ref())
+            && previous
+                .graph
+                .nodes_depth_first()
+                .into_iter()
+                .filter(|node| {
+                    matches!(
+                        node.kind,
+                        sh3d_scene::SceneNodeKind::Wall(_)
+                            | sh3d_scene::SceneNodeKind::Room(_)
+                            | sh3d_scene::SceneNodeKind::Label(_)
+                    )
+                })
+                .eq(graph.nodes_depth_first().into_iter().filter(|node| {
+                    matches!(
+                        node.kind,
+                        sh3d_scene::SceneNodeKind::Wall(_)
+                            | sh3d_scene::SceneNodeKind::Room(_)
+                            | sh3d_scene::SceneNodeKind::Label(_)
+                    )
+                })) {
             previous.architecture.clone()
         } else {
             project_live_architecture(&graph, &scene).map_err(|error| error.to_string())?
         };
-        Ok(Self { key, graph, scene, models, furniture, architecture })
+        Ok(Self {
+            key,
+            graph,
+            scene,
+            models,
+            furniture,
+            architecture,
+        })
     }
 
     fn required_resources(&self) -> BTreeSet<LiveResource> {
@@ -637,11 +684,25 @@ impl PreparedLiveScene {
             LiveResource::Environment("walls".to_owned()),
             LiveResource::Environment("drawing_mode".to_owned()),
         ]);
-        required.extend(project_live_lights(&self.graph).into_iter().map(|light| LiveResource::Light(light.light_id)));
-        required.extend(self.furniture.scene_objects.iter().chain(&self.architecture.scene_objects)
-            .map(|object| LiveResource::SceneObject(object.scene_object_id.clone())));
-        required.extend(self.furniture.visual_assets.iter().chain(&self.architecture.visual_assets)
-            .map(|asset| LiveResource::VisualAsset(asset.visual_asset_id)));
+        required.extend(
+            project_live_lights(&self.graph)
+                .into_iter()
+                .map(|light| LiveResource::Light(light.light_id)),
+        );
+        required.extend(
+            self.furniture
+                .scene_objects
+                .iter()
+                .chain(&self.architecture.scene_objects)
+                .map(|object| LiveResource::SceneObject(object.scene_object_id.clone())),
+        );
+        required.extend(
+            self.furniture
+                .visual_assets
+                .iter()
+                .chain(&self.architecture.visual_assets)
+                .map(|asset| LiveResource::VisualAsset(asset.visual_asset_id)),
+        );
         required
     }
 }
@@ -674,12 +735,24 @@ impl SceneExportWorker {
                     let key = request.key;
                     let sequence = request.sequence;
                     let result = if let Some(prepared) = &request.prepared {
-                        assemble_scene_publication(sequence, key, &request.graph,
-                            prepared.furniture.clone(), prepared.architecture.clone())
+                        assemble_scene_publication(
+                            sequence,
+                            key,
+                            &request.graph,
+                            prepared.furniture.clone(),
+                            prepared.architecture.clone(),
+                        )
                     } else {
-                        complete_scene_publication(sequence, key, &request.graph, &request.scene,
-                            &request.furniture_models, &request.furniture_state)
-                    }.map_err(|error| error.to_string());
+                        complete_scene_publication(
+                            sequence,
+                            key,
+                            &request.graph,
+                            &request.scene,
+                            &request.furniture_models,
+                            &request.furniture_state,
+                        )
+                    }
+                    .map_err(|error| error.to_string());
                     let accepted = worker_shared.schedule.lock().unwrap().accepts(key);
                     if !accepted {
                         continue;
@@ -1028,10 +1101,20 @@ pub struct Unreal3dViewport {
     environment_sequence_counter: u64,
     geometry_sequence_counter: u64,
     live_failure: Option<String>,
+    /// Generation whose rejection already triggered one complete republish.
+    rejected_generation_recovered: Option<u64>,
     camera_feedback_mode: CameraFeedbackMode,
     launch_job: Option<LaunchJob>,
-    navigation_state: (&'static str, &'static str),
+    navigation_state: Option<(&'static str, &'static str, bool)>,
+    info_panel_visible: bool,
     navigation_sequence: u64,
+    print_capture_sequence: u64,
+    /// Shared with photo and video render threads so every cinematic capture
+    /// request of this viewer carries a fresh, increasing sequence.
+    cinematic_capture_sequence: Arc<AtomicU64>,
+    /// Captures a render thread currently has in flight; while one runs the
+    /// viewer may block on its first ray tracing pipeline compile.
+    cinematic_captures_in_flight: Arc<AtomicUsize>,
     viewport_sequence: u64,
     last_viewport_state: Option<ViewportStateUpdate>,
     live_policy: LiveViewportPolicy,
@@ -1097,10 +1180,15 @@ impl Default for Unreal3dViewport {
             environment_sequence_counter: 0,
             geometry_sequence_counter: 0,
             live_failure: None,
+            rejected_generation_recovered: None,
             camera_feedback_mode: CameraFeedbackMode::EmbeddedHostAuthoritative,
             launch_job: None,
-            navigation_state: ("", ""),
+            navigation_state: None,
+            info_panel_visible: false,
             navigation_sequence: 0,
+            print_capture_sequence: 0,
+            cinematic_capture_sequence: Arc::new(AtomicU64::new(0)),
+            cinematic_captures_in_flight: Arc::new(AtomicUsize::new(0)),
             viewport_sequence: 0,
             last_viewport_state: None,
             live_policy,
@@ -1191,8 +1279,8 @@ impl Unreal3dViewport {
         hovered: Option<&'static str>,
         pressed: Option<&'static str>,
     ) {
-        let state = (hovered.unwrap_or_default(), pressed.unwrap_or_default());
-        if self.navigation_state == state {
+        let state = (hovered.unwrap_or_default(), pressed.unwrap_or_default(), self.info_panel_visible);
+        if self.navigation_state == Some(state) {
             return;
         }
         let Some(bridge) = self.bridge_io.as_ref() else {
@@ -1204,9 +1292,133 @@ impl Unreal3dViewport {
             sequence: self.navigation_sequence,
             hovered: state.0.to_owned(),
             pressed: state.1.to_owned(),
+            info_panel_visible: Some(state.2),
         };
         bridge.submit_navigation(payload);
-        self.navigation_state = state;
+        self.navigation_state = Some(state);
+    }
+
+    #[must_use]
+    pub const fn info_panel_visible(&self) -> bool {
+        self.info_panel_visible
+    }
+
+    /// Applies a host info-button press without relying on a mouse event in
+    /// the click-through native renderer. Visibility shares the HUD state file.
+    pub fn set_info_panel_visible(&mut self, visible: bool) {
+        if self.info_panel_visible == visible {
+            return;
+        }
+        self.info_panel_visible = visible;
+        let (hovered, pressed, _) = self.navigation_state.unwrap_or(("", "", false));
+        self.publish_navigation_state(Some(hovered), Some(pressed));
+    }
+
+    /// Why the viewer can't supply the printed 3D page now, or `None` when
+    /// [`Self::request_print_still`] can ask it for the view it presents.
+    #[must_use]
+    pub fn print_still_unavailable_reason(&self) -> Option<&'static str> {
+        let renderer = match &self.status {
+            Unreal3dStatus::Running {
+                embedded: true,
+                renderer: Some(renderer),
+                ..
+            } if self.session.is_some() && self.child.is_some() => renderer,
+            _ => return Some("Unreal Engine isn't showing the 3D view"),
+        };
+        if !renderer.ready {
+            Some("Unreal Engine is still loading the 3D view")
+        } else if !renderer.print_capture {
+            Some("the installed Unreal Engine viewer can't capture its 3D view; package it again")
+        } else if renderer.rendering_suspended {
+            Some("the Unreal Engine 3D view is hidden")
+        } else {
+            None
+        }
+    }
+
+    /// Why the viewer can't render photos and video frames now, or `None`
+    /// when [`Self::cinematic_capture_session`] can hand a render thread to it.
+    ///
+    /// Unlike the printed page, a cinematic capture doesn't need the viewer
+    /// to be the presented renderer: it forces its own world rendering for
+    /// the duration of the capture.
+    #[must_use]
+    pub fn cinematic_capture_unavailable_reason(&self) -> Option<&'static str> {
+        let renderer = match &self.status {
+            Unreal3dStatus::Running {
+                renderer: Some(renderer),
+                ..
+            } if self.session.is_some() && self.child.is_some() => renderer,
+            _ => return Some("Unreal Engine isn't running the 3D view"),
+        };
+        if !renderer.ready {
+            Some("Unreal Engine is still loading the 3D view")
+        } else if !renderer.cinematic_capture {
+            Some("the installed Unreal Engine viewer can't render photos; package it again")
+        } else {
+            None
+        }
+    }
+
+    /// What a photo or video render thread needs to drive the viewer's
+    /// cinematic capture, or `None` with the reason it can't right now.
+    pub fn cinematic_capture_session(&self) -> Result<CinematicCaptureSession, &'static str> {
+        if let Some(reason) = self.cinematic_capture_unavailable_reason() {
+            return Err(reason);
+        }
+        let (
+            Some(session),
+            Unreal3dStatus::Running {
+                renderer: Some(renderer),
+                ..
+            },
+        ) = (self.session.as_ref(), &self.status)
+        else {
+            return Err("Unreal Engine isn't running the 3D view");
+        };
+        Ok(CinematicCaptureSession {
+            session_dir: session.path().to_path_buf(),
+            sequencer: Arc::clone(&self.cinematic_capture_sequence),
+            captures_in_flight: Arc::clone(&self.cinematic_captures_in_flight),
+            viewer_process_id: self.child.as_ref().and_then(RunningPeer::id),
+            path_tracing: renderer.path_tracing,
+            max_render_pixels: cinematic_tile_pixel_budget(renderer.dedicated_video_memory),
+        })
+    }
+
+    /// Asks the viewer for one still of what it presents. The answer arrives
+    /// through [`Self::poll_print_still`] with the returned sequence.
+    pub fn request_print_still(&mut self) -> std::io::Result<u64> {
+        let session = self
+            .session
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("Unreal Engine has no session"))?;
+        let sequence = self.print_capture_sequence.wrapping_add(1).max(1);
+        publish_print_capture_request(
+            session.path(),
+            &UnrealPrintCaptureRequest {
+                protocol_version: PROTOCOL_VERSION,
+                sequence,
+            },
+        )?;
+        self.print_capture_sequence = sequence;
+        Ok(sequence)
+    }
+
+    /// The viewer's answer to the request `sequence`, or `None` while the
+    /// still is still being captured.
+    pub fn poll_print_still(&self, sequence: u64) -> Option<std::io::Result<UnrealPrintStill>> {
+        let Some(session) = self.session.as_ref() else {
+            return Some(Err(std::io::Error::other("Unreal Engine stopped")));
+        };
+        match read_print_capture_result(session.path()) {
+            Ok(result) if result.sequence == sequence => {
+                Some(take_print_capture_image(session.path(), &result))
+            }
+            _ if self.child.is_none() => Some(Err(std::io::Error::other("Unreal Engine stopped"))),
+            _ => None,
+        }
     }
 
     /// Marks camera state received from Unreal as the current bridge state.
@@ -1223,6 +1435,7 @@ impl Unreal3dViewport {
 
     pub fn update(&mut self, frame: Unreal3dFrame) -> Unreal3dStatus {
         let Unreal3dFrame {
+            wall_view,
             scene_key,
             scene,
             graph,
@@ -1321,6 +1534,7 @@ impl Unreal3dViewport {
             self.renderer_heartbeat_at,
             renderer_ready,
             renderer_responsive,
+            self.cinematic_captures_in_flight.load(Ordering::Acquire) > 0,
         ) {
             if let Some(mut child) = self.child.take() {
                 let _ = child.kill();
@@ -1357,30 +1571,49 @@ impl Unreal3dViewport {
             return self.status();
         }
 
-        let preparation_ready = self.prepare_live_scene(scene_key, &graph, &scene, &furniture_models, &furniture_state);
+        let preparation_ready = self.prepare_live_scene(
+            scene_key,
+            &graph,
+            &scene,
+            &furniture_models,
+            &furniture_state,
+        );
         // Retain/coalesce the newest prepared state while the previous native
         // publication is in flight. Falling through to CompleteScene here
         // turns rapid edits (or a slow acknowledgement) into full rebuilds.
-        let sync_ready = preparation_ready && (self.scene_sequence_counter == 0
-            || self.live_usable_generation == Some(ModelGeneration(self.scene_sequence_counter)));
+        let sync_ready = preparation_ready
+            && (self.scene_sequence_counter == 0
+                || self.live_usable_generation
+                    == Some(ModelGeneration(self.scene_sequence_counter)));
         let needs_scene_sync = sync_ready && self.desired_scene_key != Some(scene_key);
-        // Preset changes replace static scenery and require a geometry publication.
+        // Preset, site-clipping, and terrain-presentation changes replace static
+        // scenery; the bridge rejects them as Environment State Updates, so route
+        // them to a complete publication instead of stalling behind a rejection.
         let surroundings_changed = self.live_environment.as_ref().is_some_and(|previous| {
-            previous.surroundings_preset != graph.environment.surroundings_preset
-                || previous.site_boundary != graph.environment.site_boundary
+            previous.requires_geometry_publication(&project_live_environment(&graph))
         });
         let generation_before_sync = self.scene_sequence_counter;
-        let furniture_handled = needs_scene_sync
+        let terrain_geometry_handled = needs_scene_sync
             && !surroundings_changed
-            && (self.submit_furniture_transform_state(
+            && self.submit_terrain_object_geometry(
                 scene_key,
+                &graph,
+                &scene,
                 &furniture_models,
                 &furniture_state,
-            ) || self.submit_furniture_state_batch(
-                scene_key,
-                &furniture_models,
-                &furniture_state,
-            ));
+            );
+        let furniture_handled = terrain_geometry_handled
+            || (needs_scene_sync
+                && !surroundings_changed
+                && (self.submit_furniture_transform_state(
+                    scene_key,
+                    &furniture_models,
+                    &furniture_state,
+                ) || self.submit_furniture_state_batch(
+                    scene_key,
+                    &furniture_models,
+                    &furniture_state,
+                )));
         let material_handled = needs_scene_sync
             && !surroundings_changed
             && !furniture_handled
@@ -1402,18 +1635,21 @@ impl Unreal3dViewport {
                 &furniture_models,
                 &furniture_state,
             );
-        let light_handled = sync_ready && !furniture_handled
+        let light_handled = sync_ready
+            && !furniture_handled
             && !surroundings_changed
             && !material_handled
             && !material_geometry_handled
             && self.submit_light_state(scene_key, &graph);
-        let environment_handled = sync_ready && !furniture_handled
+        let environment_handled = sync_ready
+            && !furniture_handled
             && !surroundings_changed
             && !material_handled
             && !material_geometry_handled
             && !light_handled
             && self.submit_environment_state(scene_key, &graph);
-        let architecture_geometry_handled = sync_ready && !furniture_handled
+        let architecture_geometry_handled = sync_ready
+            && !furniture_handled
             && !surroundings_changed
             && !material_handled
             && !material_geometry_handled
@@ -1426,10 +1662,21 @@ impl Unreal3dViewport {
                 &furniture_models,
                 &furniture_state,
             );
-        let unchanged_handled = needs_scene_sync && !surroundings_changed
-            && !furniture_handled && !material_handled && !material_geometry_handled
-            && !light_handled && !environment_handled && !architecture_geometry_handled
-            && self.accept_unchanged_scene(scene_key, &graph, &scene, &furniture_models, &furniture_state);
+        let unchanged_handled = needs_scene_sync
+            && !surroundings_changed
+            && !furniture_handled
+            && !material_handled
+            && !material_geometry_handled
+            && !light_handled
+            && !environment_handled
+            && !architecture_geometry_handled
+            && self.accept_unchanged_scene(
+                scene_key,
+                &graph,
+                &scene,
+                &furniture_models,
+                &furniture_state,
+            );
         if needs_scene_sync
             && !furniture_handled
             && !material_handled
@@ -1440,11 +1687,24 @@ impl Unreal3dViewport {
             && !unchanged_handled
         {
             if std::env::var_os("SH3D_FRAME_PROFILE").is_some() {
-                eprintln!("SH3D_FULL_SCENE generation={} surroundings_changed={} state_same={} models_state_only={} members_same={}",
-                    self.scene_sequence_counter, surroundings_changed,
+                eprintln!(
+                    "SH3D_FULL_SCENE generation={} surroundings_changed={} state_same={} models_state_only={} members_same={}",
+                    self.scene_sequence_counter,
+                    surroundings_changed,
                     self.live_furniture_state.as_deref() == Some(furniture_state.as_ref()),
-                    self.live_furniture_models.as_deref().is_some_and(|previous| furniture_models_differ_only_in_state(previous, &furniture_models)),
-                    self.live_furniture_state.as_deref().is_some_and(|previous| same_furniture_scene_members(previous, &furniture_state)));
+                    self.live_furniture_models
+                        .as_deref()
+                        .is_some_and(|previous| furniture_models_differ_only_in_state(
+                            previous,
+                            &furniture_models
+                        )),
+                    self.live_furniture_state
+                        .as_deref()
+                        .is_some_and(|previous| same_furniture_scene_members(
+                            previous,
+                            &furniture_state
+                        ))
+                );
             }
             self.scene_sequence_counter = self.scene_sequence_counter.wrapping_add(1).max(1);
             let request = PendingSceneExport {
@@ -1533,7 +1793,8 @@ impl Unreal3dViewport {
             }
         }
         if self.scene_sequence_counter != generation_before_sync {
-            let latency_class = if material_geometry_handled
+            let latency_class = if terrain_geometry_handled
+                || material_geometry_handled
                 || architecture_geometry_handled
                 || (needs_scene_sync
                     && !furniture_handled
@@ -1549,7 +1810,10 @@ impl Unreal3dViewport {
                 now,
                 LiveViewportObservation::requested(
                     ModelGeneration(self.scene_sequence_counter),
-                    self.prepared_live_scene.as_ref().expect("prepared generation").required_resources(),
+                    self.prepared_live_scene
+                        .as_ref()
+                        .expect("prepared generation")
+                        .required_resources(),
                     latency_class,
                 ),
             );
@@ -1633,7 +1897,7 @@ impl Unreal3dViewport {
                         scale_factor,
                         should_be_visible,
                         EMBEDDED_VIEWPORT_CORNER_RADIUS,
-                    &popup_bounds,
+                        &popup_bounds,
                     )
                 });
             }
@@ -1667,7 +1931,7 @@ impl Unreal3dViewport {
             );
             self.refresh_live_decision(now);
         }
-        self.submit_live_viewport_state(visible, physical_width, physical_height);
+        self.submit_live_viewport_state(visible, physical_width, physical_height, wall_view);
         if let Some(error) = self.live_failure.clone() {
             self.status = Unreal3dStatus::Failed(error);
         }
@@ -1726,6 +1990,7 @@ impl Unreal3dViewport {
         visible: bool,
         physical_width: u32,
         physical_height: u32,
+        wall_view: sh3d_render::wall_view::WallViewState,
     ) {
         let generation = self.live_decision.desired_generation;
         if generation == ModelGeneration::ZERO || self.live_scene_bridge.is_none() {
@@ -1743,6 +2008,8 @@ impl Unreal3dViewport {
             physical_size: [physical_width, physical_height],
             internal_size: self.live_decision.internal_size,
             convergence_gate: generation,
+            cut_walls: wall_view.cut_walls,
+            hidden_objects: wall_view.hidden_objects,
         };
         let unchanged = self.last_viewport_state.as_ref().is_some_and(|last| {
             last.quality == update.quality
@@ -1751,6 +2018,8 @@ impl Unreal3dViewport {
                 && last.physical_size == update.physical_size
                 && last.internal_size == update.internal_size
                 && last.convergence_gate == update.convergence_gate
+                && last.cut_walls == update.cut_walls
+                && last.hidden_objects == update.hidden_objects
         });
         if unchanged {
             return;
@@ -1770,9 +2039,48 @@ impl Unreal3dViewport {
         }
     }
 
-    fn prepare_live_scene(&mut self, key: SceneKey, graph: &Arc<SceneGraph>, scene: &Arc<RasterScene>,
-        models: &Arc<SceneFurnitureModels>, state: &Arc<FurnitureSceneState>) -> bool {
-        if self.prepared_live_scene.as_ref().is_some_and(|prepared| prepared.key == key) { return true; }
+    fn prepare_live_scene(
+        &mut self,
+        key: SceneKey,
+        graph: &Arc<SceneGraph>,
+        scene: &Arc<RasterScene>,
+        models: &Arc<SceneFurnitureModels>,
+        state: &Arc<FurnitureSceneState>,
+    ) -> bool {
+        if self
+            .prepared_live_scene
+            .as_ref()
+            .is_some_and(|prepared| prepared.key == key)
+        {
+            return true;
+        }
+        // Live pointer previews change the key every frame. Sending these
+        // through the geometry worker can discard every intermediate result
+        // until the pointer stops. Shared geometry permits a small synchronous
+        // state projection with no mesh traversal or texture work.
+        if let Some(previous) = self.applied_live_scene.as_ref()
+            && Arc::ptr_eq(&previous.scene, scene)
+            && furniture_models_differ_only_in_state(&previous.models, models)
+            && previous.furniture.scene_objects.len() == state.objects.len()
+        {
+            match PreparedLiveScene::build(
+                key,
+                Arc::clone(graph),
+                Arc::clone(scene),
+                Arc::clone(models),
+                Arc::clone(state),
+                Some(Arc::clone(previous)),
+            ) {
+                Ok(prepared) => {
+                    self.prepared_live_scene = Some(Arc::new(prepared));
+                    return true;
+                }
+                Err(error) => {
+                    self.live_failure = Some(error);
+                    return false;
+                }
+            }
+        }
         if let Some(job) = &self.live_preparation_job {
             match job.receiver.try_recv() {
                 Ok(Ok(prepared)) => {
@@ -1782,49 +2090,102 @@ impl Unreal3dViewport {
                         return true;
                     }
                 }
-                Ok(Err(error)) => { self.live_preparation_job = None; self.live_failure = Some(error); }
+                Ok(Err(error)) => {
+                    self.live_preparation_job = None;
+                    self.live_failure = Some(error);
+                }
                 Err(mpsc::TryRecvError::Empty) => return false,
-                Err(mpsc::TryRecvError::Disconnected) => { self.live_preparation_job = None; }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.live_preparation_job = None;
+                }
             }
         }
-        let graph = Arc::clone(graph); let scene = Arc::clone(scene);
-        let models = Arc::clone(models); let state = Arc::clone(state);
+        let graph = Arc::clone(graph);
+        let scene = Arc::clone(scene);
+        let models = Arc::clone(models);
+        let state = Arc::clone(state);
         let previous = self.applied_live_scene.clone();
         let (sender, receiver) = mpsc::channel();
-        match thread::Builder::new().name("sh3d-live-preparation".into()).spawn(move || {
-            let _ = sender.send(PreparedLiveScene::build(key, graph, scene, models, state, previous));
-        }) {
+        match thread::Builder::new()
+            .name("sh3d-live-preparation".into())
+            .spawn(move || {
+                let _ = sender.send(PreparedLiveScene::build(
+                    key, graph, scene, models, state, previous,
+                ));
+            }) {
             Ok(_) => self.live_preparation_job = Some(LivePreparationJob { receiver }),
             Err(error) => self.live_failure = Some(error.to_string()),
         }
         false
     }
 
-    fn prepared_architecture(&self, current: bool) -> Result<sh3d_unreal::LiveArchitectureProjection, String> {
-        let prepared = if current { &self.prepared_live_scene } else { &self.applied_architecture_scene };
-        prepared.as_ref().map(|prepared| prepared.architecture.clone()).ok_or_else(|| "architecture is not prepared".into())
+    fn prepared_architecture(
+        &self,
+        current: bool,
+    ) -> Result<sh3d_unreal::LiveArchitectureProjection, String> {
+        let prepared = if current {
+            &self.prepared_live_scene
+        } else {
+            &self.applied_architecture_scene
+        };
+        prepared
+            .as_ref()
+            .map(|prepared| prepared.architecture.clone())
+            .ok_or_else(|| "architecture is not prepared".into())
     }
 
-    fn prepared_furniture(&self, current: bool) -> Result<sh3d_unreal::LiveFurnitureSceneProjection, String> {
-        let prepared = if current { &self.prepared_live_scene } else { &self.applied_live_scene };
-        prepared.as_ref().map(|prepared| prepared.furniture.clone()).ok_or_else(|| "furniture is not prepared".into())
+    fn prepared_furniture(
+        &self,
+        current: bool,
+    ) -> Result<sh3d_unreal::LiveFurnitureSceneProjection, String> {
+        let prepared = if current {
+            &self.prepared_live_scene
+        } else {
+            &self.applied_live_scene
+        };
+        prepared
+            .as_ref()
+            .map(|prepared| prepared.furniture.clone())
+            .ok_or_else(|| "furniture is not prepared".into())
     }
 
-    fn prepared_furniture_object(&self, id: &str) -> Result<Option<sh3d_unreal::live_ipc::SceneObject>, String> {
-        Ok(self.prepared_live_scene.as_ref().and_then(|prepared| prepared.furniture.scene_objects.iter()
-            .find(|object| object.scene_object_id == id).cloned()))
+    fn prepared_furniture_object(
+        &self,
+        id: &str,
+    ) -> Result<Option<sh3d_unreal::live_ipc::SceneObject>, String> {
+        Ok(self.prepared_live_scene.as_ref().and_then(|prepared| {
+            prepared
+                .furniture
+                .scene_objects
+                .iter()
+                .find(|object| object.scene_object_id == id)
+                .cloned()
+        }))
     }
 
     /// Asset refreshes can advance the host cache key without changing a single
     /// rendered object. Adopt that key without publishing another generation.
-    fn accept_unchanged_scene(&mut self, key: SceneKey, graph: &Arc<SceneGraph>,
-        scene: &Arc<RasterScene>, models: &Arc<SceneFurnitureModels>, state: &Arc<FurnitureSceneState>) -> bool {
+    fn accept_unchanged_scene(
+        &mut self,
+        key: SceneKey,
+        graph: &Arc<SceneGraph>,
+        scene: &Arc<RasterScene>,
+        models: &Arc<SceneFurnitureModels>,
+        state: &Arc<FurnitureSceneState>,
+    ) -> bool {
         let (Some(current), Some(previous), Some(architecture)) = (
-            &self.prepared_live_scene, &self.applied_live_scene, &self.applied_architecture_scene) else { return false; };
-        if current.furniture != previous.furniture || current.architecture != architecture.architecture
+            &self.prepared_live_scene,
+            &self.applied_live_scene,
+            &self.applied_architecture_scene,
+        ) else {
+            return false;
+        };
+        if current.furniture != previous.furniture
+            || current.architecture != architecture.architecture
             || current.scene != previous.scene
             || self.live_environment.as_ref() != Some(&project_live_environment(graph))
-            || self.live_lights.as_ref() != Some(&project_live_lights(graph)) {
+            || self.live_lights.as_ref() != Some(&project_live_lights(graph))
+        {
             return false;
         }
         self.desired_scene_key = Some(key);
@@ -1845,14 +2206,14 @@ impl Unreal3dViewport {
         furniture_models: &Arc<SceneFurnitureModels>,
         furniture_state: &Arc<FurnitureSceneState>,
     ) -> bool {
-        if self.applied_live_scene.is_none() || self.live_scene_bridge.is_none()
+        if self.applied_live_scene.is_none()
+            || self.live_scene_bridge.is_none()
             || self.live_usable_generation != Some(ModelGeneration(self.scene_sequence_counter))
         {
             return false;
         }
 
-        let previous_architecture = match self.prepared_architecture(false)
-        {
+        let previous_architecture = match self.prepared_architecture(false) {
             Ok(projection) => projection,
             Err(error) => {
                 self.live_failure = Some(format!("previous material projection: {error}"));
@@ -1866,24 +2227,21 @@ impl Unreal3dViewport {
                 return true;
             }
         };
-        let previous_furniture =
-            match self.prepared_furniture(false)
-            {
-                Ok(projection) => projection,
-                Err(error) => {
-                    self.live_failure =
-                        Some(format!("previous furniture material projection: {error}"));
-                    return true;
-                }
-            };
-        let current_furniture =
-            match self.prepared_furniture(true) {
-                Ok(projection) => projection,
-                Err(error) => {
-                    self.live_failure = Some(format!("furniture material projection: {error}"));
-                    return true;
-                }
-            };
+        let previous_furniture = match self.prepared_furniture(false) {
+            Ok(projection) => projection,
+            Err(error) => {
+                self.live_failure =
+                    Some(format!("previous furniture material projection: {error}"));
+                return true;
+            }
+        };
+        let current_furniture = match self.prepared_furniture(true) {
+            Ok(projection) => projection,
+            Err(error) => {
+                self.live_failure = Some(format!("furniture material projection: {error}"));
+                return true;
+            }
+        };
 
         let same_architecture_structure = previous_architecture.visual_assets
             == current_architecture.visual_assets
@@ -2057,8 +2415,7 @@ impl Unreal3dViewport {
             return false;
         }
 
-        let previous_architecture = match self.prepared_architecture(false)
-        {
+        let previous_architecture = match self.prepared_architecture(false) {
             Ok(projection) => projection,
             Err(error) => {
                 self.live_failure =
@@ -2089,18 +2446,35 @@ impl Unreal3dViewport {
                 return true;
             }
         };
-        for (furniture, architecture) in [(&mut previous, previous_architecture), (&mut current, current_architecture)] {
+        for (furniture, architecture) in [
+            (&mut previous, previous_architecture),
+            (&mut current, current_architecture),
+        ] {
             furniture.scene_objects.extend(architecture.scene_objects);
             furniture.visual_assets.extend(architecture.visual_assets);
             furniture.texture_assets.extend(architecture.texture_assets);
-            furniture.material_bindings.extend(architecture.material_bindings);
+            furniture
+                .material_bindings
+                .extend(architecture.material_bindings);
             furniture.payloads.extend(architecture.payloads);
-            furniture.visual_assets.sort_by_key(|asset| asset.visual_asset_id);
-            furniture.visual_assets.dedup_by_key(|asset| asset.visual_asset_id);
-            furniture.texture_assets.sort_by_key(|asset| asset.texture_asset_id);
-            furniture.texture_assets.dedup_by_key(|asset| asset.texture_asset_id);
-            furniture.payloads.sort_by(|a, b| a.logical_name.cmp(&b.logical_name));
-            furniture.payloads.dedup_by(|a, b| a.logical_name == b.logical_name);
+            furniture
+                .visual_assets
+                .sort_by_key(|asset| asset.visual_asset_id);
+            furniture
+                .visual_assets
+                .dedup_by_key(|asset| asset.visual_asset_id);
+            furniture
+                .texture_assets
+                .sort_by_key(|asset| asset.texture_asset_id);
+            furniture
+                .texture_assets
+                .dedup_by_key(|asset| asset.texture_asset_id);
+            furniture
+                .payloads
+                .sort_by(|a, b| a.logical_name.cmp(&b.logical_name));
+            furniture
+                .payloads
+                .dedup_by(|a, b| a.logical_name == b.logical_name);
         }
 
         let previous_objects = previous
@@ -2253,6 +2627,167 @@ impl Unreal3dViewport {
         self.live_architecture_graph = Some(Arc::clone(graph));
         self.live_architecture_scene = Some(Arc::clone(scene));
         self.live_texture_asset_ids.extend(texture_asset_ids);
+        true
+    }
+
+    /// A terrain edit can move attached furniture and architecture together.
+    /// Publish that affected set in one transaction, retaining the other objects.
+    fn submit_terrain_object_geometry(
+        &mut self,
+        key: SceneKey,
+        graph: &Arc<SceneGraph>,
+        scene: &Arc<RasterScene>,
+        models: &Arc<SceneFurnitureModels>,
+        state: &Arc<FurnitureSceneState>,
+    ) -> bool {
+        if graph.environment.terrain_hash.is_none()
+            || self.live_usable_generation != Some(ModelGeneration(self.scene_sequence_counter))
+            || self.live_scene_bridge.is_none()
+        {
+            return false;
+        }
+        let (
+            Ok(previous_architecture),
+            Ok(current_architecture),
+            Ok(previous_furniture),
+            Ok(current_furniture),
+        ) = (
+            self.prepared_architecture(false),
+            self.prepared_architecture(true),
+            self.prepared_furniture(false),
+            self.prepared_furniture(true),
+        )
+        else {
+            return false;
+        };
+        if previous_architecture == current_architecture
+            || (previous_furniture.scene_objects == current_furniture.scene_objects
+                && previous_furniture.material_bindings == current_furniture.material_bindings)
+        {
+            return false;
+        }
+        let previous = previous_architecture
+            .scene_objects
+            .iter()
+            .chain(&previous_furniture.scene_objects)
+            .map(|o| (o.scene_object_id.as_str(), o))
+            .collect::<BTreeMap<_, _>>();
+        let previous_bindings = previous_architecture
+            .material_bindings
+            .iter()
+            .chain(&previous_furniture.material_bindings)
+            .map(|b| ((b.scene_object_id.as_str(), b.section_index), b))
+            .collect::<BTreeMap<_, _>>();
+        let mut objects = current_architecture.scene_objects.clone();
+        objects.extend(current_furniture.scene_objects.clone());
+        for id in &current_architecture.hidden_scene_object_ids {
+            if !objects.iter().any(|o| &o.scene_object_id == id)
+                && let Some(old) = previous.get(id.as_str())
+            {
+                let mut object = (*old).clone();
+                object.visible = false;
+                objects.push(object);
+            }
+        }
+        let bindings = current_architecture
+            .material_bindings
+            .iter()
+            .chain(&current_furniture.material_bindings)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut targets = objects
+            .iter()
+            .filter(|o| previous.get(o.scene_object_id.as_str()).copied() != Some(*o))
+            .map(|o| o.scene_object_id.clone())
+            .collect::<BTreeSet<_>>();
+        for binding in &bindings {
+            if previous_bindings
+                .get(&(binding.scene_object_id.as_str(), binding.section_index))
+                .copied()
+                != Some(binding)
+            {
+                targets.insert(binding.scene_object_id.clone());
+            }
+        }
+        let ids = objects
+            .iter()
+            .map(|o| o.scene_object_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let deleted_scene_object_ids = previous
+            .keys()
+            .filter(|id| !ids.contains(**id))
+            .map(|id| (*id).to_owned())
+            .collect::<Vec<_>>();
+        objects.retain(|o| targets.contains(&o.scene_object_id));
+        if objects.is_empty() && deleted_scene_object_ids.is_empty() {
+            return false;
+        }
+        let asset_ids = objects
+            .iter()
+            .map(|o| o.visual_asset_id)
+            .collect::<BTreeSet<_>>();
+        let visual_assets = current_architecture
+            .visual_assets
+            .iter()
+            .chain(&current_furniture.visual_assets)
+            .filter(|a| asset_ids.contains(&a.visual_asset_id))
+            .map(|a| (a.visual_asset_id, a.clone()))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect();
+        let texture_assets = current_architecture
+            .texture_assets
+            .iter()
+            .chain(&current_furniture.texture_assets)
+            .map(|a| (a.texture_asset_id, a.clone()))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect::<Vec<_>>();
+        let texture_ids = texture_assets
+            .iter()
+            .map(|a| a.texture_asset_id)
+            .collect::<Vec<_>>();
+        let payloads = current_architecture
+            .payloads
+            .iter()
+            .chain(&current_furniture.payloads)
+            .map(|p| (p.logical_name.clone(), p.clone()))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect();
+        let projection = FurnitureGeometryProjection {
+            visual_assets,
+            texture_assets,
+            payloads,
+            scene_objects: objects,
+            deleted_scene_object_ids,
+            material_bindings: bindings
+                .into_iter()
+                .filter(|b| targets.contains(&b.scene_object_id))
+                .collect(),
+            replacement_scene_object_groups: Some(current_furniture.scene_object_groups),
+            interaction: Some(current_furniture.interaction),
+        };
+        let generation = ModelGeneration(self.scene_sequence_counter.wrapping_add(1).max(1));
+        let sequence = self.geometry_sequence_counter.wrapping_add(1).max(1);
+        if let Err(error) = self
+            .live_scene_bridge
+            .as_mut()
+            .unwrap()
+            .submit_furniture_geometry(generation, GeometrySequence(sequence), projection)
+        {
+            self.live_failure = Some(format!("live terrain Geometry Update: {error}"));
+            return true;
+        }
+        self.scene_sequence_counter = generation.0;
+        self.geometry_sequence_counter = sequence;
+        self.desired_scene_key = Some(key);
+        self.live_architecture_key = Some(key);
+        self.live_architecture_graph = Some(Arc::clone(graph));
+        self.live_architecture_scene = Some(Arc::clone(scene));
+        self.live_furniture_models = Some(Arc::clone(models));
+        self.live_furniture_state = Some(Arc::clone(state));
+        self.live_texture_asset_ids.extend(texture_ids);
         true
     }
 
@@ -2467,6 +3002,9 @@ impl Unreal3dViewport {
                 BridgeIoWorker::spawn(session_path.clone())
                     .map_err(|error| format!("can't start Unreal bridge I/O worker: {error}"))?,
             );
+            // A new peer starts with a closed native overlay; resend the
+            // current host-owned state even when the pointer did not move.
+            self.navigation_state = None;
         }
         if self.scene_export_worker.is_none() {
             let bridge = Arc::clone(
@@ -2550,7 +3088,10 @@ impl Unreal3dViewport {
                         "live scene protocol is incompatible: host {host_versions:?}, viewer {viewer_versions:?}"
                     ));
                 }
-                LiveSceneEvent::Failed(error) => return Some(error),
+                LiveSceneEvent::Failed(error) => {
+                    self.recover_from_rejected_update();
+                    return Some(error);
+                }
                 LiveSceneEvent::RecoveryRequested(_) => {
                     self.live_usable_generation = None;
                 }
@@ -2564,6 +3105,33 @@ impl Unreal3dViewport {
             }
         }
         None
+    }
+
+    /// A rejected update leaves the host's generation counter ahead of the
+    /// viewer's usable generation, which would block every later sync. Rewind
+    /// to the usable generation and drop the incremental mirrors so the next
+    /// frame republishes the complete scene. Each generation is retried once
+    /// so a persistently invalid scene cannot republish every frame.
+    fn recover_from_rejected_update(&mut self) {
+        let Some(usable) = self.live_usable_generation else {
+            return;
+        };
+        let rejected = self.scene_sequence_counter;
+        if usable.0 >= rejected || self.rejected_generation_recovered == Some(rejected) {
+            return;
+        }
+        self.rejected_generation_recovered = Some(rejected);
+        self.scene_sequence_counter = usable.0;
+        self.desired_scene_key = None;
+        self.live_architecture_key = None;
+        self.live_furniture_models = None;
+        self.live_furniture_state = None;
+        self.live_architecture_graph = None;
+        self.live_architecture_scene = None;
+        self.live_lights = None;
+        self.live_environment = None;
+        self.applied_live_scene = None;
+        self.applied_architecture_scene = None;
     }
 
     fn start_launch_job(
@@ -2664,6 +3232,15 @@ fn discover_launch_target() -> (Option<LaunchTarget>, String) {
         };
     }
     let project = unreal_project_path();
+    // Explicit editor selection must win over an older packaged renderer
+    // during visual validation of a newly rebuilt native viewport.
+    if let Some(executable) = std::env::var_os("SH3D_UNREAL_EDITOR").map(PathBuf::from) {
+        return if executable.is_file() && project.is_file() {
+            (Some(LaunchTarget::Editor { executable, project }), String::new())
+        } else {
+            (None, "SH3D_UNREAL_EDITOR or the .uproject path is invalid".to_owned())
+        };
+    }
     let project_root = project
         .parent()
         .expect("the Unreal project path always has a parent directory");
@@ -2705,22 +3282,6 @@ fn discover_launch_target() -> (Option<LaunchTarget>, String) {
     {
         return (Some(LaunchTarget::Packaged(path)), String::new());
     }
-    if let Some(executable) = std::env::var_os("SH3D_UNREAL_EDITOR").map(PathBuf::from) {
-        return if executable.is_file() && project.is_file() {
-            (
-                Some(LaunchTarget::Editor {
-                    executable,
-                    project,
-                }),
-                String::new(),
-            )
-        } else {
-            (
-                None,
-                "SH3D_UNREAL_EDITOR or the .uproject path is invalid".to_owned(),
-            )
-        };
-    }
     (
         None,
         "package unreal/SweetHome3DUnreal with UE 5.8 or set SH3D_UNREAL_VIEWER".to_owned(),
@@ -2728,6 +3289,10 @@ fn discover_launch_target() -> (Option<LaunchTarget>, String) {
 }
 
 fn unreal_project_path() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("SH3D_REPRO_UNREAL_PROJECT") {
+        return PathBuf::from(path);
+    }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../unreal/SweetHome3DUnreal/SweetHome3DUnreal.uproject")
 }
@@ -2810,19 +3375,23 @@ fn launch_target_name(target: &LaunchTarget) -> String {
 
 /// Settings the viewer must run with, whatever build of it is installed.
 ///
-/// The home is rebuilt at runtime through `BuildFromMeshDescriptions`, which
-/// cannot generate mesh distance fields, so Lumen has no surface cache cards
-/// for it and every ray resolves to black: rooms the sun does not reach
-/// directly stay completely unlit. Ray lighting mode 1 is full hit lighting,
-/// which evaluates the real material and lights at the ray hit and is the only
-/// mode that lights geometry without cards. Mode 2 does that for reflections
-/// only and leaves diffuse global illumination — every interior — dark.
+/// Runtime home meshes use hardware ray tracing because
+/// `BuildFromMeshDescriptions` does not generate mesh distance fields. The
+/// viewer attaches runtime Lumen cards for material capture and secondary
+/// diffuse bounces. Hit-lighting mode 1 evaluates materials and direct lights
+/// at ray hits; it complements those cards rather than replacing their cache.
 const VIEWER_RENDER_SETTINGS: &str = "\
 ; Generated by Sweet Home 3D. Edits are overwritten on the next launch.
 [SystemSettings]
 r.Lumen.HardwareRayTracing.LightingMode=1
 r.Lumen.TraceMeshSDFs=0
 r.RayTracing.Culling=0
+
+; The host publishes the home camera's horizontal field of view. Unreal's
+; engine default keeps the vertical angle instead, which turns 63 degrees into
+; a stretched 95 degrees on 16:9 and worse on wide, short 3D panels.
+[/Script/Engine.LocalPlayer]
+AspectRatioAxisConstraint=AspectRatio_MaintainXFOV
 ";
 
 /// Writes those settings into the packaged viewer's user configuration layer.
@@ -2890,6 +3459,7 @@ fn live_camera_state(snapshot: &UnrealCameraSnapshot) -> CameraStateUpdate {
         forward: snapshot.forward,
         up: snapshot.up,
         horizontal_field_of_view_degrees: snapshot.horizontal_field_of_view_degrees,
+        projection_offset: snapshot.projection_offset,
         time_epoch_millis: snapshot.time_epoch_millis,
         sun,
     }
@@ -2935,18 +3505,32 @@ fn furniture_models_differ_only_in_state(
     current: &SceneFurnitureModels,
 ) -> bool {
     if previous.instances.len() != current.instances.len()
-        || previous.assets != current.assets || previous.textures != current.textures
-        || previous.issues != current.issues || previous.texture_issues != current.texture_issues {
+        || (!Arc::ptr_eq(&previous.assets, &current.assets) && previous.assets != current.assets)
+        || (!Arc::ptr_eq(&previous.textures, &current.textures)
+            && previous.textures != current.textures)
+        || previous.issues != current.issues
+        || previous.texture_issues != current.texture_issues
+    {
         return false;
     }
-    let previous_instances = previous.instances.iter()
-        .map(|instance| (&instance.source_id, instance)).collect::<std::collections::BTreeMap<_, _>>();
+    let previous_instances = previous
+        .instances
+        .iter()
+        .map(|instance| (&instance.source_id, instance))
+        .collect::<std::collections::BTreeMap<_, _>>();
     current.instances.iter().all(|after| {
-        let Some(before) = previous_instances.get(&after.source_id).copied() else { return false; };
+        let Some(before) = previous_instances.get(&after.source_id).copied() else {
+            return false;
+        };
         let mut without_state = after.clone();
         without_state.placement = before.placement;
         without_state.model_to_world = before.model_to_world;
         without_state.world_bounds = before.world_bounds;
+        // Authored UVs scale with the mesh; only generated, real-size texture
+        // coordinates depend on dimensions and need a geometry publication.
+        if !previous.has_size_dependent_texture_coordinates(before) {
+            without_state.piece_size_cm = before.piece_size_cm;
+        }
         without_state == *before
     })
 }
@@ -2956,11 +3540,15 @@ fn same_furniture_scene_members(
     current: &FurnitureSceneState,
 ) -> bool {
     previous.objects.len() == current.objects.len()
-        && previous.objects.iter().map(|object| &object.id).collect::<std::collections::BTreeSet<_>>()
+        && previous
+            .objects
+            .iter()
+            .map(|object| &object.id)
+            .collect::<std::collections::BTreeSet<_>>()
             == current.objects.iter().map(|object| &object.id).collect()
 }
 
-fn camera_key(camera: &SceneCamera, sun_sky: Option<&PhotoSunSky>) -> [u32; 19] {
+fn camera_key(camera: &SceneCamera, sun_sky: Option<&PhotoSunSky>) -> CameraKey {
     let matrix = camera.transform.matrix();
     let position = camera.transform.translation_cm;
     let forward = matrix
@@ -2980,6 +3568,8 @@ fn camera_key(camera: &SceneCamera, sun_sky: Option<&PhotoSunSky>) -> [u32; 19] 
         up.y.to_bits(),
         up.z.to_bits(),
         camera.field_of_view_radians.to_bits(),
+        camera.projection_offset[0].to_bits(),
+        camera.projection_offset[1].to_bits(),
         (camera.time_epoch_millis as u64 & 0xffff_ffff) as u32,
         ((camera.time_epoch_millis as u64) >> 32) as u32,
         sun_direction.x.to_bits(),
@@ -2995,6 +3585,106 @@ fn camera_key(camera: &SceneCamera, sun_sky: Option<&PhotoSunSky>) -> [u32; 19] 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cinematic_render::CinematicCaptureGuard;
+
+    #[test]
+    fn host_info_visibility_is_published_idempotently_with_navigation_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut viewport = Unreal3dViewport::disabled();
+        viewport.bridge_io = Some(BridgeIoWorker::spawn(directory.path().to_path_buf()).unwrap());
+        let wait_for = |sequence| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if let Ok(bytes) = fs::read(directory.path().join(sh3d_unreal::NAVIGATION_STATE_FILE))
+                    && let Ok(state) = serde_json::from_slice::<UnrealNavigationState>(&bytes)
+                    && state.sequence == sequence
+                { break state; }
+                assert!(Instant::now() < deadline, "HUD state publication did not reach its real file");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        viewport.publish_navigation_state(None, None);
+        assert_eq!(wait_for(1).info_panel_visible, Some(false));
+        viewport.set_info_panel_visible(true);
+        assert_eq!(wait_for(2).info_panel_visible, Some(true));
+        viewport.set_info_panel_visible(true);
+        assert_eq!(viewport.navigation_sequence, 2, "a repeated state does not emit another toggle");
+        viewport.publish_navigation_state(Some("triangle-up"), None);
+        let hovered = wait_for(3);
+        assert_eq!(hovered.info_panel_visible, Some(true));
+        assert_eq!(hovered.hovered, "triangle-up");
+        viewport.set_info_panel_visible(false);
+        let closed = wait_for(4);
+        assert_eq!(closed.info_panel_visible, Some(false));
+        assert_eq!(closed.hovered, "triangle-up", "info updates retain navigation hover");
+    }
+
+    #[test]
+    fn continuous_furniture_previews_prepare_without_waiting_for_release() {
+        struct Resolver;
+        impl sh3d_scene::ModelContentResolver for Resolver {
+            fn resolve_model(&self, _: &str) -> Result<sh3d_scene::ResolvedModelContent, String> {
+                Ok(sh3d_scene::ResolvedModelContent::new(
+                    "chair.obj",
+                    b"v -1 -1 0\nv 0 1 0\nv 1 -1 0\nf 1 2 3\n".to_vec(),
+                    Default::default(),
+                    1,
+                ))
+            }
+        }
+        let mut home = Home::default();
+        let mut piece = sh3d_core::HomePieceOfFurniture::new("chair", "Chair", 40.0, 40.0, 80.0);
+        piece.model = Some(sh3d_core::ContentProperty("chair.obj".into()));
+        home.furniture.push(piece);
+        let models = Arc::new(sh3d_scene::project_furniture_models(
+            &home,
+            &Resolver,
+            &Default::default(),
+        ));
+        let graph = Arc::new(SceneGraph::from_home(&home));
+        let scene = Arc::new(RasterScene::from_scene(&graph, &models));
+        let state = Arc::new(FurnitureSceneState::project(
+            &home, &graph, &models, None, false,
+        ));
+        let initial = Arc::new(
+            PreparedLiveScene::build(
+                [0; 7],
+                Arc::clone(&graph),
+                Arc::clone(&scene),
+                Arc::clone(&models),
+                state,
+                None,
+            )
+            .unwrap(),
+        );
+        let visual_assets = initial.furniture.visual_assets.clone();
+        let mut viewport = Unreal3dViewport::disabled();
+        viewport.applied_live_scene = Some(initial);
+        for step in 1..=36 {
+            home.furniture[0].x += 1.0;
+            home.furniture[0].angle += 0.01;
+            home.furniture[0].width += 0.5;
+            let models = Arc::new(models.with_cached_state(&home));
+            let graph = Arc::new(graph.with_furniture_state(&home));
+            let state = Arc::new(FurnitureSceneState::project(
+                &home, &graph, &models, None, false,
+            ));
+            assert!(viewport.prepare_live_scene([step; 7], &graph, &scene, &models, &state));
+            assert!(viewport.live_preparation_job.is_none());
+            let prepared = viewport.prepared_live_scene.as_ref().unwrap();
+            assert_eq!(prepared.furniture.visual_assets, visual_assets);
+            assert_eq!(
+                prepared.furniture.scene_objects[0].transform.translation_cm[0],
+                home.furniture[0].x
+            );
+            let fresh = project_live_furniture_scene(&models, &state).unwrap();
+            assert_eq!(
+                prepared.furniture, fresh,
+                "preview {step} must match a fresh projection"
+            );
+            viewport.applied_live_scene = viewport.prepared_live_scene.clone();
+        }
+    }
 
     #[test]
     fn disabling_unreal_stops_running_and_pending_peers() {
@@ -3030,13 +3720,111 @@ mod tests {
             } else {
                 viewport.child = Some(peer);
             }
-            drop(std::mem::replace(&mut viewport, Unreal3dViewport::disabled()));
+            drop(std::mem::replace(
+                &mut viewport,
+                Unreal3dViewport::disabled(),
+            ));
             assert_eq!(*calls.lock().unwrap(), ["kill", "wait"]);
             assert!(!viewport.is_configured());
             assert!(viewport.child.is_none());
             assert!(viewport.launch_job.is_none());
             assert!(viewport.pending_camera_repaint_delay().is_none());
         }
+    }
+
+    #[test]
+    fn print_stills_come_from_a_presenting_viewer_that_answers_the_request() {
+        struct Peer;
+        impl UnrealPeerProcess for Peer {
+            fn process_id(&self) -> Option<u32> {
+                None
+            }
+            fn try_wait(&mut self) -> std::io::Result<Option<UnrealPeerExit>> {
+                Ok(None)
+            }
+            fn kill(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn wait(&mut self) -> std::io::Result<UnrealPeerExit> {
+                Ok(UnrealPeerExit { code: Some(0) })
+            }
+        }
+        let presenting = |renderer: &UnrealRendererStatus| Unreal3dStatus::Running {
+            embedded: true,
+            renderer: Some(Box::new(renderer.clone())),
+            converged: true,
+        };
+        let mut viewport = Unreal3dViewport::disabled();
+        assert!(viewport.print_still_unavailable_reason().is_some());
+        viewport.session = Some(tempfile::tempdir().unwrap());
+        viewport.child = Some(RunningPeer::Adapted(Box::new(Peer)));
+        let mut renderer = renderer_status(1, false);
+        viewport.status = presenting(&renderer);
+        assert!(
+            viewport
+                .print_still_unavailable_reason()
+                .is_some_and(|reason| reason.contains("package it again")),
+            "a viewer packaged before print capture can't answer"
+        );
+        renderer.print_capture = true;
+        renderer.rendering_suspended = true;
+        viewport.status = presenting(&renderer);
+        assert!(viewport.print_still_unavailable_reason().is_some());
+        renderer.rendering_suspended = false;
+        viewport.status = presenting(&renderer);
+        assert_eq!(viewport.print_still_unavailable_reason(), None);
+
+        let sequence = viewport.request_print_still().unwrap();
+        let session = viewport.session.as_ref().unwrap().path().to_path_buf();
+        let request: UnrealPrintCaptureRequest = serde_json::from_slice(
+            &fs::read(session.join(sh3d_unreal::PRINT_CAPTURE_REQUEST_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            request,
+            UnrealPrintCaptureRequest {
+                protocol_version: PROTOCOL_VERSION,
+                sequence,
+            }
+        );
+        assert!(
+            viewport.poll_print_still(sequence).is_none(),
+            "the request stays pending until the viewer answers it"
+        );
+        let file = sh3d_unreal::print_capture_file_name(sequence);
+        image::RgbaImage::from_pixel(4, 3, image::Rgba([10, 20, 30, 255]))
+            .save(session.join(&file))
+            .unwrap();
+        fs::write(
+            session.join(sh3d_unreal::PRINT_CAPTURE_RESULT_FILE),
+            serde_json::to_vec(&sh3d_unreal::UnrealPrintCaptureResult {
+                protocol_version: PROTOCOL_VERSION,
+                sequence,
+                file,
+                width: 4,
+                height: 3,
+                error: String::new(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let still = viewport.poll_print_still(sequence).unwrap().unwrap();
+        assert_eq!((still.width, still.height), (4, 3));
+        assert_eq!(&still.rgba[..4], &[10, 20, 30, 255]);
+
+        let next = viewport.request_print_still().unwrap();
+        assert!(next > sequence);
+        assert!(
+            viewport.poll_print_still(next).is_none(),
+            "an earlier answer never satisfies a newer request"
+        );
+        viewport.child = None;
+        assert!(
+            viewport
+                .poll_print_still(next)
+                .is_some_and(|result| result.is_err()),
+            "a stopped viewer fails the pending request"
+        );
     }
 
     #[test]
@@ -3047,11 +3835,13 @@ mod tests {
             Some(heartbeat),
             true,
             false,
+            false,
         ));
         assert!(renderer_hang_confirmed(
             heartbeat + RENDERER_HANG_TIMEOUT,
             Some(heartbeat),
             true,
+            false,
             false,
         ));
         assert!(!renderer_hang_confirmed(
@@ -3059,7 +3849,37 @@ mod tests {
             Some(heartbeat),
             true,
             true,
+            false,
         ));
+        // A photo or video capture lets the engine block for its first ray
+        // tracing pipeline compile.
+        assert!(!renderer_hang_confirmed(
+            heartbeat + CINEMATIC_CAPTURE_HANG_TIMEOUT - Duration::from_millis(1),
+            Some(heartbeat),
+            true,
+            false,
+            true,
+        ));
+        assert!(renderer_hang_confirmed(
+            heartbeat + CINEMATIC_CAPTURE_HANG_TIMEOUT,
+            Some(heartbeat),
+            true,
+            false,
+            true,
+        ));
+    }
+
+    #[test]
+    fn cinematic_captures_in_flight_are_counted_while_their_guards_live() {
+        let viewport = Unreal3dViewport::default();
+        let counter = Arc::clone(&viewport.cinematic_captures_in_flight);
+        let first = CinematicCaptureGuard::new(Arc::clone(&counter));
+        let second = CinematicCaptureGuard::new(Arc::clone(&counter));
+        assert_eq!(counter.load(Ordering::Acquire), 2);
+        drop(first);
+        assert_eq!(counter.load(Ordering::Acquire), 1);
+        drop(second);
+        assert_eq!(counter.load(Ordering::Acquire), 0);
     }
 
     #[test]
@@ -3127,6 +3947,12 @@ mod tests {
             "mode 1 is full hit lighting; mode 2 only fixes reflections and leaves interiors black"
         );
         assert!(!written.contains("LightingMode=2"));
+        assert!(
+            written.contains(
+                "[/Script/Engine.LocalPlayer]\nAspectRatioAxisConstraint=AspectRatio_MaintainXFOV"
+            ),
+            "the viewer must keep the home camera's horizontal field of view; the engine default keeps the vertical one and stretches wide panels"
+        );
 
         // Rewriting must be a no-op so launching does not churn the file.
         write_viewer_render_settings(&config);
@@ -3192,6 +4018,11 @@ mod tests {
             internal_width: 0,
             internal_height: 0,
             rendering_suspended: false,
+            print_capture: false,
+            cinematic_capture: false,
+            path_tracing: false,
+            cinematic_capture_active: false,
+            dedicated_video_memory: 0,
             message: "ready".to_owned(),
         };
         let label = Unreal3dStatus::Running {
@@ -3254,20 +4085,31 @@ mod tests {
 
     #[test]
     fn unreal_camera_fills_the_resizable_embedded_viewport() {
+        let root = unreal_project_path().parent().unwrap().to_path_buf();
         let controller = std::fs::read_to_string(
-            unreal_project_path()
-                .parent()
-                .unwrap()
-                .join("Source/SweetHome3DUnreal/Private/Sh3dViewerPlayerController.cpp"),
+            root.join("Source/SweetHome3DUnreal/Private/Sh3dViewerPlayerController.cpp"),
         )
         .unwrap();
         assert!(
-            controller
-                .matches("SetConstraintAspectRatio(false)")
-                .count()
-                >= 2,
-            "the Unreal camera must remain unconstrained both at creation and after live camera updates"
+            controller.contains("SetConstraintAspectRatio(false)"),
+            "the Unreal camera must remain unconstrained so it fills panels of any aspect ratio"
         );
+        assert!(
+            controller
+                .matches(
+                    "ConfigureViewportProjection(*ViewCamera->GetCameraComponent(), CurrentFov)"
+                )
+                .count()
+                >= 3,
+            "the projection must be reapplied at creation and after both kinds of live camera update"
+        );
+        assert!(
+            controller.contains("bOverrideAspectRatioAxisConstraint = true")
+                && controller.contains("SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV)"),
+            "the host publishes a horizontal field of view; Unreal's MaintainYFOV default would stretch wide panels"
+        );
+        let engine = std::fs::read_to_string(root.join("Config/DefaultEngine.ini")).unwrap();
+        assert!(engine.contains("AspectRatioAxisConstraint=AspectRatio_MaintainXFOV"));
     }
 
     #[test]
@@ -3353,6 +4195,11 @@ mod tests {
             internal_width: 0,
             internal_height: 0,
             rendering_suspended: false,
+            print_capture: false,
+            cinematic_capture: false,
+            path_tracing: false,
+            cinematic_capture_active: false,
+            dedicated_video_memory: 0,
             message: "ready".to_owned(),
         }
     }
@@ -3516,7 +4363,8 @@ mod tests {
         for sequence in 1..=3 {
             assert!(exporter.submit(
                 PendingSceneExport {
-                    prepared: None,                    key: [sequence; 7],
+                    prepared: None,
+                    key: [sequence; 7],
                     sequence,
                     scene: Arc::clone(&scene),
                     graph: Arc::clone(&graph),
@@ -3627,6 +4475,10 @@ mod tests {
         home.top_camera.x += 1.0;
         let moved = SceneCamera::from_home(&home);
         assert_ne!(first_key, camera_key(&moved, None));
+        home.top_camera.set_projection_offset([0.125, -0.25]).unwrap();
+        let shifted = SceneCamera::from_home(&home);
+        assert_ne!(camera_key(&moved, None), camera_key(&shifted, None));
+        assert_eq!(live_camera_state(&sh3d_unreal::camera_snapshot(1, &shifted, None)).projection_offset, [0.125, -0.25]);
     }
 
     #[test]

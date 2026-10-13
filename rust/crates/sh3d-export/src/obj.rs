@@ -12,8 +12,9 @@ use glam::{Mat3, Mat4, Vec2, Vec3};
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use sh3d_core::ObjectId;
 use sh3d_scene::{
-    ModelPrimitive, SceneFurnitureModels, SceneGraph, SceneMaterial, SceneModelMaterial,
-    SceneModelMeshPart, SceneNode, SceneNodeKind, SceneVertex,
+    ModelPrimitive, SceneEnvironment3d, SceneEnvironmentMesh, SceneEnvironmentMeshKind,
+    SceneFurnitureModels, SceneGraph, SceneMaterial, SceneModelMaterial, SceneModelMeshPart,
+    SceneNode, SceneNodeKind, SceneVertex,
 };
 use thiserror::Error;
 
@@ -26,7 +27,7 @@ pub const OBJ_COMPATIBILITY_GAPS: &[&str] = &[
     "generated texture coordinates and exact Java3D strip/fan reconstruction are incomplete",
     "materials are deterministic semantic equivalents rather than OBJWriter byte-identical names/order",
     "fallback furniture without a resolved model is exported as its scene box",
-    "ground excavation and exact Java3D Appearance transparency/culling aren't reproduced",
+    "legacy flat-ground basement excavation and exact Java3D Appearance transparency/culling aren't reproduced",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,10 +402,33 @@ struct ExportVertex {
 pub fn export_scene_obj(
     graph: &SceneGraph,
     furniture: &SceneFurnitureModels,
+    environment: &SceneEnvironment3d,
     options: &ObjOptions,
 ) -> Result<ObjReport, ObjError> {
     let mut writer = ObjWriter::new(options);
-    if options.selected_ids.is_none()
+    let terrain_presented = graph.environment.terrain_hash.is_some();
+    if options.selected_ids.is_none() && terrain_presented {
+        for mesh in environment.meshes.iter().filter(|mesh| {
+            !mesh.camera_centered
+                && mesh.kind == SceneEnvironmentMeshKind::Ground
+                && mesh.key.starts_with("site:")
+        }) {
+            writer.write_mesh(
+                &mesh.key,
+                &mesh
+                    .vertices
+                    .iter()
+                    .map(|vertex| ExportVertex {
+                        position: vertex.position_or_direction,
+                        normal: vertex.normal,
+                        uv: vertex.texture_coordinate,
+                    })
+                    .collect::<Vec<_>>(),
+                &mesh.indices,
+                environment_material(mesh, graph),
+            )?;
+        }
+    } else if options.selected_ids.is_none()
         && let Some((minimum, maximum)) = exported_bounds(graph, furniture, options)
     {
         let vertices = [
@@ -602,6 +626,29 @@ fn scene_vertex(vertex: &SceneVertex) -> ExportVertex {
         position: vertex.position_cm,
         normal: vertex.normal,
         uv: vertex.texture_uv_cm,
+    }
+}
+
+fn environment_material(mesh: &SceneEnvironmentMesh, graph: &SceneGraph) -> MaterialDef {
+    let color = if mesh.texture_index.is_some() && mesh.key.starts_with("site:terrain:") {
+        let packed = graph.environment.ground_color;
+        [
+            ((packed >> 16) & 0xff) as f32 / 255.0,
+            ((packed >> 8) & 0xff) as f32 / 255.0,
+            (packed & 0xff) as f32 / 255.0,
+        ]
+    } else {
+        mesh.color_rgb.to_array()
+    };
+    MaterialDef {
+        name: String::new(),
+        ambient: color.map(|value| value * 0.2),
+        diffuse: color,
+        specular: [0.0; 3],
+        shininess: 0.0,
+        opacity: 1.0,
+        illumination_model: 2,
+        texture: None,
     }
 }
 
@@ -874,8 +921,23 @@ fn vec3_key(value: Vec3) -> [u32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sh3d_core::{Home, HomePieceOfFurniture};
-    use sh3d_scene::SceneModelTexture;
+    use sh3d_core::terrain::{
+        ElevationRegion, GradeSurface, GradingControl, GradingKind, PlanPath, PlanPoint, Profile,
+        RetainingWall, Side, Terrain,
+    };
+    use sh3d_core::{Home, HomePieceOfFurniture, Site};
+    use sh3d_scene::{
+        Environment3dOptions, ModelContentResolver, ResolvedModelContent, SceneModelTexture,
+        project_environment_3d,
+    };
+
+    struct NoAssets;
+
+    impl ModelContentResolver for NoAssets {
+        fn resolve_model(&self, locator: &str) -> Result<ResolvedModelContent, String> {
+            Err(format!("unexpected asset {locator}"))
+        }
+    }
 
     #[test]
     fn exports_scene_geometry_and_furniture_fallback_as_valid_obj_mtl() {
@@ -888,6 +950,7 @@ mod tests {
         let report = export_scene_obj(
             &graph,
             &SceneFurnitureModels::default(),
+            &SceneEnvironment3d::default(),
             &ObjOptions::default(),
         )
         .unwrap();
@@ -911,6 +974,7 @@ mod tests {
         let report = export_scene_obj(
             &graph,
             &SceneFurnitureModels::default(),
+            &SceneEnvironment3d::default(),
             &ObjOptions {
                 selected_ids: Some(BTreeSet::from(["other".into()])),
                 ..ObjOptions::default()
@@ -931,6 +995,7 @@ mod tests {
         let report = export_scene_obj(
             &graph,
             &SceneFurnitureModels::default(),
+            &SceneEnvironment3d::default(),
             &ObjOptions::default(),
         )
         .unwrap();
@@ -949,7 +1014,7 @@ mod tests {
         let home = Home::default();
         let graph = SceneGraph::from_home(&home);
         let mut models = SceneFurnitureModels::default();
-        models.textures.push(SceneModelTexture {
+        std::sync::Arc::make_mut(&mut models.textures).push(SceneModelTexture {
             key: "texture".into(),
             source_name: "texture.jpg".into(),
             source_hash: 1,
@@ -958,7 +1023,13 @@ mod tests {
             rgba: vec![1, 2, 3, 255],
             has_alpha: false,
         });
-        let report = export_scene_obj(&graph, &models, &ObjOptions::default()).unwrap();
+        let report = export_scene_obj(
+            &graph,
+            &models,
+            &SceneEnvironment3d::default(),
+            &ObjOptions::default(),
+        )
+        .unwrap();
         assert_eq!(report.textures.len(), 1);
         assert!(report.textures[0].png.starts_with(b"\x89PNG\r\n\x1a\n"));
         let directory = tempfile::tempdir().unwrap();
@@ -966,6 +1037,105 @@ mod tests {
         assert_eq!(
             fs::read(directory.path().join("texture_1.png")).unwrap(),
             report.textures[0].png
+        );
+    }
+
+    #[test]
+    fn presented_terrain_exports_ground_skirt_and_retaining_wall_without_flat_quad() {
+        let rectangle = |x0, y0, x1, y1| {
+            vec![
+                PlanPoint::new(x0, y0),
+                PlanPoint::new(x1, y0),
+                PlanPoint::new(x1, y1),
+                PlanPoint::new(x0, y1),
+            ]
+        };
+        let control = |id: &str, kind| GradingControl {
+            id: id.into(),
+            name: String::new(),
+            enabled: true,
+            kind,
+        };
+        let mut terrain = Terrain::default();
+        terrain.existing.regions.push(ElevationRegion {
+            id: "flat".into(),
+            boundary: rectangle(0.0, 0.0, 3000.0, 4000.0),
+            surface: GradeSurface::Flat { elevation: -150.0 },
+            enabled: true,
+        });
+        terrain.grading.push(control(
+            "limit",
+            GradingKind::GradeLimit {
+                boundary: rectangle(200.0, 200.0, 2800.0, 3800.0),
+            },
+        ));
+        terrain.grading.push(control(
+            "upper",
+            GradingKind::Pad {
+                boundary: rectangle(500.0, 500.0, 2500.0, 1960.0),
+                surface: GradeSurface::Flat { elevation: 0.0 },
+                excavate: false,
+            },
+        ));
+        terrain.grading.push(control(
+            "lower",
+            GradingKind::Pad {
+                boundary: rectangle(500.0, 2040.0, 2500.0, 3500.0),
+                surface: GradeSurface::Flat { elevation: -300.0 },
+                excavate: false,
+            },
+        ));
+        terrain.grading.push(control(
+            "wall",
+            GradingKind::RetainingWall(RetainingWall {
+                path: PlanPath::polyline(vec![
+                    PlanPoint::new(600.0, 2000.0),
+                    PlanPoint::new(2400.0, 2000.0),
+                ]),
+                thickness: 30.0,
+                retained_side: Side::Left,
+                top: Profile::constant(40.0),
+                base: Profile::constant(-340.0),
+                high_ground: Profile::constant(0.0),
+                low_ground: Profile::constant(-300.0),
+                color: Some(0xFF_776655),
+                cap: None,
+            }),
+        ));
+        let mut home = Home::default();
+        home.site = Some(Site {
+            x: 1500.0,
+            y: 2000.0,
+            width: 3000.0,
+            depth: 4000.0,
+            ..Site::default()
+        });
+        home.terrain = Some(terrain);
+        let mut chair = HomePieceOfFurniture::new("chair", "Chair", 50.0, 50.0, 90.0);
+        chair.x = 1500.0;
+        chair.y = 1000.0;
+        home.furniture.push(chair);
+        let graph = SceneGraph::from_home(&home);
+        let environment =
+            project_environment_3d(&home, &graph, &NoAssets, &Environment3dOptions::default());
+        let report = export_scene_obj(
+            &graph,
+            &SceneFurnitureModels::default(),
+            &environment,
+            &ObjOptions::default(),
+        )
+        .unwrap();
+        let obj = String::from_utf8(report.obj).unwrap();
+        assert!(obj.contains("o site:terrain:ground\n"));
+        assert!(obj.contains("o site:terrain:skirt\n"));
+        assert!(obj.contains("o site:terrain:wall:wall\n"));
+        assert!(!obj.contains("\no ground\n"));
+        assert!(
+            String::from_utf8(report.mtl)
+                .unwrap()
+                .matches("newmtl ")
+                .count()
+                >= 2
         );
     }
 

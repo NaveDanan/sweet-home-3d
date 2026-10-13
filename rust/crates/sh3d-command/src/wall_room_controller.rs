@@ -1,8 +1,10 @@
 //! Source-derived wall and room property edits over represented core fields.
 
 use crate::home_furniture_controller::EditValue;
+use geo::{Area, BooleanOps, LineString, Polygon};
 use glam::Vec2;
-use sh3d_core::{Baseboard, Home, HomeTexture, ObjectId, Room, TextStyle, Wall};
+use sh3d_core::finishes::{self, Finish, FinishMaps, Surface};
+use sh3d_core::{Baseboard, Home, HomeObject, HomeTexture, ObjectId, Room, TextStyle, Wall};
 use sh3d_undo::{ContextEdit, ContextUndoHistory};
 use std::error::Error;
 use std::fmt;
@@ -15,6 +17,9 @@ pub enum SurfacePaint {
     Default,
     Colored(Option<u32>),
     Textured(HomeTexture),
+    /// A PBR finish from the Materials & Finishes library. The base map becomes
+    /// the regular texture so Java readers still see a textured surface.
+    Finished(Finish, FinishMaps),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -61,6 +66,71 @@ pub struct RoomModification {
     pub ceiling_shininess: EditValue<f32>,
     pub ceiling_flat: EditValue<bool>,
     pub level_id: EditValue<Option<ObjectId>>,
+    /// Java `RoomController.splitSurroundingWalls`: split the walls around the
+    /// rooms where they cross other walls, so that only the sides facing the
+    /// rooms receive the wall sides edits.
+    pub split_surrounding_walls: bool,
+    pub wall_sides_paint: EditValue<SurfacePaint>,
+    pub wall_sides_shininess: EditValue<f32>,
+    pub wall_sides_baseboard: WallSidesBaseboardModification,
+}
+
+/// Default size Java's `UserPreferences` gives to a new wall baseboard.
+pub const NEW_WALL_BASEBOARD_THICKNESS: f32 = 1.0;
+pub const NEW_WALL_BASEBOARD_HEIGHT: f32 = 7.0;
+
+/// Java `BaseboardChoiceController.BaseboardPaint`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BaseboardPaint {
+    /// Same color or texture as the wall side.
+    #[default]
+    Default,
+    Colored,
+    Textured,
+}
+
+/// Baseboard edits applied to every wall side around the modified rooms,
+/// following Java `RoomController.doModifyRoomsAndWallSides`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WallSidesBaseboardModification {
+    pub visible: EditValue<bool>,
+    pub thickness: EditValue<f32>,
+    pub height: EditValue<f32>,
+    pub paint: EditValue<BaseboardPaint>,
+    /// Color used by [`BaseboardPaint::Colored`]; `None` keeps each side's color.
+    pub color: Option<u32>,
+    /// Texture used by [`BaseboardPaint::Textured`]; `None` keeps each side's texture.
+    pub texture: Option<HomeTexture>,
+}
+
+impl WallSidesBaseboardModification {
+    fn is_empty(&self) -> bool {
+        self.visible == EditValue::Keep
+            && self.thickness == EditValue::Keep
+            && self.height == EditValue::Keep
+            && self.paint == EditValue::Keep
+    }
+}
+
+impl RoomModification {
+    fn edits_wall_sides(&self) -> bool {
+        self.wall_sides_paint != EditValue::Keep
+            || self.wall_sides_shininess != EditValue::Keep
+            || !self.wall_sides_baseboard.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WallSideKind {
+    Left,
+    Right,
+}
+
+/// One side of a wall, matching Java `RoomController.WallSide`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RoomWallSide {
+    pub wall_id: ObjectId,
+    pub side: WallSideKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +212,14 @@ impl RoomController {
         }
 
         let before = RoomState::capture(home);
+        let mut wall_sides = rooms_wall_sides(home, &selected, None);
+        if modification.split_surrounding_walls {
+            let mut selection = home.selected_item_ids().to_vec();
+            if split_walls(home, &mut wall_sides, &mut selection) {
+                home.set_selected_items(selection);
+                wall_sides = rooms_wall_sides(home, &selected, Some(&wall_sides));
+            }
+        }
         let mut rooms = home.rooms.clone();
         for id in &selected {
             let room = rooms
@@ -151,14 +229,396 @@ impl RoomController {
             apply_room_modification(room, modification);
         }
         home.rooms = rooms;
+        if modification.edits_wall_sides() {
+            for wall_side in &wall_sides {
+                if let Some(wall) = home
+                    .walls
+                    .iter_mut()
+                    .find(|wall| wall.id == wall_side.wall_id)
+                {
+                    apply_wall_side_modification(wall, wall_side.side, modification);
+                }
+            }
+        }
         home.modified = true;
         let after = RoomState::capture(home);
         history.post_edit(RoomStateEdit { before, after });
         Ok(selected.len())
     }
+
+    /// Wall sides that border the selected rooms, the Java
+    /// `RoomController.getRoomsWallSides(selectedRooms, null)` list.
+    #[must_use]
+    pub fn selected_rooms_wall_sides(home: &Home) -> Vec<RoomWallSide> {
+        let selected = home
+            .selected_item_ids()
+            .iter()
+            .filter(|id| home.rooms.iter().any(|room| room.id == **id))
+            .cloned()
+            .collect::<Vec<_>>();
+        rooms_wall_sides(home, &selected, None)
+    }
+
+    /// Whether some walls around the selected rooms cross each other and can
+    /// be split, which enables Java's "Recompute walls" check box.
+    #[must_use]
+    pub fn is_split_surrounding_walls_needed(home: &Home) -> bool {
+        find_wall_split(home, &Self::selected_rooms_wall_sides(home)).is_some()
+    }
 }
 
 pub type RoomEditController = RoomController;
+
+/// Java `Wall.isAtLevel(Level)`.
+fn wall_is_at_level(home: &Home, wall: &Wall, level_id: Option<&ObjectId>) -> bool {
+    if wall.level_id.as_ref() == level_id {
+        return true;
+    }
+    let find =
+        |id: Option<&ObjectId>| id.and_then(|id| home.levels.iter().find(|level| level.id == *id));
+    let (Some(wall_level), Some(level)) = (find(wall.level_id.as_ref()), find(level_id)) else {
+        return false;
+    };
+    let maximum_height = match (wall.height, wall.height_at_end) {
+        (None, _) => 0.0,
+        (Some(height), Some(end)) => height.max(end),
+        (Some(height), None) => height,
+    };
+    (wall_level.elevation == level.elevation && wall_level.elevation_index < level.elevation_index)
+        || (wall_level.elevation < level.elevation
+            && wall_level.elevation + maximum_height > level.elevation)
+}
+
+fn geo_polygon(points: &[Vec2]) -> Option<Polygon<f64>> {
+    (points.len() >= 3).then(|| {
+        Polygon::new(
+            LineString::from(
+                points
+                    .iter()
+                    .map(|point| (f64::from(point.x), f64::from(point.y)))
+                    .collect::<Vec<_>>(),
+            ),
+            Vec::new(),
+        )
+    })
+}
+
+/// Points of a 2 cm thick straight wall built along a wall side segment, the
+/// test area Java `RoomController.getWallSideArea` intersects with rooms.
+fn wall_side_test_quad(start: Vec2, end: Vec2) -> Option<[Vec2; 4]> {
+    let delta = end - start;
+    if delta.length_squared() <= f32::EPSILON {
+        return None;
+    }
+    let (sin, cos) = delta.y.atan2(delta.x).sin_cos();
+    let offset = Vec2::new(sin, -cos);
+    Some([start + offset, end + offset, end - offset, start - offset])
+}
+
+fn is_room_intersecting_wall_side(
+    wall_points: &[Vec2],
+    side: WallSideKind,
+    room: &Polygon<f64>,
+) -> bool {
+    if wall_points.len() < 4 {
+        return false;
+    }
+    let half = wall_points.len() / 2;
+    let side_points = match side {
+        WallSideKind::Left => &wall_points[..half],
+        WallSideKind::Right => &wall_points[half..],
+    };
+    let mut side_surface = 0.0;
+    let mut intersection_surface = 0.0;
+    for segment in side_points.windows(2) {
+        let Some(quad) = wall_side_test_quad(segment[0], segment[1]) else {
+            continue;
+        };
+        let Some(quad) = geo_polygon(&quad) else {
+            continue;
+        };
+        side_surface += quad.unsigned_area();
+        intersection_surface += quad.intersection(room).unsigned_area();
+    }
+    intersection_surface > 0.0 && intersection_surface > side_surface * 0.02
+}
+
+fn rooms_wall_sides(
+    home: &Home,
+    room_ids: &[ObjectId],
+    candidates: Option<&[RoomWallSide]>,
+) -> Vec<RoomWallSide> {
+    let mut wall_sides = Vec::new();
+    let mut push = |wall_side: RoomWallSide| {
+        if !wall_sides.contains(&wall_side) {
+            wall_sides.push(wall_side);
+        }
+    };
+    for room in home.rooms.iter().filter(|room| room_ids.contains(&room.id)) {
+        let Some(room_area) = geo_polygon(&room.points) else {
+            continue;
+        };
+        if let Some(candidates) = candidates {
+            for candidate in candidates {
+                if let Some(wall) = home.walls.iter().find(|wall| wall.id == candidate.wall_id)
+                    && is_room_intersecting_wall_side(
+                        &home.wall_plan_points(wall),
+                        candidate.side,
+                        &room_area,
+                    )
+                {
+                    push(candidate.clone());
+                }
+            }
+        } else {
+            let level_id = home.selected_level_id.as_ref().or(room.level_id.as_ref());
+            for wall in &home.walls {
+                let viewable = wall.level_id.as_ref().is_none_or(|id| {
+                    home.levels
+                        .iter()
+                        .find(|level| level.id == *id)
+                        .is_none_or(|level| level.viewable)
+                });
+                if !viewable || !wall_is_at_level(home, wall, level_id) {
+                    continue;
+                }
+                let points = home.wall_plan_points(wall);
+                for side in [WallSideKind::Left, WallSideKind::Right] {
+                    if is_room_intersecting_wall_side(&points, side, &room_area) {
+                        push(RoomWallSide {
+                            wall_id: wall.id.clone(),
+                            side,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    wall_sides
+}
+
+/// Java `RoomController.computeIntersection`: the point where the line of the
+/// second wall crosses the inside of the first wall segment.
+fn wall_split_point(wall: &Wall, other: &Wall) -> Option<Vec2> {
+    let (x1, y1, x2, y2) = (
+        f64::from(wall.x_start),
+        f64::from(wall.y_start),
+        f64::from(wall.x_end),
+        f64::from(wall.y_end),
+    );
+    let (x3, y3, x4, y4) = (
+        f64::from(other.x_start),
+        f64::from(other.y_start),
+        f64::from(other.x_end),
+        f64::from(other.y_end),
+    );
+    let (dx1, dy1, dx2, dy2) = (x2 - x1, y2 - y1, x4 - x3, y4 - y3);
+    let cross = dx1 * dy2 - dy1 * dx2;
+    if cross.abs() <= 1E-10 {
+        return None;
+    }
+    let t = ((x3 - x1) * dy2 - (y3 - y1) * dx2) / cross;
+    let (x, y) = (x1 + dx1 * t, y1 + dy1 * t);
+    let length_squared = dx1 * dx1 + dy1 * dy1;
+    let projection = (((x - x1) * dx1 + (y - y1) * dy1) / length_squared).clamp(0.0, 1.0);
+    let (px, py) = (x1 + dx1 * projection, y1 + dy1 * projection);
+    let distance_squared = (x - px).powi(2) + (y - py).powi(2);
+    let away_from = |ex: f64, ey: f64| (ex - x).abs() > 1E-4 || (ey - y).abs() > 1E-4;
+    (distance_squared < 1E-7 && away_from(x1, y1) && away_from(x2, y2))
+        .then(|| Vec2::new(x as f32, y as f32))
+}
+
+/// Finds the first wall around the rooms that another surrounding wall
+/// crosses, following the search order of Java `RoomController.splitWalls`.
+fn find_wall_split(home: &Home, wall_sides: &[RoomWallSide]) -> Option<(ObjectId, Vec2)> {
+    let find = |id: &ObjectId| home.walls.iter().find(|wall| wall.id == *id);
+    for wall_side in wall_sides {
+        let Some(wall) = find(&wall_side.wall_id) else {
+            continue;
+        };
+        if wall.arc_extent.is_some_and(|extent| extent != 0.0) {
+            continue;
+        }
+        let Some(wall_area) = geo_polygon(&home.wall_plan_points(wall)) else {
+            continue;
+        };
+        for other_side in wall_sides {
+            if other_side.wall_id == wall.id {
+                continue;
+            }
+            let Some(other) = find(&other_side.wall_id) else {
+                continue;
+            };
+            let Some(other_area) = geo_polygon(&home.wall_plan_points(other)) else {
+                continue;
+            };
+            let intersection = other_area.intersection(&wall_area);
+            let singular = intersection.0.len() == 1 && intersection.0[0].interiors().is_empty();
+            if intersection.unsigned_area() <= 0.0 || !singular {
+                continue;
+            }
+            let Some(point) = wall_split_point(wall, other) else {
+                continue;
+            };
+            let start = Vec2::new(wall.x_start, wall.y_start);
+            let end = Vec2::new(wall.x_end, wall.y_end);
+            if start.distance(point) > other.thickness / 2.0
+                && point.distance(end) > other.thickness / 2.0
+            {
+                return Some((wall.id.clone(), point));
+            }
+        }
+    }
+    None
+}
+
+/// Splits the walls around the rooms where other surrounding walls cross them
+/// and returns whether some walls were split. `wall_sides` and `selection` are
+/// updated to reference the new walls.
+fn split_walls(
+    home: &mut Home,
+    wall_sides: &mut Vec<RoomWallSide>,
+    selection: &mut Vec<ObjectId>,
+) -> bool {
+    let mut split = false;
+    while let Some((wall_id, point)) = find_wall_split(home, wall_sides) {
+        let index = home
+            .walls
+            .iter()
+            .position(|wall| wall.id == wall_id)
+            .expect("split wall came from the same collection");
+        let wall = home.walls[index].clone();
+        let mut first = wall.clone();
+        let mut second = wall.clone();
+        first.id = ObjectId::generated("wall");
+        second.id = ObjectId::generated("wall");
+        first.x_end = point.x;
+        first.y_end = point.y;
+        second.x_start = point.x;
+        second.y_start = point.y;
+        first.wall_at_end_id = Some(second.id.clone());
+        second.wall_at_start_id = Some(first.id.clone());
+        if let Some(height_at_end) = wall.height_at_end {
+            let height = wall.height.unwrap_or(home.wall_height);
+            let length = Vec2::new(wall.x_end - wall.x_start, wall.y_end - wall.y_start).length();
+            let distance = Vec2::new(wall.x_start, wall.y_start).distance(point);
+            let height_at_intersection = height + (height_at_end - height) * distance / length;
+            first.height_at_end = Some(height_at_intersection);
+            second.height = Some(height_at_intersection);
+        }
+        for other in &mut home.walls {
+            if Some(&other.id) == wall.wall_at_start_id.as_ref() {
+                if other.wall_at_end_id.as_ref() == Some(&wall.id) {
+                    other.wall_at_end_id = Some(first.id.clone());
+                } else if other.wall_at_start_id.as_ref() == Some(&wall.id) {
+                    other.wall_at_start_id = Some(first.id.clone());
+                }
+            }
+            if Some(&other.id) == wall.wall_at_end_id.as_ref() {
+                if other.wall_at_end_id.as_ref() == Some(&wall.id) {
+                    other.wall_at_end_id = Some(second.id.clone());
+                } else if other.wall_at_start_id.as_ref() == Some(&wall.id) {
+                    other.wall_at_start_id = Some(second.id.clone());
+                }
+            }
+        }
+        home.walls
+            .splice(index..=index, [first.clone(), second.clone()]);
+        if let Some(position) = selection.iter().position(|id| *id == wall.id) {
+            selection.remove(position);
+            selection.push(first.id.clone());
+            selection.push(second.id.clone());
+        }
+        let mut replaced = Vec::new();
+        wall_sides.retain(|wall_side| {
+            if wall_side.wall_id == wall.id {
+                replaced.push(wall_side.side);
+                false
+            } else {
+                true
+            }
+        });
+        for side in replaced {
+            for id in [&first.id, &second.id] {
+                wall_sides.push(RoomWallSide {
+                    wall_id: id.clone(),
+                    side,
+                });
+            }
+        }
+        split = true;
+    }
+    split
+}
+
+fn apply_wall_side_modification(wall: &mut Wall, side: WallSideKind, edit: &RoomModification) {
+    if let EditValue::Set(paint) = &edit.wall_sides_paint {
+        let surface = match side {
+            WallSideKind::Left => Surface::WallLeft,
+            WallSideKind::Right => Surface::WallRight,
+        };
+        paint_wall_side(wall, surface, paint);
+    }
+    let (shininess, baseboard) = match side {
+        WallSideKind::Left => (&mut wall.left_side_shininess, &mut wall.left_side_baseboard),
+        WallSideKind::Right => (
+            &mut wall.right_side_shininess,
+            &mut wall.right_side_baseboard,
+        ),
+    };
+    if let EditValue::Set(value) = edit.wall_sides_shininess {
+        *shininess = value;
+    }
+    let baseboard_edit = &edit.wall_sides_baseboard;
+    if baseboard_edit.visible == EditValue::Set(false) {
+        *baseboard = None;
+    } else if baseboard_edit.visible == EditValue::Set(true) || baseboard.is_some() {
+        let current = baseboard.take();
+        let mut color = current.as_ref().and_then(|baseboard| baseboard.color);
+        let mut texture = current
+            .as_ref()
+            .and_then(|baseboard| baseboard.texture.clone());
+        match baseboard_edit.paint {
+            EditValue::Keep => {}
+            EditValue::Set(BaseboardPaint::Default) => {
+                color = None;
+                texture = None;
+            }
+            EditValue::Set(BaseboardPaint::Colored) => {
+                if baseboard_edit.color.is_some() {
+                    color = baseboard_edit.color;
+                }
+                texture = None;
+            }
+            EditValue::Set(BaseboardPaint::Textured) => {
+                color = None;
+                if baseboard_edit.texture.is_some() {
+                    texture.clone_from(&baseboard_edit.texture);
+                }
+            }
+        }
+        let thickness = match baseboard_edit.thickness {
+            EditValue::Set(value) => value,
+            EditValue::Keep => current
+                .as_ref()
+                .map_or(NEW_WALL_BASEBOARD_THICKNESS, |baseboard| {
+                    baseboard.thickness
+                }),
+        };
+        let height = match baseboard_edit.height {
+            EditValue::Set(value) => value,
+            EditValue::Keep => current
+                .as_ref()
+                .map_or(NEW_WALL_BASEBOARD_HEIGHT, |baseboard| baseboard.height),
+        };
+        *baseboard = Some(Baseboard {
+            thickness,
+            height,
+            color,
+            texture,
+        });
+    }
+}
 
 fn validate_wall_modification(
     home: &Home,
@@ -196,6 +656,13 @@ fn validate_room_modification(
     {
         return Err(SurfaceEditControllerError::InvalidRoomPoints);
     }
+    let baseboard = &modification.wall_sides_baseboard;
+    if [&baseboard.thickness, &baseboard.height]
+        .into_iter()
+        .any(|value| matches!(value, EditValue::Set(value) if !value.is_finite() || *value <= 0.0))
+    {
+        return Err(SurfaceEditControllerError::InvalidBaseboard);
+    }
     validate_level(home, &modification.level_id)
 }
 
@@ -229,11 +696,7 @@ fn apply_wall_modification(walls: &mut [Wall], id: &ObjectId, edit: &WallModific
         .find(|wall| wall.id == *id)
         .expect("selected wall came from the same collection");
     if let EditValue::Set(paint) = &edit.left_side_paint {
-        set_surface_paint(
-            &mut wall.left_side_color,
-            &mut wall.left_side_texture,
-            paint,
-        );
+        paint_wall_side(wall, Surface::WallLeft, paint);
     }
     if let EditValue::Set(shininess) = edit.left_side_shininess {
         wall.left_side_shininess = shininess;
@@ -242,11 +705,7 @@ fn apply_wall_modification(walls: &mut [Wall], id: &ObjectId, edit: &WallModific
         wall.left_side_baseboard = baseboard.clone();
     }
     if let EditValue::Set(paint) = &edit.right_side_paint {
-        set_surface_paint(
-            &mut wall.right_side_color,
-            &mut wall.right_side_texture,
-            paint,
-        );
+        paint_wall_side(wall, Surface::WallRight, paint);
     }
     if let EditValue::Set(shininess) = edit.right_side_shininess {
         wall.right_side_shininess = shininess;
@@ -283,6 +742,57 @@ fn apply_wall_modification(walls: &mut [Wall], id: &ObjectId, edit: &WallModific
     }
 }
 
+fn paint_wall_side(wall: &mut Wall, surface: Surface, paint: &SurfacePaint) {
+    apply_finish_props(wall, surface, paint);
+    let (color, texture, shininess) = if surface == Surface::WallLeft {
+        (
+            &mut wall.left_side_color,
+            &mut wall.left_side_texture,
+            &mut wall.left_side_shininess,
+        )
+    } else {
+        (
+            &mut wall.right_side_color,
+            &mut wall.right_side_texture,
+            &mut wall.right_side_shininess,
+        )
+    };
+    set_surface_paint(color, texture, paint);
+    if let SurfacePaint::Finished(finish, _) = paint {
+        *shininess = finish.glossiness;
+    }
+}
+
+fn paint_room_surface(room: &mut Room, surface: Surface, paint: &SurfacePaint) {
+    apply_finish_props(room, surface, paint);
+    let (color, texture, shininess) = if surface == Surface::Floor {
+        (
+            &mut room.floor_color,
+            &mut room.floor_texture,
+            &mut room.floor_shininess,
+        )
+    } else {
+        (
+            &mut room.ceiling_color,
+            &mut room.ceiling_texture,
+            &mut room.ceiling_shininess,
+        )
+    };
+    set_surface_paint(color, texture, paint);
+    if let SurfacePaint::Finished(finish, _) = paint {
+        *shininess = finish.glossiness;
+    }
+}
+
+/// Stores or removes the PBR finish properties for a surface so stale maps
+/// never outlive the paint that introduced them.
+fn apply_finish_props(object: &mut impl HomeObject, surface: Surface, paint: &SurfacePaint) {
+    match paint {
+        SurfacePaint::Finished(finish, maps) => finishes::write(object, surface, finish, maps),
+        _ => finishes::clear(object, surface),
+    }
+}
+
 fn set_surface_paint(
     color: &mut Option<u32>,
     texture: &mut Option<HomeTexture>,
@@ -300,6 +810,10 @@ fn set_surface_paint(
         SurfacePaint::Textured(value) => {
             *color = None;
             *texture = Some(value.clone());
+        }
+        SurfacePaint::Finished(finish, maps) => {
+            *color = None;
+            *texture = maps.get("base").map(|base| finish.texture(base.clone()));
         }
     }
 }
@@ -397,7 +911,7 @@ fn apply_room_modification(room: &mut Room, edit: &RoomModification) {
         room.floor_visible = value;
     }
     if let EditValue::Set(paint) = &edit.floor_paint {
-        set_surface_paint(&mut room.floor_color, &mut room.floor_texture, paint);
+        paint_room_surface(room, Surface::Floor, paint);
     }
     if let EditValue::Set(value) = edit.floor_shininess {
         room.floor_shininess = value;
@@ -406,7 +920,7 @@ fn apply_room_modification(room: &mut Room, edit: &RoomModification) {
         room.ceiling_visible = value;
     }
     if let EditValue::Set(paint) = &edit.ceiling_paint {
-        set_surface_paint(&mut room.ceiling_color, &mut room.ceiling_texture, paint);
+        paint_room_surface(room, Surface::Ceiling, paint);
     }
     if let EditValue::Set(value) = edit.ceiling_shininess {
         room.ceiling_shininess = value;
@@ -468,6 +982,7 @@ impl ContextEdit<Home> for WallStateEdit {
 #[derive(Debug, Clone, PartialEq)]
 struct RoomState {
     rooms: Vec<Room>,
+    walls: Vec<Wall>,
     selection: Vec<ObjectId>,
     base_plan_locked: bool,
     all_levels_selection: bool,
@@ -477,6 +992,7 @@ impl RoomState {
     fn capture(home: &Home) -> Self {
         Self {
             rooms: home.rooms.clone(),
+            walls: home.walls.clone(),
             selection: home.selected_item_ids().to_vec(),
             base_plan_locked: home.base_plan_locked,
             all_levels_selection: home.all_levels_selection,
@@ -485,6 +1001,7 @@ impl RoomState {
 
     fn apply(&self, home: &mut Home) {
         home.rooms.clone_from(&self.rooms);
+        home.walls.clone_from(&self.walls);
         home.base_plan_locked = self.base_plan_locked;
         home.all_levels_selection = self.all_levels_selection;
         home.set_selected_items(self.selection.clone());
@@ -791,6 +1308,7 @@ mod tests {
             ceiling_shininess: EditValue::Set(0.5),
             ceiling_flat: EditValue::Set(true),
             level_id: EditValue::Set(Some(level_id.clone())),
+            ..RoomModification::default()
         };
         let mut history = ContextUndoHistory::new();
         assert_eq!(
@@ -826,6 +1344,221 @@ mod tests {
         assert_eq!(RoomState::capture(&home), before);
         history.redo(&mut home).unwrap();
         assert_eq!(RoomState::capture(&home), after);
+    }
+
+    fn plain_wall(id: &str, start: (f32, f32), end: (f32, f32)) -> Wall {
+        Wall {
+            id: ObjectId::from(id),
+            properties: Default::default(),
+            x_start: start.0,
+            y_start: start.1,
+            x_end: end.0,
+            y_end: end.1,
+            thickness: 10.0,
+            height: Some(250.0),
+            height_at_end: None,
+            arc_extent: None,
+            level_id: None,
+            wall_at_start_id: None,
+            wall_at_end_id: None,
+            left_side_color: None,
+            left_side_texture: None,
+            left_side_shininess: 0.0,
+            left_side_baseboard: None,
+            right_side_color: None,
+            right_side_texture: None,
+            right_side_shininess: 0.0,
+            right_side_baseboard: None,
+            symmetric: true,
+            pattern: None,
+            top_color: None,
+        }
+    }
+
+    fn square_room(id: &str, size: f32) -> Room {
+        Room {
+            id: ObjectId::from(id),
+            properties: Default::default(),
+            points: vec![
+                Vec2::ZERO,
+                Vec2::new(size, 0.0),
+                Vec2::new(size, size),
+                Vec2::new(0.0, size),
+            ],
+            name: None,
+            name_x_offset: 0.0,
+            name_y_offset: 0.0,
+            name_style: None,
+            name_angle: 0.0,
+            area_visible: false,
+            area_x_offset: 0.0,
+            area_y_offset: 0.0,
+            area_style: None,
+            area_angle: 0.0,
+            floor_visible: true,
+            floor_color: None,
+            floor_texture: None,
+            floor_shininess: 0.0,
+            ceiling_visible: true,
+            ceiling_color: None,
+            ceiling_texture: None,
+            ceiling_shininess: 0.0,
+            ceiling_flat: false,
+            level_id: None,
+        }
+    }
+
+    #[test]
+    fn room_edit_paints_only_the_wall_sides_facing_the_room() {
+        let mut home = Home::default();
+        home.walls = vec![
+            plain_wall("top", (-5.0, -5.0), (405.0, -5.0)),
+            plain_wall("right", (405.0, -5.0), (405.0, 405.0)),
+            plain_wall("far", (1_000.0, 0.0), (1_000.0, 400.0)),
+        ];
+        home.rooms.push(square_room("room", 400.0));
+        home.set_selected_items(vec!["room".into()]);
+        let sides = RoomController::selected_rooms_wall_sides(&home);
+        assert_eq!(
+            sides,
+            vec![
+                RoomWallSide {
+                    wall_id: "top".into(),
+                    side: WallSideKind::Right
+                },
+                RoomWallSide {
+                    wall_id: "right".into(),
+                    side: WallSideKind::Right
+                },
+            ]
+        );
+        let before = RoomState::capture(&home);
+        let mut history = ContextUndoHistory::new();
+        RoomController::modify_selected(
+            &mut home,
+            &mut history,
+            &RoomModification {
+                wall_sides_paint: EditValue::Set(SurfacePaint::Colored(Some(0xFF_FF_00_00))),
+                wall_sides_shininess: EditValue::Set(0.25),
+                wall_sides_baseboard: WallSidesBaseboardModification {
+                    visible: EditValue::Set(true),
+                    ..WallSidesBaseboardModification::default()
+                },
+                ..RoomModification::default()
+            },
+        )
+        .unwrap();
+        for wall in &home.walls[..2] {
+            assert_eq!(wall.right_side_color, Some(0xFF_FF_00_00));
+            assert_eq!(wall.right_side_shininess, 0.25);
+            assert_eq!(
+                wall.right_side_baseboard,
+                Some(Baseboard {
+                    thickness: NEW_WALL_BASEBOARD_THICKNESS,
+                    height: NEW_WALL_BASEBOARD_HEIGHT,
+                    color: None,
+                    texture: None,
+                })
+            );
+            assert_eq!(wall.left_side_color, None);
+            assert!(wall.left_side_baseboard.is_none());
+        }
+        assert_eq!(
+            home.walls[2],
+            plain_wall("far", (1_000.0, 0.0), (1_000.0, 400.0))
+        );
+        history.undo(&mut home).unwrap();
+        assert_eq!(RoomState::capture(&home), before);
+    }
+
+    #[test]
+    fn recompute_walls_splits_walls_crossing_the_room_outline() {
+        let mut home = Home::default();
+        home.walls = vec![
+            plain_wall("top", (-5.0, -5.0), (805.0, -5.0)),
+            plain_wall("right", (405.0, -5.0), (405.0, 405.0)),
+        ];
+        home.rooms.push(square_room("room", 400.0));
+        home.set_selected_items(vec!["room".into(), "top".into()]);
+        assert!(RoomController::is_split_surrounding_walls_needed(&home));
+        let before = RoomState::capture(&home);
+        let mut history = ContextUndoHistory::new();
+        RoomController::modify_selected(
+            &mut home,
+            &mut history,
+            &RoomModification {
+                split_surrounding_walls: true,
+                wall_sides_paint: EditValue::Set(SurfacePaint::Colored(Some(0xFF_00_FF_00))),
+                ..RoomModification::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(home.walls.len(), 3);
+        let first = &home.walls[0];
+        let second = &home.walls[1];
+        assert_eq!((first.x_start, first.x_end), (-5.0, 405.0));
+        assert_eq!((second.x_start, second.x_end), (405.0, 805.0));
+        assert_eq!(first.wall_at_end_id.as_ref(), Some(&second.id));
+        assert_eq!(second.wall_at_start_id.as_ref(), Some(&first.id));
+        assert_eq!(first.right_side_color, Some(0xFF_00_FF_00));
+        assert_eq!(second.right_side_color, None);
+        assert_eq!(home.walls[2].right_side_color, Some(0xFF_00_FF_00));
+        assert!(!home.selected_item_ids().contains(&ObjectId::from("top")));
+        assert!(home.selected_item_ids().contains(&first.id));
+        assert!(home.selected_item_ids().contains(&second.id));
+        assert!(!RoomController::is_split_surrounding_walls_needed(&home));
+        history.undo(&mut home).unwrap();
+        assert_eq!(RoomState::capture(&home), before);
+    }
+
+    #[test]
+    fn baseboard_edit_keeps_unedited_side_values() {
+        let mut home = Home::default();
+        let mut top = plain_wall("top", (-5.0, -5.0), (405.0, -5.0));
+        top.right_side_baseboard = Some(Baseboard {
+            thickness: 2.0,
+            height: 12.0,
+            color: Some(0xFF_12_34_56),
+            texture: None,
+        });
+        home.walls = vec![top];
+        home.rooms.push(square_room("room", 400.0));
+        home.set_selected_items(vec!["room".into()]);
+        let mut history = ContextUndoHistory::new();
+        RoomController::modify_selected(
+            &mut home,
+            &mut history,
+            &RoomModification {
+                wall_sides_baseboard: WallSidesBaseboardModification {
+                    height: EditValue::Set(9.0),
+                    ..WallSidesBaseboardModification::default()
+                },
+                ..RoomModification::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            home.walls[0].right_side_baseboard,
+            Some(Baseboard {
+                thickness: 2.0,
+                height: 9.0,
+                color: Some(0xFF_12_34_56),
+                texture: None,
+            })
+        );
+        RoomController::modify_selected(
+            &mut home,
+            &mut history,
+            &RoomModification {
+                wall_sides_baseboard: WallSidesBaseboardModification {
+                    visible: EditValue::Set(false),
+                    ..WallSidesBaseboardModification::default()
+                },
+                ..RoomModification::default()
+            },
+        )
+        .unwrap();
+        assert!(home.walls[0].right_side_baseboard.is_none());
     }
 
     #[test]

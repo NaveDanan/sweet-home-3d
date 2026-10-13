@@ -6,12 +6,19 @@
 //! differential-tested and reused by printing later.
 
 mod csv;
+mod drawing_set;
 mod obj;
 mod pdf;
 mod svg;
 
 pub use csv::{
     CsvColumn, CsvLengthFormat, CsvOptions, CsvReport, export_furniture_csv, furniture_field,
+};
+pub use drawing_set::{
+    DrawingSetError, DrawingSetPdfOptions, DrawingSheetLayout, DrawingSheetViewportLayout,
+    SheetSvgOptions, ViewSvgOptions, default_drawing_set, drawing_sheet_layout,
+    export_drawing_set_pdf, export_sheet_svg, export_view_svg, export_view_svg_with_options,
+    model_cm_to_paper_mm,
 };
 pub use obj::{
     OBJ_COMPATIBILITY_GAPS, ObjError, ObjOptions, ObjReport, ObjTextureFile, export_scene_obj,

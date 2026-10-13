@@ -86,6 +86,10 @@ pub struct WorkshopMaterial {
     pub specular: [f32; 3],
     pub shininess: f32,
     pub opacity: f32,
+    /// Whether the base-color texture's alpha participates in rendering.
+    pub texture_alpha: bool,
+    /// glTF MASK materials discard texels below this threshold.
+    pub alpha_cutoff: Option<f32>,
     /// Index into [`WorkshopAsset::textures`].
     pub diffuse_texture: Option<usize>,
     pub normal_texture: Option<usize>,
@@ -106,6 +110,8 @@ impl Default for WorkshopMaterial {
             specular: [0.0, 0.0, 0.0],
             shininess: 1.0,
             opacity: 1.0,
+            texture_alpha: true,
+            alpha_cutoff: None,
             diffuse_texture: None,
             normal_texture: None,
             metallic_roughness_texture: None,
@@ -149,6 +155,8 @@ impl WorkshopMaterial {
             specular,
             shininess: shininess_from_roughness(roughness),
             opacity: base_color[3].clamp(0.0, 1.0),
+            texture_alpha: true,
+            alpha_cutoff: None,
             diffuse_texture: None,
             normal_texture: None,
             metallic_roughness_texture: None,
@@ -168,11 +176,20 @@ impl WorkshopMaterial {
         self.shininess = projected.shininess;
         self.metallic = projected.metallic;
         self.roughness = projected.roughness;
+        self.preserve_mapped_base_color(base);
     }
 
     /// Recovers the base color that produced the current diffuse channel.
     #[must_use]
     pub fn base_color(&self) -> [f32; 4] {
+        if self.diffuse_texture.is_some() {
+            return [
+                self.diffuse[0],
+                self.diffuse[1],
+                self.diffuse[2],
+                self.opacity,
+            ];
+        }
         let scale = 1.0 - self.metallic;
         let color = if scale > f32::EPSILON {
             [
@@ -202,6 +219,18 @@ impl WorkshopMaterial {
         );
         self.diffuse = projected.diffuse;
         self.specular = projected.specular;
+        self.preserve_mapped_base_color([color[0], color[1], color[2], opacity]);
+    }
+
+    /// A Phong preview cannot reflect an environment. Retain textured base
+    /// colour instead of erasing it for glTF's default metallicFactor of one.
+    /// Full physical factors remain available in the PBR material channels.
+    pub(crate) fn preserve_mapped_base_color(&mut self, color: [f32; 4]) {
+        if self.diffuse_texture.is_some() {
+            self.diffuse = [color[0], color[1], color[2]];
+            self.specular = [0.04; 3];
+            self.shininess = 32.0;
+        }
     }
 }
 
@@ -436,7 +465,9 @@ impl WorkshopAsset {
             });
         }
         for material in &mut self.materials {
+            let base = material.base_color();
             material.diffuse_texture = Some(texture_index);
+            material.preserve_mapped_base_color(base);
         }
         for mesh in &mut self.meshes {
             if mesh
@@ -458,14 +489,35 @@ impl WorkshopAsset {
         }
     }
 
-    /// Reduces generated geometry to a catalog-friendly triangle budget while
-    /// retaining the source surface as closely as possible.
+    /// Reduces untextured geometry toward the requested triangle target.
+    /// Baked UVs and normals must stay on their original triangles. A
+    /// position-only simplifier changes texture interpolation even when it
+    /// preserves chart boundaries. Textured models are reduced by the model
+    /// backend before UV unwrapping and texture baking instead.
     pub fn simplify_to_triangle_budget(&mut self, triangle_budget: usize) {
         let source_triangles = self.triangle_count();
         if source_triangles <= triangle_budget || triangle_budget == 0 {
             return;
         }
         for mesh in &mut self.meshes {
+            if mesh.has_texture_coordinates()
+                && mesh
+                    .material
+                    .and_then(|index| self.materials.get(index))
+                    .is_some_and(|material| {
+                        [
+                            material.diffuse_texture,
+                            material.normal_texture,
+                            material.metallic_roughness_texture,
+                            material.occlusion_texture,
+                            material.emissive_texture,
+                        ]
+                        .iter()
+                        .any(Option::is_some)
+                    })
+            {
+                continue;
+            }
             let triangles = mesh.triangle_count();
             if triangles == 0 {
                 continue;
@@ -521,6 +573,29 @@ impl WorkshopAsset {
         }
     }
 
+    /// A preview copy with the exact proportions of the declared catalog box.
+    #[must_use]
+    pub fn with_dimensions(&self, dimensions: AssetDimensions) -> Self {
+        let mut asset = self.clone();
+        let Some(bounds) = asset.bounds() else {
+            return asset;
+        };
+        let size = bounds.size();
+        let target = Vec3::new(dimensions.width, dimensions.height, dimensions.depth);
+        let maximum = target.max_element().max(0.1);
+        let scale = target / maximum / size.max(Vec3::splat(1.0e-6));
+        for mesh in &mut asset.meshes {
+            for position in &mut mesh.positions {
+                *position *= scale;
+            }
+            for normal in &mut mesh.normals {
+                *normal = (*normal / scale).normalize_or_zero();
+            }
+        }
+        asset.center_on_ground();
+        asset
+    }
+
     /// Fills in missing normals for every mesh.
     pub fn generate_missing_normals(&mut self) {
         for mesh in &mut self.meshes {
@@ -558,7 +633,9 @@ impl WorkshopAsset {
     pub fn set_material_texture(&mut self, material: usize, texture: Option<WorkshopTexture>) {
         let Some(texture) = texture else {
             if let Some(material) = self.materials.get_mut(material) {
+                let base = material.base_color();
                 material.diffuse_texture = None;
+                material.set_base_color([base[0], base[1], base[2]]);
             }
             return;
         };
@@ -574,8 +651,24 @@ impl WorkshopAsset {
                 self.textures.len() - 1
             });
         if let Some(material) = self.materials.get_mut(material) {
+            let base = material.base_color();
             material.diffuse_texture = Some(index);
+            material.preserve_mapped_base_color(base);
         }
+    }
+
+    /// A native result must bind a color image to geometry with usable UVs.
+    #[must_use]
+    pub fn has_textured_geometry(&self) -> bool {
+        self.meshes.iter().any(|mesh| {
+            mesh.has_texture_coordinates()
+                && mesh
+                    .material
+                    .and_then(|i| self.materials.get(i))
+                    .and_then(|m| m.diffuse_texture)
+                    .and_then(|i| self.textures.get(i))
+                    .is_some()
+        })
     }
 
     /// Reports which textures are still referenced by a material.
@@ -713,6 +806,59 @@ pub enum AssetError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn triangle_target_preserves_an_already_baked_texture() {
+        let mut mesh = WorkshopMesh {
+            material: Some(0),
+            ..Default::default()
+        };
+        for y in 0..9 {
+            for x in 0..9 {
+                let u = x as f32 / 8.;
+                let v = y as f32 / 8.;
+                mesh.positions.push(Vec3::new(u, v, 0.));
+                mesh.normals.push(Vec3::Z);
+                mesh.texture_coordinates.push(Vec2::new(u * u, v * v));
+            }
+        }
+        for y in 0..8 {
+            for x in 0..8 {
+                let a = y * 9 + x;
+                mesh.indices.extend([a, a + 1, a + 10, a, a + 10, a + 9]);
+            }
+        }
+        let image = image::RgbaImage::from_fn(32, 32, |x, y| {
+            image::Rgba(if (x / 4 + y / 4) % 2 == 0 {
+                [220, 40, 20, 255]
+            } else {
+                [20, 50, 220, 255]
+            })
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        let mut asset = WorkshopAsset {
+            meshes: vec![mesh],
+            materials: vec![WorkshopMaterial {
+                diffuse_texture: Some(0),
+                ..Default::default()
+            }],
+            textures: vec![WorkshopTexture::new("atlas.png", bytes.into_inner())],
+        };
+        let options = crate::PreviewOptions {
+            width: 96,
+            height: 96,
+            yaw: 0.,
+            pitch: 0.,
+            ..Default::default()
+        };
+        let before = crate::render_preview(&asset, &options);
+        asset.simplify_to_triangle_budget(8);
+        assert!(
+            crate::render_preview(&asset, &options) == before,
+            "reducing geometry after the texture bake changed where atlas colors appear"
+        );
+    }
 
     fn triangle_asset() -> WorkshopAsset {
         WorkshopAsset {
@@ -870,6 +1016,19 @@ mod tests {
 
         asset.set_material_texture(0, None);
         assert_eq!(asset.materials[0].diffuse_texture, None);
+    }
+
+    #[test]
+    fn assigning_and_clearing_a_texture_preserves_physical_base_color() {
+        let mut asset = triangle_asset();
+        asset.materials[0] =
+            WorkshopMaterial::from_physical("gold", [0.8, 0.5, 0.2, 1.0], 1.0, 0.3);
+        asset.set_material_texture(0, Some(WorkshopTexture::new("color.png", vec![1])));
+        assert_eq!(asset.materials[0].base_color(), [0.8, 0.5, 0.2, 1.0]);
+        assert_eq!(asset.materials[0].diffuse, [0.8, 0.5, 0.2]);
+        asset.set_material_texture(0, None);
+        assert_eq!(asset.materials[0].base_color(), [0.8, 0.5, 0.2, 1.0]);
+        assert_eq!(asset.materials[0].diffuse, [0.0; 3]);
     }
 
     #[test]

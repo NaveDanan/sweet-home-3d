@@ -1,0 +1,49 @@
+{
+  "name": "Wood Floor",
+  "categories": [
+    "floor",
+    "wood",
+    "man made",
+    "clean"
+  ],
+  "type": 1,
+  "tags": [
+    "wood",
+    "floor",
+    "wooden",
+    "wooden flooring ",
+    "grain",
+    "wood grain",
+    "interior design",
+    "interior",
+    "flooring"
+  ],
+  "authors": {
+    "Dimitrios Savva": "All"
+  },
+  "info": null,
+  "dimensions": [
+    1699.9996900558472,
+    1699.9996900558472
+  ],
+  "date_published": 1698105600,
+  "staging": null,
+  "max_resolution": [
+    8192,
+    8192
+  ],
+  "description": "Free 8K material: warm medium-brown wood floor texture with narrow planks, visible oak grain, subtle seams and a smooth satin finish.",
+  "files_hash": "a44e6375a09ab98780b876e709f2629e7ed30409",
+  "category_id": "a7bb33c4-8575-586e-a502-7094517b10c5",
+  "category": "Wood/Boards & Planks/Finished & Varnished",
+  "attributes": {
+    "surface_use": "floor",
+    "origin": "man_made",
+    "condition": [
+      "clean"
+    ]
+  },
+  "img_version": "4c14fcdb",
+  "download_count": 293411,
+  "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/wood_floor.png?width=256&height=256&format=webp&v=4c14fcdb"
+}

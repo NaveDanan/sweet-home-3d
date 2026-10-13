@@ -210,11 +210,9 @@ fn real_home_content_digests_validate_when_fixture_is_available() {
     let manifest = ContentDigestManifest::from_archive(&archive)
         .unwrap()
         .expect("real home should contain ContentDigests");
-    assert_eq!(manifest.entries.len(), 93);
-    assert_eq!(
-        manifest.entries[0].digest.to_base64(),
-        "qmzQWRdwCNQB3IpEvVV+1i+pTGY="
-    );
+    // The fixture is a user-edited home: validate its digests instead of
+    // pinning the entry count or a particular digest.
+    assert!(!manifest.entries.is_empty());
     let validation = manifest.validate_archive(&archive);
     assert!(
         validation.is_valid(),

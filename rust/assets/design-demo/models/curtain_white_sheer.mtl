@@ -1,0 +1,21 @@
+# Blender 5.2.2 LTS MTL File: 'None'
+# www.blender.org
+
+newmtl bedroom_white_sheer
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+Pr 0.910000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd textures/bedroom-ivory-fabric-base.png
+Kd 1.0 1.0 1.0
+
+illum 1
+d 0.62
+map_Bump textures/rough-linen-nor-gl-2k.png
+map_Pr textures/rough-linen-rough-2k.png

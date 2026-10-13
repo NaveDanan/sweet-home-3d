@@ -16,7 +16,7 @@ use crate::asset::{
 use base64::Engine;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 const GLB_MAGIC: u32 = 0x4654_6C67;
@@ -67,9 +67,9 @@ pub enum GltfError {
     UnsupportedVersion(u32),
     #[error("invalid glTF JSON: {0}")]
     Json(String),
-    #[error("glTF buffer {0} uses an unsupported external URI; only GLB and data URIs are read")]
+    #[error("glTF buffer {0} is missing or uses an unsupported external URI")]
     ExternalBuffer(usize),
-    #[error("glTF image {0} uses an unsupported external URI; only GLB and data URIs are read")]
+    #[error("glTF image {0} is missing or uses an unsupported external URI")]
     ExternalImage(usize),
     #[error("invalid base64 payload in glTF {0}")]
     Base64(&'static str),
@@ -116,6 +116,82 @@ pub struct DecodedGltf {
     pub texture_bindings: Vec<GltfTextureBinding>,
     /// The `asset.generator` string the exporting tool recorded, when present.
     pub generator: Option<String>,
+    /// Independent scene branches after single-child exporter wrappers.
+    /// These are candidates: a user may keep a multi-part object together.
+    pub groups: Vec<GltfSceneGroup>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GltfSceneGroup {
+    pub name: String,
+    pub mesh_indices: Vec<usize>,
+}
+
+impl DecodedGltf {
+    /// Keeps each source branch's materials and images, without pulling in
+    /// another branch's surfaces or splitting one object by material.
+    pub fn separate_groups(&self) -> Vec<(String, Self)> {
+        self.groups
+            .iter()
+            .map(|group| {
+                let mut asset = WorkshopAsset {
+                    meshes: group
+                        .mesh_indices
+                        .iter()
+                        .map(|&i| self.asset.meshes[i].clone())
+                        .collect(),
+                    materials: Vec::new(),
+                    textures: Vec::new(),
+                };
+                let mut materials = BTreeMap::new();
+                let mut textures = BTreeMap::new();
+                for mesh in &mut asset.meshes {
+                    mesh.material = mesh.material.map(|old| {
+                        *materials.entry(old).or_insert_with(|| {
+                            let mut material = self.asset.materials[old].clone();
+                            for index in [
+                                &mut material.diffuse_texture,
+                                &mut material.normal_texture,
+                                &mut material.metallic_roughness_texture,
+                                &mut material.occlusion_texture,
+                                &mut material.emissive_texture,
+                            ] {
+                                *index = index.map(|old| {
+                                    *textures.entry(old).or_insert_with(|| {
+                                        asset.textures.push(self.asset.textures[old].clone());
+                                        asset.textures.len() - 1
+                                    })
+                                });
+                            }
+                            asset.materials.push(material);
+                            asset.materials.len() - 1
+                        })
+                    });
+                }
+                let bindings = self
+                    .texture_bindings
+                    .iter()
+                    .filter_map(|binding| {
+                        Some(GltfTextureBinding {
+                            material_index: *materials.get(&binding.material_index)?,
+                            texture_index: *textures.get(&binding.texture_index)?,
+                            role: binding.role,
+                        })
+                    })
+                    .collect();
+                (
+                    group.name.clone(),
+                    Self {
+                        asset,
+                        diagnostics: self.diagnostics.clone(),
+                        texture_bindings: bindings,
+                        generator: self.generator.clone(),
+                        groups: Vec::new(),
+                    },
+                )
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -326,8 +402,10 @@ fn decode_document(
     let (materials, texture_bindings) =
         decode_materials(document, &image_indices, &mut diagnostics);
 
+    let flattened = flattened_nodes(document, limits)?;
+    let mut mesh_nodes = Vec::new();
     let mut meshes = Vec::new();
-    for (node, transform) in flattened_nodes(document, limits)? {
+    for (node, transform) in flattened {
         let Some(mesh_index) = document.nodes[node].mesh else {
             continue;
         };
@@ -358,7 +436,10 @@ fn decode_document(
             else {
                 continue;
             };
-            meshes.push(decoded);
+            if decoded.triangle_count() > 0 {
+                mesh_nodes.push(node);
+                meshes.push(decoded);
+            }
         }
     }
 
@@ -367,7 +448,7 @@ fn decode_document(
         materials,
         textures,
     };
-    asset.prune();
+    // Keep material indices stable for texture bindings and group extraction.
     if asset.is_empty() {
         return Err(GltfError::NoGeometry);
     }
@@ -378,7 +459,68 @@ fn decode_document(
         diagnostics,
         texture_bindings,
         generator: document.asset.generator.clone(),
+        groups: scene_groups(document, &mesh_nodes),
     })
+}
+
+fn scene_groups(document: &Document, mesh_nodes: &[usize]) -> Vec<GltfSceneGroup> {
+    let mut roots = document
+        .scene
+        .and_then(|i| document.scenes.get(i))
+        .or_else(|| document.scenes.first())
+        .map_or_else(|| root_nodes(document), |scene| scene.nodes.clone());
+    let mut visited = BTreeSet::new();
+    while roots.len() == 1 {
+        let index = roots[0];
+        if !visited.insert(index) {
+            return Vec::new();
+        }
+        let Some(node) = document.nodes.get(index) else {
+            return Vec::new();
+        };
+        if node.mesh.is_some() || node.children.is_empty() {
+            return Vec::new();
+        }
+        roots = node.children.clone();
+    }
+    let mut assigned = BTreeSet::new();
+    let groups = roots
+        .into_iter()
+        .filter_map(|root| {
+            let mut descendants = BTreeSet::new();
+            let mut stack = vec![root];
+            while let Some(index) = stack.pop() {
+                if !descendants.insert(index) {
+                    continue;
+                }
+                if let Some(node) = document.nodes.get(index) {
+                    stack.extend(&node.children);
+                }
+            }
+            let mesh_indices = mesh_nodes
+                .iter()
+                .enumerate()
+                .filter(|(i, node)| descendants.contains(node) && assigned.insert(*i))
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>();
+            if mesh_indices.is_empty() {
+                return None;
+            }
+            Some(GltfSceneGroup {
+                name: document.nodes[root]
+                    .name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| format!("Object {}", root + 1)),
+                mesh_indices,
+            })
+        })
+        .collect::<Vec<_>>();
+    if groups.len() > 1 && assigned.len() == mesh_nodes.len() {
+        groups
+    } else {
+        Vec::new()
+    }
 }
 
 /// Resolves every buffer to its bytes, accepting the GLB chunk, data URIs, and
@@ -536,6 +678,19 @@ fn decode_materials(
                 resolved_texture(document, image_indices, material.normal_texture);
             decoded.metallic_roughness_texture =
                 resolved_texture(document, image_indices, physical.metallic_roughness_texture);
+            // A metallicFactor of 1 multiplies the MR texture; it does not
+            // mean every texel is solid metal. Phong's scalar Kd/Ks cannot
+            // represent this map. Keep its visible base colour in the Phong
+            // fallback, while the original factors/maps remain in the PBR
+            // manifest and original GLB for physically based renderers.
+            decoded.preserve_mapped_base_color(physical.base_color_factor);
+            decoded.texture_alpha =
+                matches!(material.alpha_mode.as_deref(), Some("BLEND" | "MASK"));
+            decoded.alpha_cutoff = (material.alpha_mode.as_deref() == Some("MASK"))
+                .then_some(material.alpha_cutoff.unwrap_or(0.5).clamp(0.0, 1.0));
+            if !decoded.texture_alpha {
+                decoded.opacity = 1.0;
+            }
             decoded.occlusion_texture =
                 resolved_texture(document, image_indices, material.occlusion_texture);
             decoded.emissive_texture =
@@ -916,6 +1071,8 @@ struct Scene {
 #[derive(Debug, Default, Deserialize)]
 struct Node {
     #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
     mesh: Option<usize>,
     #[serde(default)]
     skin: Option<usize>,
@@ -972,6 +1129,10 @@ struct Primitive {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MaterialDefinition {
+    #[serde(default)]
+    alpha_mode: Option<String>,
+    #[serde(default)]
+    alpha_cutoff: Option<f32>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -1156,6 +1317,61 @@ mod tests {
         // A fully metallic surface carries its color in the specular channel.
         assert!((material.specular[2] - 0.75).abs() < 1.0e-5);
         assert_eq!(material.diffuse, [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn mapped_metallic_factors_preserve_colour_through_editing_and_export() {
+        let fixture =
+            TriangleGlb::default().with_texture(crate::testing::solid_png(2, 2, [180, 120, 70]));
+        let mut document: serde_json::Value =
+            serde_json::from_str(&fixture.build_json_with_data_uri()).unwrap();
+        document["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] = 1.0.into();
+        document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] =
+            serde_json::json!([0.8, 0.6, 0.4, 1.0]);
+        document["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
+            serde_json::json!({"index":0});
+        let mut decoded = decode_gltf(
+            &serde_json::to_vec(&document).unwrap(),
+            &GltfLimits::default(),
+        )
+        .unwrap();
+        let material = &mut decoded.asset.materials[0];
+        assert_eq!(material.diffuse, [0.8, 0.6, 0.4]);
+        assert_eq!(material.base_color(), [0.8, 0.6, 0.4, 1.0]);
+        material.set_physical(0.5, 0.25);
+        assert_eq!(material.base_color(), [0.8, 0.6, 0.4, 1.0]);
+        material.set_base_color([0.5, 0.4, 0.3]);
+        assert_eq!(material.diffuse, [0.5, 0.4, 0.3]);
+        let bundle = crate::write_bundle(&decoded.asset, &crate::BundleOptions::default()).unwrap();
+        let mtl = bundle
+            .files
+            .iter()
+            .find(|(name, _)| name.ends_with(".mtl"))
+            .unwrap()
+            .1;
+        assert!(String::from_utf8_lossy(mtl).contains("Kd 0.5 0.4 0.3"));
+    }
+
+    #[test]
+    fn default_metallic_factor_does_not_erase_a_simple_rgb_texture() {
+        let fixture =
+            TriangleGlb::default().with_texture(crate::testing::solid_png(2, 2, [180, 120, 70]));
+        let mut document: serde_json::Value =
+            serde_json::from_str(&fixture.build_json_with_data_uri()).unwrap();
+        document["materials"][0]["pbrMetallicRoughness"]
+            .as_object_mut()
+            .unwrap()
+            .remove("metallicFactor");
+        let mut decoded = decode_gltf(
+            &serde_json::to_vec(&document).unwrap(),
+            &GltfLimits::default(),
+        )
+        .unwrap();
+        let material = &mut decoded.asset.materials[0];
+        assert_eq!(material.metallic, 1.0);
+        assert_eq!(material.diffuse, [1.0; 3]);
+        material.set_physical(0.5, 0.6);
+        assert_eq!(material.base_color(), [1.0; 4]);
     }
 
     #[test]
@@ -1429,5 +1645,29 @@ mod tests {
             decode_gltf(&glb, &GltfLimits::default()),
             Err(GltfError::NoGeometry)
         ));
+    }
+    #[test]
+    fn material_alpha_modes_preserve_glass_and_opaque_semantics() {
+        for (mode, texture_alpha, cutoff, opacity) in [
+            ("OPAQUE", false, None, 1.0),
+            ("BLEND", true, None, 0.4),
+            ("MASK", true, Some(0.3), 0.4),
+        ] {
+            let mut document: serde_json::Value =
+                serde_json::from_str(&TriangleGlb::default().build_json_with_data_uri()).unwrap();
+            document["materials"][0]["alphaMode"] = serde_json::json!(mode);
+            document["materials"][0]["alphaCutoff"] = serde_json::json!(0.3);
+            document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] =
+                serde_json::json!([1.0, 1.0, 1.0, 0.4]);
+            let decoded = decode_gltf(
+                &serde_json::to_vec(&document).unwrap(),
+                &GltfLimits::default(),
+            )
+            .unwrap();
+            let material = &decoded.asset.materials[0];
+            assert_eq!(material.texture_alpha, texture_alpha);
+            assert_eq!(material.alpha_cutoff, cutoff);
+            assert_eq!(material.opacity, opacity);
+        }
     }
 }

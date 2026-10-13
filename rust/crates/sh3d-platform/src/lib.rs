@@ -190,20 +190,32 @@ pub fn external_process_window_responsive(_process_id: u32) -> bool {
 /// Only these pixels are removed from the native renderer, so menus do not
 /// require hiding, suspending, or rebuilding the live viewport.
 #[must_use]
-pub fn embedded_exclusion_rects(bounds: WindowRect, scale: f32, exclusions: &[WindowRect]) -> Vec<[i32; 4]> {
-    if !bounds.is_valid() || !scale.is_finite() || scale <= 0.0 { return Vec::new(); }
-    let mut result: Vec<_> = exclusions.iter().filter(|rect| rect.is_valid()).filter_map(|rect| {
-        let left = rect.x.max(bounds.x);
-        let top = rect.y.max(bounds.y);
-        let right = (rect.x + rect.width).min(bounds.x + bounds.width);
-        let bottom = (rect.y + rect.height).min(bounds.y + bounds.height);
-        (right > left && bottom > top).then(|| [
-            ((left - bounds.x) * scale).floor() as i32,
-            ((top - bounds.y) * scale).floor() as i32,
-            ((right - bounds.x) * scale).ceil() as i32,
-            ((bottom - bounds.y) * scale).ceil() as i32,
-        ])
-    }).collect();
+pub fn embedded_exclusion_rects(
+    bounds: WindowRect,
+    scale: f32,
+    exclusions: &[WindowRect],
+) -> Vec<[i32; 4]> {
+    if !bounds.is_valid() || !scale.is_finite() || scale <= 0.0 {
+        return Vec::new();
+    }
+    let mut result: Vec<_> = exclusions
+        .iter()
+        .filter(|rect| rect.is_valid())
+        .filter_map(|rect| {
+            let left = rect.x.max(bounds.x);
+            let top = rect.y.max(bounds.y);
+            let right = (rect.x + rect.width).min(bounds.x + bounds.width);
+            let bottom = (rect.y + rect.height).min(bounds.y + bounds.height);
+            (right > left && bottom > top).then(|| {
+                [
+                    ((left - bounds.x) * scale).floor() as i32,
+                    ((top - bounds.y) * scale).floor() as i32,
+                    ((right - bounds.x) * scale).ceil() as i32,
+                    ((bottom - bounds.y) * scale).ceil() as i32,
+                ]
+            })
+        })
+        .collect();
     result.sort_unstable();
     result.dedup();
     result
@@ -294,7 +306,8 @@ mod windows_owned_window {
     use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
-        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RGN_DIFF, ScreenToClient, SetWindowRgn,
+        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RGN_DIFF, ScreenToClient,
+        SetWindowRgn,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         EnableWindow, GetAsyncKeyState, IsWindowEnabled, VK_LBUTTON, VK_MBUTTON,
@@ -669,8 +682,16 @@ mod windows_owned_window {
     /// Applying a window region forces a non-client repaint, so the last shape
     /// is remembered and re-applied only when it actually changes; the bridge
     /// polls this path several times a second while the viewport is live.
-    fn apply_rounded_region(child: HWND, width: i32, height: i32, radius: i32, exclusions: &[[i32; 4]]) -> bool {
-        let mut previous = REGION_EXCLUSIONS.lock().unwrap_or_else(|error| error.into_inner());
+    fn apply_rounded_region(
+        child: HWND,
+        width: i32,
+        height: i32,
+        radius: i32,
+        exclusions: &[[i32; 4]],
+    ) -> bool {
+        let mut previous = REGION_EXCLUSIONS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let radius = super::rounded_region_radius(width, height, radius);
         if REGION_WINDOW.load(Ordering::Acquire) == child as isize
             && REGION_WIDTH.load(Ordering::Acquire) == width
@@ -695,13 +716,19 @@ mod windows_owned_window {
         for &[left, top, right, bottom] in exclusions {
             let hole = unsafe { CreateRectRgn(left, top, right, bottom) };
             if hole.is_null() {
-                unsafe { DeleteObject(region as _); }
+                unsafe {
+                    DeleteObject(region as _);
+                }
                 return false;
             }
             let result = unsafe { CombineRgn(region, region, hole, RGN_DIFF) };
-            unsafe { DeleteObject(hole as _); }
+            unsafe {
+                DeleteObject(hole as _);
+            }
             if result == 0 {
-                unsafe { DeleteObject(region as _); }
+                unsafe {
+                    DeleteObject(region as _);
+                }
                 return false;
             }
         }
@@ -1548,11 +1575,18 @@ mod tests {
     #[test]
     fn native_popup_regions_clip_to_viewport_and_round_outward_at_high_dpi() {
         let bounds = WindowRect::new(100.0, 200.0, 300.0, 150.0);
-        assert_eq!(embedded_exclusion_rects(bounds, 1.5, &[
-            WindowRect::new(90.0, 210.5, 40.0, 20.0),
-            WindowRect::new(390.0, 340.0, 30.0, 30.0),
-            WindowRect::new(0.0, 0.0, 10.0, 10.0),
-        ]), [[0, 15, 45, 46], [435, 210, 450, 225]]);
+        assert_eq!(
+            embedded_exclusion_rects(
+                bounds,
+                1.5,
+                &[
+                    WindowRect::new(90.0, 210.5, 40.0, 20.0),
+                    WindowRect::new(390.0, 340.0, 30.0, 30.0),
+                    WindowRect::new(0.0, 0.0, 10.0, 10.0),
+                ]
+            ),
+            [[0, 15, 45, 46], [435, 210, 450, 225]]
+        );
         assert!(embedded_exclusion_rects(bounds, 1.0, &[]).is_empty());
         assert!(embedded_exclusion_rects(bounds, f32::NAN, &[bounds]).is_empty());
     }

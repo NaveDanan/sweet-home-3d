@@ -34,6 +34,14 @@ UTexture2D* Sh3dRuntimeTexture::FromImage(const FImage& Image, bool bSrgb, bool 
     }
     FImage Level(Image.SizeX, Image.SizeY, ERawImageFormat::BGRA8, Gamma);
     FImageCore::CopyImage(Source, Level);
+    if (bNormalMap)
+    {
+        // Host maps use OpenGL +Y; Unreal's tangent basis uses DirectX -Y.
+        for (int64 Offset = 1; Offset < Level.RawData.Num(); Offset += 4)
+        {
+            Level.RawData[Offset] = 255 - Level.RawData[Offset];
+        }
+    }
     FTexturePlatformData* Platform = Texture->GetPlatformData();
     Platform->Mips.Empty();
     for (;;)

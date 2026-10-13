@@ -1152,10 +1152,10 @@ fn screen_ray_floor_intersection(
     pointer: Pos2,
     floor_elevation: f32,
 ) -> Option<Vec2> {
-    let focal = rect.height() * 0.5 / (scene.camera.field_of_view_radians * 0.5).tan().max(0.01);
+    let focal = rect.width() * 0.5 / (scene.camera.field_of_view_radians * 0.5).tan().max(0.01);
     let direction_view = Vec3::new(
-        (pointer.x - rect.center().x) / focal,
-        (rect.center().y - pointer.y) / focal,
+        (pointer.x - rect.center().x + scene.camera.projection_offset[0] * rect.width() * 0.5) / focal,
+        (rect.center().y - pointer.y + scene.camera.projection_offset[1] * rect.height() * 0.5) / focal,
         -1.0,
     )
     .normalize();
@@ -1179,6 +1179,25 @@ fn screen_ray_floor_intersection(
 mod tests {
     use super::*;
     use sh3d_core::Level;
+
+    #[test]
+    fn shifted_floor_drop_ray_keeps_the_rendered_world_location_on_a_wide_viewport() {
+        let mut scene = SceneGraph::from_home(&Home::default());
+        scene.camera.transform = sh3d_scene::SceneTransform {
+            translation_cm: Vec3::new(0.0, 100.0, 0.0),
+            pitch_x_radians: -std::f32::consts::FRAC_PI_2,
+            ..sh3d_scene::SceneTransform::IDENTITY
+        };
+        scene.camera.field_of_view_radians = std::f32::consts::FRAC_PI_2;
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 200.0));
+        let pointer = Pos2::new(300.0, 100.0);
+        let centered = screen_ray_floor_intersection(&scene, rect, pointer, 0.0).unwrap();
+        assert!((centered.x - 50.0).abs() < 0.0001);
+        assert!(centered.y.abs() < 0.0001);
+        scene.camera.projection_offset = [0.25, -0.4];
+        let shifted = screen_ray_floor_intersection(&scene, rect, Pos2::new(250.0, 60.0), 0.0).unwrap();
+        assert!(shifted.distance(centered) < 0.0001);
+    }
 
     fn wall(id: &str) -> Wall {
         Wall {

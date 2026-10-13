@@ -4,6 +4,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/InputComponent.h"
 #include "Dom/JsonObject.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
@@ -13,7 +14,41 @@
 #include "Sh3dAsyncJsonPublisher.h"
 #include "Sh3dSceneActor.h"
 #include "Sh3dViewerHUD.h"
+#include "Sh3dViewerCameraActor.h"
 #include "TimerManager.h"
+
+namespace
+{
+    /// Lowest elevation panning may take the aerial pivot or the observer's
+    /// eye to, matching the host's `AERIAL_VIEW_MIN_CENTER_ELEVATION_CM`.
+    constexpr float GMinimumViewElevationCm = 10.0f;
+
+    /// Makes the camera project exactly like Sweet Home 3D's own 3D view.
+    ///
+    /// The host hands over the home camera's *horizontal* field of view, the
+    /// angle Java 3D, SunFlow and the GPU raster all keep fixed while the
+    /// vertical angle follows the panel's aspect ratio. Unreal's local player
+    /// defaults to the opposite (`AspectRatio_MaintainYFOV` in
+    /// `BaseEngine.ini`), which reads that same angle as the vertical one:
+    /// a 16:9 panel then shows a 95° horizontal view instead of 63°, and the
+    /// wide, short panel of a docked 3D card stretches to well over 140°,
+    /// smearing everything near the edges diagonally. Overriding the
+    /// constraint on the component wins over both the local player and the
+    /// configuration layers, so it holds whatever build of the viewer runs.
+    ///
+    /// The renderer is embedded in a freely resizable Sweet Home 3D panel. A
+    /// constrained camera would keep Unreal's default 16:9 filmback and add
+    /// pillar/letterbox bars whenever the panel has another aspect ratio, so
+    /// the viewport drives the projection instead and Unreal fills the whole
+    /// child window while preserving geometry proportions.
+    void ConfigureViewportProjection(UCameraComponent& CameraComponent, float HorizontalFovDegrees)
+    {
+        CameraComponent.SetFieldOfView(HorizontalFovDegrees);
+        CameraComponent.SetConstraintAspectRatio(false);
+        CameraComponent.bOverrideAspectRatioAxisConstraint = true;
+        CameraComponent.SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
+    }
+}
 
 ASh3dViewerPlayerController::ASh3dViewerPlayerController()
 {
@@ -46,31 +81,34 @@ void ASh3dViewerPlayerController::BeginPlay()
             TEXT("camera-out.next.json"),
             TEXT("camera-out.json"));
     }
-    if (!SessionDirectory.IsEmpty() && !bEmbeddedHostAuthority)
+    // The embedded child window is click-through, so even when the host owns
+    // the camera it still publishes which pad control is hovered or held.
+    // Polling that state is purely visual and keeps the HUD pad as responsive
+    // as the host-painted one.
+    if (!SessionDirectory.IsEmpty())
     {
         GetWorldTimerManager().SetTimer(
             NavigationPollTimer,
             this,
             &ASh3dViewerPlayerController::PollHostNavigationState,
-            1.0f / 30.0f,
+            1.0f / 60.0f,
             true,
             0.0f);
     }
 
-    ViewCamera = GetWorld()->SpawnActor<ACameraActor>();
+    ViewCamera = GetWorld()->SpawnActor<ASh3dViewerCameraActor>();
     if (ViewCamera)
     {
         ViewCamera->SetActorLocation(FVector(600.0, -900.0, 650.0));
         ViewCamera->SetActorRotation(FRotator(-25.0, 55.0, 0.0));
-        UCameraComponent* CameraComponent = ViewCamera->GetCameraComponent();
-        CameraComponent->SetFieldOfView(CurrentFov);
-        // The renderer is embedded in a freely resizable Sweet Home 3D panel.
-        // A constrained camera keeps Unreal's default 16:9 filmback and adds
-        // pillar/letterbox bars whenever that panel has another aspect ratio.
-        // Let the viewport drive the projection instead: Unreal then fills the
-        // complete child window while preserving geometry proportions.
-        CameraComponent->SetConstraintAspectRatio(false);
+        ConfigureViewportProjection(*ViewCamera->GetCameraComponent(), CurrentFov);
         SetViewTarget(ViewCamera);
+    }
+    // Belt and braces for any view that bypasses the camera component (for
+    // instance while the view target is being blended or is missing).
+    if (ULocalPlayer* LocalPlayer = GetLocalPlayer())
+    {
+        LocalPlayer->AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
     }
 }
 
@@ -91,7 +129,7 @@ void ASh3dViewerPlayerController::PlayerTick(float DeltaTime)
     {
         float MouseX = 0.0f;
         float MouseY = 0.0f;
-        if (GetMousePosition(MouseX, MouseY))
+        if (GetHudMousePosition(MouseX, MouseY))
         {
             if (ASh3dViewerHUD* ViewerHUD = Cast<ASh3dViewerHUD>(GetHUD()))
             {
@@ -148,7 +186,8 @@ bool ASh3dViewerPlayerController::ApplyExternalCamera(
     const FVector& Up,
     float HorizontalFieldOfViewDegrees,
     const FString& CameraKind,
-    int64 Sequence)
+    int64 Sequence,
+    const FVector2D& ProjectionOffset)
 {
     if (!ViewCamera)
     {
@@ -157,6 +196,17 @@ bool ASh3dViewerPlayerController::ApplyExternalCamera(
     if (Sequence <= LastExternalSequence)
     {
         return true;
+    }
+    if (ASh3dViewerCameraActor* ViewerCamera = Cast<ASh3dViewerCameraActor>(ViewCamera))
+    {
+        if (!ViewerCamera->SetProjectionOffset(ProjectionOffset))
+        {
+            return false;
+        }
+    }
+    else if (!ProjectionOffset.IsZero())
+    {
+        return false;
     }
     LastExternalSequence = Sequence;
     bCameraChanged = false;
@@ -176,9 +226,7 @@ bool ASh3dViewerPlayerController::ApplyExternalCamera(
             bHasOrbitPivot = true;
         }
     }
-    UCameraComponent* CameraComponent = ViewCamera->GetCameraComponent();
-    CameraComponent->SetFieldOfView(CurrentFov);
-    CameraComponent->SetConstraintAspectRatio(false);
+    ConfigureViewportProjection(*ViewCamera->GetCameraComponent(), CurrentFov);
     return true;
 }
 
@@ -192,6 +240,17 @@ bool ASh3dViewerPlayerController::ApplyAuthoritativeCamera(
     if (Update.CameraSequence <= LastAuthoritativeCameraSequence)
     {
         return true;
+    }
+    if (ASh3dViewerCameraActor* ViewerCamera = Cast<ASh3dViewerCameraActor>(ViewCamera))
+    {
+        if (!ViewerCamera->SetProjectionOffset(Update.ProjectionOffset))
+        {
+            return false;
+        }
+    }
+    else if (!Update.ProjectionOffset.IsZero())
+    {
+        return false;
     }
     LastAuthoritativeCameraSequence = Update.CameraSequence;
     bCameraChanged = false;
@@ -212,9 +271,7 @@ bool ASh3dViewerPlayerController::ApplyAuthoritativeCamera(
             bHasOrbitPivot = true;
         }
     }
-    UCameraComponent* CameraComponent = ViewCamera->GetCameraComponent();
-    CameraComponent->SetFieldOfView(CurrentFov);
-    CameraComponent->SetConstraintAspectRatio(false);
+    ConfigureViewportProjection(*ViewCamera->GetCameraComponent(), CurrentFov);
     return true;
 }
 
@@ -239,6 +296,36 @@ void ASh3dViewerPlayerController::SetForward(float Value) { ForwardAxis = Value;
 void ASh3dViewerPlayerController::SetRight(float Value) { RightAxis = Value; }
 void ASh3dViewerPlayerController::SetUp(float Value) { UpAxis = Value; }
 
+bool ASh3dViewerPlayerController::GetHudMousePosition(float& MouseX, float& MouseY)
+{
+    if (!GetMousePosition(MouseX, MouseY))
+    {
+        return false;
+    }
+    if (!SceneActor.IsValid() && GetWorld())
+    {
+        for (TActorIterator<ASh3dSceneActor> It(GetWorld()); It; ++It)
+        {
+            SceneActor = *It;
+            break;
+        }
+    }
+    if (const ASh3dSceneActor* Scene = SceneActor.Get())
+    {
+        const FIntPoint PhysicalSize = Scene->GetViewportPhysicalSize();
+        int32 ImageWidth = 0, ImageHeight = 0;
+        GetViewportSize(ImageWidth, ImageHeight);
+        if (PhysicalSize.X > 1 && PhysicalSize.Y > 1 && ImageWidth > 0 && ImageHeight > 0)
+        {
+            // Slate reports pointer positions in scene-image pixels. HUD hit
+            // areas and host-forwarded navigation records use panel pixels.
+            MouseX *= static_cast<float>(PhysicalSize.X) / ImageWidth;
+            MouseY *= static_cast<float>(PhysicalSize.Y) / ImageHeight;
+        }
+    }
+    return true;
+}
+
 bool ASh3dViewerPlayerController::UpdateHudNavigation()
 {
     ASh3dViewerHUD* ViewerHUD = Cast<ASh3dViewerHUD>(GetHUD());
@@ -258,7 +345,7 @@ bool ASh3dViewerPlayerController::UpdateHudNavigation()
         ViewerHUD->SetActiveNavigationAction(ESh3dNavigationAction::None);
         float HoverX = 0.0f;
         float HoverY = 0.0f;
-        if (GetMousePosition(HoverX, HoverY))
+        if (GetHudMousePosition(HoverX, HoverY))
         {
             // Standalone runs do see the pointer, so the pad highlights the
             // control under it exactly like the reference artwork's `:hover`.
@@ -271,7 +358,7 @@ bool ASh3dViewerPlayerController::UpdateHudNavigation()
 
     float MouseX = 0.0f;
     float MouseY = 0.0f;
-    if (!GetMousePosition(MouseX, MouseY))
+    if (!GetHudMousePosition(MouseX, MouseY))
     {
         return false;
     }
@@ -353,6 +440,14 @@ void ASh3dViewerPlayerController::PollHostNavigationState()
     LastNavigationStateSequence = Sequence;
     LastNavigationStateJson = MoveTemp(Json);
 
+    // The embedded HWND is click-through. The host owns this visibility;
+    // omission retains the legacy standalone/native toggle behavior.
+    bool bInfoPanelVisible = false;
+    if (Root->TryGetBoolField(TEXT("info_panel_visible"), bInfoPanelVisible))
+    {
+        ViewerHUD->SetInfoPanelVisible(bInfoPanelVisible);
+    }
+
     ESh3dNavigationGlyph Hovered = ESh3dNavigationGlyph::Plus;
     ESh3dNavigationGlyph Pressed = ESh3dNavigationGlyph::Plus;
     FString HoveredName;
@@ -403,40 +498,61 @@ void ASh3dViewerPlayerController::RecordFrameTelemetry(float DeltaTime)
 void ASh3dViewerPlayerController::ApplyNavigationAction(uint8 Action)
 {
     const bool bShiftDown = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+    // Every pad control moves the camera towards the side it sits on. The
+    // observer turns in place, so its yaw and pitch follow the loops directly;
+    // the aerial camera orbits its pivot the opposite way round, so the left
+    // loop swings it left and the top loop lifts it, like the host does.
+    const bool bTop = ActiveCameraKind.Equals(TEXT("top"), ESearchCase::IgnoreCase) && bHasOrbitPivot;
+    const float TurnSign = bTop ? -1.0f : 1.0f;
+    // Grab-style drag pixels per step. The aerial camera pans a fixed share of
+    // the viewport per step, which `PanCamera` turns into the same share of
+    // the visible scene at any zoom, matching the host's
+    // `AERIAL_PAD_PAN_VIEW_FRACTION`.
+    float PanPixels = bShiftDown ? 10.0f : 2.0f;
+    if (bTop)
+    {
+        int32 ViewportWidth = 0;
+        int32 ViewportHeight = 0;
+        GetViewportSize(ViewportWidth, ViewportHeight);
+        if (ViewportWidth > 0)
+        {
+            PanPixels = static_cast<float>(ViewportWidth) * 0.03f * (bShiftDown ? 1.0f : 0.2f);
+        }
+    }
     switch (static_cast<ESh3dNavigationAction>(Action))
     {
         case ESh3dNavigationAction::TurnLeft:
-            RotateCamera(bShiftDown ? -5.0f : -1.0f, 0.0f);
+            RotateCamera(TurnSign * (bShiftDown ? -5.0f : -1.0f), 0.0f);
             break;
         case ESh3dNavigationAction::GoForward:
             DollyCamera(bShiftDown ? 12.5f : 2.5f);
             break;
         case ESh3dNavigationAction::TurnRight:
-            RotateCamera(bShiftDown ? 5.0f : 1.0f, 0.0f);
+            RotateCamera(TurnSign * (bShiftDown ? 5.0f : 1.0f), 0.0f);
             break;
         case ESh3dNavigationAction::GoBackward:
             DollyCamera(bShiftDown ? -12.5f : -2.5f);
             break;
         case ESh3dNavigationAction::TurnUp:
-            RotateCamera(0.0f, 1.8f);
+            RotateCamera(0.0f, TurnSign * 1.8f);
             break;
         case ESh3dNavigationAction::TurnDown:
-            RotateCamera(0.0f, -1.8f);
+            RotateCamera(0.0f, TurnSign * -1.8f);
             break;
         // `PanCamera` takes grab-style drag pixels: positive X drags the scene
         // right (strafing left) and positive Y raises the camera, matching the
         // host's `NavigationButton` translation deltas.
         case ESh3dNavigationAction::StrafeLeft:
-            PanCamera(bShiftDown ? 10.0f : 2.0f, 0.0f);
+            PanCamera(PanPixels, 0.0f);
             break;
         case ESh3dNavigationAction::StrafeRight:
-            PanCamera(bShiftDown ? -10.0f : -2.0f, 0.0f);
+            PanCamera(-PanPixels, 0.0f);
             break;
         case ESh3dNavigationAction::ElevateUp:
-            PanCamera(0.0f, bShiftDown ? 10.0f : 2.0f);
+            PanCamera(0.0f, PanPixels);
             break;
         case ESh3dNavigationAction::ElevateDown:
-            PanCamera(0.0f, bShiftDown ? -10.0f : -2.0f);
+            PanCamera(0.0f, -PanPixels);
             break;
         case ESh3dNavigationAction::None:
         default:
@@ -536,8 +652,14 @@ void ASh3dViewerPlayerController::PanCamera(float DeltaX, float DeltaY)
     const FVector VerticalAxis = ActiveCameraKind.Equals(TEXT("top"), ESearchCase::IgnoreCase)
         ? ViewCamera->GetActorUpVector()
         : FVector::UpVector;
-    const FVector Offset = (-ViewCamera->GetActorRightVector() * DeltaX
+    FVector Offset = (-ViewCamera->GetActorRightVector() * DeltaX
         + VerticalAxis * DeltaY) * CentimetersPerPixel;
+    // Panning never sinks the view under the ground. The aerial camera never
+    // sits below its pivot, so flooring the pivot keeps the camera above the
+    // ground too; the observer's eye is floored directly. Either one may keep
+    // an elevation already below the floor, so the view never jumps.
+    const float Floored = bHasOrbitPivot ? OrbitPivot.Z : ViewCamera->GetActorLocation().Z;
+    Offset.Z = FMath::Max(Offset.Z, FMath::Min(Floored, GMinimumViewElevationCm) - Floored);
     ViewCamera->AddActorWorldOffset(Offset);
     if (bHasOrbitPivot)
     {

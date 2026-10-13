@@ -945,12 +945,16 @@ pub fn persist_user_texture_with_provenance(
 
 /// Remove a catalog entry while retaining image files referenced by saved homes.
 /// Java's numbered preference records must remain contiguous after deletion.
-pub fn without_user_texture(preferences: &PortablePreferences, index: usize) -> PortablePreferences {
+pub fn without_user_texture(
+    preferences: &PortablePreferences,
+    index: usize,
+) -> PortablePreferences {
     let mut updated = preferences.clone();
     for (key, _) in preferences.properties() {
         if let Some((prefix, suffix)) = key.rsplit_once('#')
             && prefix.starts_with("texture")
-            && suffix.parse::<usize>().is_ok_and(|number| number >= index) {
+            && suffix.parse::<usize>().is_ok_and(|number| number >= index)
+        {
             updated.remove(key);
         }
     }
@@ -958,7 +962,8 @@ pub fn without_user_texture(preferences: &PortablePreferences, index: usize) -> 
         if let Some((prefix, suffix)) = key.rsplit_once('#')
             && prefix.starts_with("texture")
             && let Ok(number) = suffix.parse::<usize>()
-            && number > index {
+            && number > index
+        {
             updated.insert(format!("{prefix}#{}", number - 1), value);
         }
     }
@@ -1604,7 +1609,26 @@ pub fn catalog_content_entries(
         CatalogContentLocator::ArchiveEntry {
             archive_path,
             entry,
-        } => archive_content_entries(archive_path, entry, &content.resource),
+        } => {
+            // SH3F properties use archive-relative names, while the Home Model
+            // uses a full jar URL. Manifest identities must use that same URL.
+            let locator = sh3d_content::jar_entry_url(archive_path, entry)
+                .map_err(|_| FurnitureImportError::InvalidState)?;
+            let mut entries = archive_content_entries(archive_path, entry, &locator)?;
+            // Match the content writer's scope: a multipart library model owns
+            // its containing directory, not every furniture in the SH3F.
+            let directory = entry
+                .rsplit_once('/')
+                .map(|(parent, _)| format!("{parent}/"));
+            entries.retain(|part| {
+                part.selected
+                    || (content.multi_part
+                        && directory
+                            .as_ref()
+                            .is_some_and(|prefix| part.name.starts_with(prefix)))
+            });
+            Ok(entries)
+        }
         CatalogContentLocator::SourceFile(path) => Ok(vec![ImportContentEntry {
             locator: content.resource.clone(),
             name: path

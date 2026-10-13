@@ -106,6 +106,8 @@ pub enum BackgroundImageOwner {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ImageInterpolation {
+    /// Java's default `TexturePaint` sampling, used by the wall pattern tiles.
+    Nearest = 0,
     /// A deterministic backend mapping for Java's quality rendering hint.
     Bilinear = 1,
 }
@@ -525,7 +527,18 @@ mod tests {
             return;
         }
         let before = path.metadata().unwrap();
-        let result = sh3d_io::read_home(File::open(path).unwrap()).unwrap();
+        let mut result = sh3d_io::read_home(File::open(path).unwrap()).unwrap();
+        // The gate checks archive resolution, not the user's current visibility
+        // toggle, so show the declared images in memory only.
+        let home = &mut result.home;
+        for image in home
+            .levels
+            .iter_mut()
+            .filter_map(|level| level.background_image.as_mut())
+            .chain(home.background_image.as_mut())
+        {
+            image.visible = true;
+        }
         let resolved = PlanBackgroundImageResolver::new(PlanContentSource::sh3d_archive(path))
             .resolve_for_home(&result.home)
             .unwrap()

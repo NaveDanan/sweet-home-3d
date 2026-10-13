@@ -38,6 +38,56 @@ impl ModelContentResolver for MemoryResolver {
     }
 }
 
+#[test]
+fn optical_intent_preserves_legacy_glass_without_reclassifying_generic_alpha() {
+    let cases = [
+        ("optical", 0.5, 4, true),
+        ("refractive", 0.5, 6, true),
+        ("transparent", 0.5, 7, true),
+        ("ray_transmission", 0.5, 9, true),
+        ("clear_GLASS", 0.5, 1, true),
+        ("optical_crystal", 0.72, 3, true),
+        ("verre_clair", 0.5, 1, true),
+        ("vitre_window", 0.5, 3, true),
+        ("sheer_curtain", 0.5, 1, false),
+        ("cotton_cloth", 0.5, 3, false),
+        ("pool_water", 0.72, 3, false),
+        ("leaf_alpha", 1., 1, false),
+        ("opaque_glass", 1., 4, false),
+        ("almost_opaque_glass", 0.999, 7, false),
+        ("invisible_glass", 0., 7, false),
+    ];
+    let mut obj = String::from("mtllib optical.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n");
+    let mut mtl = String::new();
+    for (name, opacity, illumination, _) in cases {
+        obj.push_str(&format!("g {name}\nusemtl {name}\nf 1 2 3\n"));
+        mtl.push_str(&format!(
+            "newmtl {name}\nKd 1 1 1\nd {opacity}\nillum {illumination}\n"
+        ));
+    }
+    let size = (obj.len() + mtl.len()) as u64;
+    let mut resources = ResourceMap::default();
+    resources.insert("optical.mtl", mtl.into_bytes()).unwrap();
+    let resolver = MemoryResolver(BTreeMap::from([(
+        "optical".into(),
+        ResolvedModelContent::new("optical.obj", obj.into_bytes(), resources, size),
+    )]));
+    let mut home = Home::default();
+    let mut piece = HomePieceOfFurniture::new("optical", "Optical fixture", 10., 10., 10.);
+    piece.model = Some(ContentProperty("optical".into()));
+    home.furniture.push(piece);
+    let models = project_furniture_models(&home, &resolver, &FurnitureModelOptions::default());
+    assert!(models.issues.is_empty(), "{:?}", models.issues);
+    for (name, _, _, expected) in cases {
+        let material = models.assets[0]
+            .materials
+            .iter()
+            .find(|material| material.name == name)
+            .unwrap();
+        assert_eq!(material.thin_translucent, expected, "{name}");
+    }
+}
+
 struct RejectDecodeResolver;
 
 impl ModelContentResolver for RejectDecodeResolver {
@@ -59,17 +109,35 @@ fn context_edits_reuse_decoded_models_through_transform_delete_and_undo() {
     home.furniture[0].angle = 0.7;
     home.furniture[0].model_mirrored = true;
     home.furniture[0].color = Some(0x123456);
-    let edited = sh3d_scene::project_furniture_models_reusing(&home, &RejectDecodeResolver, &options, Some(&original));
+    let edited = sh3d_scene::project_furniture_models_reusing(
+        &home,
+        &RejectDecodeResolver,
+        &options,
+        Some(&original),
+    );
     let fresh = project_furniture_models(&home, &resolver, &options);
     assert_eq!(edited, fresh);
     home.furniture.clear();
-    let deleted = sh3d_scene::project_furniture_models_reusing(&home, &RejectDecodeResolver, &options, Some(&edited));
+    let deleted = sh3d_scene::project_furniture_models_reusing(
+        &home,
+        &RejectDecodeResolver,
+        &options,
+        Some(&edited),
+    );
     assert!(deleted.instances.is_empty());
     let mut restored = HomePieceOfFurniture::new("chair", "Chair", 50.0, 60.0, 80.0);
     restored.model = Some(ContentProperty("box".into()));
     home.furniture.push(restored);
-    let undo = sh3d_scene::project_furniture_models_reusing(&home, &RejectDecodeResolver, &options, Some(&deleted));
-    assert_eq!(undo, original, "undo must restore dimensions, materials, transform, and content size without decoding");
+    let undo = sh3d_scene::project_furniture_models_reusing(
+        &home,
+        &RejectDecodeResolver,
+        &options,
+        Some(&deleted),
+    );
+    assert_eq!(
+        undo, original,
+        "undo must restore dimensions, materials, transform, and content size without decoding"
+    );
 }
 
 #[test]
@@ -263,13 +331,13 @@ fn bundled_box_preserves_material_slots_and_deduplicates_instances() {
     assert_eq!(instance.world_bounds.size(), Vec3::new(20.0, 40.0, 60.0));
     assert_eq!(instance.world_bounds.center(), Vec3::new(10.0, 273.0, 20.0));
     assert_eq!(instance.model_size_matches, Some(true));
-    assert_eq!(models.semantic_hash64(), 7_917_855_069_065_401_317);
+    assert_eq!(models.semantic_hash64(), 8_397_795_837_902_839_615);
 }
 
 #[test]
 fn mtl_and_furniture_override_textures_are_decoded_and_indexed() {
-    let obj = b"mtllib material.mtl\nv -1 -1 0\nv 1 -1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt .5 1\nusemtl paint\nf 1/1 2/2 3/3\n";
-    let mtl = b"newmtl paint\nKd .5 .5 .5\nmap_Kd checker.png\n";
+    let obj = b"mtllib material.mtl\nv -1 -1 0\nv 1 -1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0.5 1\nusemtl paint\nf 1/1 2/2 3/3\n";
+    let mtl = b"newmtl paint\nKd 0.5 0.5 0.5\nmap_Kd checker.png\n";
     let checker = png_rgba(2, 1, &[255, 0, 0, 255, 0, 0, 255, 128]);
     let override_image = png_rgba(1, 1, &[0, 255, 0, 255]);
     let mut resources = ResourceMap::default();
@@ -343,7 +411,7 @@ fn mtl_and_furniture_override_textures_are_decoded_and_indexed() {
 #[test]
 fn texture_decode_limits_preserve_material_color_fallback() {
     let obj = b"mtllib paint.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl paint\nf 1/1 2/2 3/3\n";
-    let mtl = b"newmtl paint\nKd .25 .5 .75\nmap_Kd large.png\n";
+    let mtl = b"newmtl paint\nKd 0.25 0.5 0.75\nmap_Kd large.png\n";
     let texture = png_rgba(2, 1, &[255; 8]);
     let mut resources = ResourceMap::default();
     resources.insert("paint.mtl", mtl.to_vec()).unwrap();
@@ -670,7 +738,7 @@ fn supplied_real_home_fixture_resolves_one_obj_without_mutating_archive() {
     }
     let before = fs::metadata(path).unwrap().len();
     let loaded = read_home(fs::File::open(path).unwrap()).unwrap();
-    let piece = obj_leaf_with_locator_prefix(&loaded.home.furniture, "23/dryer_machine/")
+    let piece = obj_leaf_with_locator_prefix(&loaded.home.furniture, "dryer_machine/")
         .expect("the supplied home should retain its textured dryer OBJ")
         .clone();
     let mut selected = Home::default();
@@ -705,7 +773,7 @@ fn supplied_real_home_applies_saved_door_opening_transformations() {
         return;
     }
     let loaded = read_home(fs::File::open(path).unwrap()).unwrap();
-    let piece = obj_leaf_with_locator_prefix(&loaded.home.furniture, "13/door/")
+    let piece = obj_leaf_with_locator_prefix(&loaded.home.furniture, "door/")
         .expect("the supplied home should contain its transformed Scopia door")
         .clone();
     assert!(!piece.transformations.is_empty());
@@ -743,11 +811,14 @@ fn obj_leaf_with_locator_prefix<'a>(
             if let Some(found) = obj_leaf_with_locator_prefix(&piece.children, prefix) {
                 return Some(found);
             }
-        } else if piece
-            .model
-            .as_ref()
-            .is_some_and(|model| model.0.starts_with(prefix))
-        {
+        } else if piece.model.as_ref().is_some_and(|model| {
+            // Java renumbers archive entry folders on every save, so match the
+            // path below the numeric entry folder.
+            model
+                .0
+                .split_once('/')
+                .is_some_and(|(_, below_entry)| below_entry.starts_with(prefix))
+        }) {
             return Some(piece);
         }
     }

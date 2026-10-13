@@ -7,7 +7,7 @@ use crate::import_wizard::{
 use image::GenericImageView;
 use sh3d_io::AssetProvenance;
 use sh3d_workshop::{
-    BundleOptions, GltfLimits, GltfTextureBinding, GltfTextureRole, decode_gltf,
+    BundleOptions, DecodedGltf, GltfLimits, GltfTextureBinding, GltfTextureRole,
     decode_gltf_with_external_files, write_bundle,
 };
 use sha2::{Digest, Sha256};
@@ -18,7 +18,10 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-pub const DEFAULT_FAB_URL: &str = "https://www.fab.com/search?q=furniture";
+/// Fab's GLB and GLTF checkboxes also include its converted downloads.
+/// Verified against the public search UI; keep authentication in the browser.
+pub const DEFAULT_FAB_URL: &str = "https://www.fab.com/search?q=furniture&listing_types=3d-model&asset_formats=glb&asset_formats=converted-files&asset_formats=gltf";
+pub const FAB_DOWNLOAD_GUIDANCE: &str = "Download the GLB or GLTF version from Fab, then choose Workshop > Import downloaded asset. You can select the ZIP directly. Unreal Engine packages cannot be imported.";
 const MAX_PROVENANCE_SIDECAR_BYTES: u64 = 256 * 1024;
 /// Entry and byte ceilings applied while unpacking a downloaded archive, which
 /// arrives from a marketplace rather than from anything this app produced.
@@ -151,6 +154,27 @@ pub struct PreparedFabFurniture {
     pub pbr_texture_bindings: Vec<GltfTextureBinding>,
     pub visual_asset_content_digest: [u8; 32],
     pub provenance: AssetProvenance,
+    /// Source objects offered as individual entries in a furniture library.
+    pub library_parts: Vec<PreparedFabFurniture>,
+}
+
+impl PreparedFabFurniture {
+    /// Entries offered for library conversion, including a single model.
+    pub fn library_entries(&self) -> &[Self] {
+        if self.library_parts.is_empty() {
+            std::slice::from_ref(self)
+        } else {
+            &self.library_parts
+        }
+    }
+
+    pub fn library_entries_mut(&mut self) -> &mut [Self] {
+        if self.library_parts.is_empty() {
+            std::slice::from_mut(self)
+        } else {
+            &mut self.library_parts
+        }
+    }
 }
 
 impl Default for FabFurnitureImportWorkflow {
@@ -231,9 +255,27 @@ impl FabFurnitureImportWorkflow {
             return Err(FabImportError::UnsupportedType(path.to_owned()));
         }
 
-        let source_bytes = fs::read(path)?;
+        let limits = GltfLimits::default();
+        let source_bytes = read_bounded_model_file(path, limits.max_input_bytes)?;
         let provenance = merge_provenance(read_asset_provenance_sidecar(path)?, user_provenance);
-        let decoded = decode_gltf(&source_bytes, &GltfLimits::default())?;
+        let root = path.canonicalize()?.parent().unwrap().to_owned();
+        let decoded = decode_downloaded_model(&source_bytes, &|relative| {
+            // The decoder rejects URI traversal. Canonicalization also prevents
+            // a sibling symlink or Windows junction from escaping the selection.
+            let sibling = root.join(relative).canonicalize().ok()?;
+            if !sibling.starts_with(&root) {
+                return None;
+            }
+            let extension = file_extension(&sibling);
+            let maximum = if BUFFER_EXTENSIONS.contains(&extension.as_str()) {
+                limits.max_input_bytes
+            } else if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+                limits.asset.max_texture_bytes
+            } else {
+                return None;
+            };
+            read_bounded_model_file(&sibling, maximum).ok()
+        })?;
         let display_name = presentation_name(path);
         prepare_decoded(
             decoded,
@@ -292,6 +334,23 @@ impl FabFurnitureImportWorkflow {
             return Err(FabImportError::NoModelInArchive(path.to_owned()));
         }
         let mut models = models;
+        let mut rejected_models = Vec::new();
+        models.retain(|model| match unpacked.decode_model(&model.archive_path) {
+            Ok(_) => true,
+            Err(error) => {
+                rejected_models.push(RejectedArchiveModel {
+                    archive_path: model.archive_path.clone(),
+                    reason: error.to_string(),
+                });
+                false
+            }
+        });
+        if models.is_empty() {
+            return Err(FabImportError::NoUsableModelInArchive {
+                path: path.to_owned(),
+                reason: rejected_models[0].reason.clone(),
+            });
+        }
         // A self-contained GLB is the safer default, so it heads the list the
         // user chooses from.
         models.sort_by(|first, second| {
@@ -303,6 +362,7 @@ impl FabFurnitureImportWorkflow {
         Ok(DownloadedArchive {
             unpacked,
             models,
+            rejected_models,
             provenance,
             source: path.to_owned(),
         })
@@ -315,6 +375,7 @@ impl FabFurnitureImportWorkflow {
 pub struct DownloadedArchive {
     unpacked: UnpackedArchive,
     models: Vec<ArchiveModel>,
+    rejected_models: Vec<RejectedArchiveModel>,
     provenance: AssetProvenance,
     source: PathBuf,
 }
@@ -331,11 +392,23 @@ pub struct ArchiveModel {
     self_contained: bool,
 }
 
+/// An incompatible model omitted from the archive chooser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RejectedArchiveModel {
+    pub archive_path: String,
+    pub reason: String,
+}
+
 impl DownloadedArchive {
-    /// The models found inside, best candidate first.
+    /// Models that passed the importer checks, best candidate first.
     #[must_use]
     pub fn models(&self) -> &[ArchiveModel] {
         &self.models
+    }
+
+    #[must_use]
+    pub fn rejected_models(&self) -> &[RejectedArchiveModel] {
+        &self.rejected_models
     }
 
     /// The archive the models were unpacked from.
@@ -362,29 +435,7 @@ impl DownloadedArchive {
             .models
             .get(index)
             .ok_or(FabImportError::NoSuchArchiveModel(index))?;
-        let bytes = self.unpacked.read(&model.archive_path)?;
-        // References inside a document are relative to the document itself, so
-        // a model nested in a subdirectory resolves against that subdirectory.
-        let base = model
-            .archive_path
-            .rsplit_once('/')
-            .map_or("", |(directory, _)| directory);
-        let referenced = RefCell::new(BTreeSet::new());
-        let decoded =
-            decode_gltf_with_external_files(&bytes, &GltfLimits::default(), &|relative: &str| {
-                let full = if base.is_empty() {
-                    relative.to_owned()
-                } else {
-                    format!("{base}/{relative}")
-                };
-                let resolved = self.unpacked.find(&full)?;
-                referenced
-                    .borrow_mut()
-                    .insert(resolved.archive_path.clone());
-                self.unpacked.read(&resolved.archive_path).ok()
-            })?;
-
-        let referenced = referenced.into_inner();
+        let (decoded, referenced) = self.unpacked.decode_model(&model.archive_path)?;
         let mut spare_images = Vec::new();
         for file in &self.unpacked.files {
             if !IMAGE_EXTENSIONS.contains(&file.extension.as_str())
@@ -392,10 +443,12 @@ impl DownloadedArchive {
             {
                 continue;
             }
-            spare_images.push((
-                file.archive_path.clone(),
-                self.unpacked.read(&file.archive_path)?,
-            ));
+            let bytes = self.unpacked.read(&file.archive_path)?;
+            // An unrelated corrupt image must not prevent a usable model from
+            // importing or appear as a selectable catalog texture.
+            if image::load_from_memory(&bytes).is_ok() {
+                spare_images.push((file.archive_path.clone(), bytes));
+            }
         }
         // Technical maps sort last so the surfaces a user is looking for are
         // the first thing the wizard shows.
@@ -412,16 +465,67 @@ impl DownloadedArchive {
     }
 }
 
+fn read_bounded_model_file(path: &Path, maximum: usize) -> Result<Vec<u8>, FabImportError> {
+    let file = fs::File::open(path)?;
+    if file.metadata()?.len() > maximum as u64 {
+        return Err(sh3d_workshop::GltfError::Limit("input bytes").into());
+    }
+    let mut bytes = Vec::new();
+    file.take(maximum as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > maximum {
+        return Err(sh3d_workshop::GltfError::Limit("input bytes").into());
+    }
+    Ok(bytes)
+}
+
+/// Use the same compatibility checks for archive choices and direct imports.
+fn decode_downloaded_model(
+    bytes: &[u8],
+    files: sh3d_workshop::GltfExternalFiles<'_>,
+) -> Result<DecodedGltf, FabImportError> {
+    let decoded = decode_gltf_with_external_files(bytes, &GltfLimits::default(), files)?;
+    if decoded.diagnostics.dropped_images > 0 {
+        return Err(FabImportError::UnsupportedContent(
+            "missing or unsupported texture images",
+        ));
+    }
+    if decoded.diagnostics.skipped_non_triangle_primitives > 0
+        || decoded.diagnostics.skipped_positionless_primitives > 0
+    {
+        return Err(FabImportError::UnsupportedContent(
+            "unsupported model geometry",
+        ));
+    }
+    for texture in &decoded.asset.textures {
+        image::load_from_memory(&texture.bytes)?;
+    }
+    Ok(decoded)
+}
+
 /// Converts a decoded model and any spare archive images into the payload the
 /// furniture import wizard consumes.
 fn prepare_decoded(
-    decoded: sh3d_workshop::DecodedGltf,
+    mut decoded: sh3d_workshop::DecodedGltf,
     display_name: String,
     provenance: AssetProvenance,
     target: FurnitureImportTarget,
     user_category: String,
     spare_images: Vec<(String, Vec<u8>)>,
 ) -> Result<PreparedFabFurniture, FabImportError> {
+    let library_parts = decoded
+        .separate_groups()
+        .into_iter()
+        .map(|(name, part)| {
+            prepare_decoded(
+                part,
+                name,
+                provenance.clone(),
+                FurnitureImportTarget::Catalog,
+                user_category.clone(),
+                Vec::new(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut seen = BTreeSet::new();
     let mut catalog_textures = Vec::new();
     for binding in decoded
@@ -462,6 +566,13 @@ fn prepare_decoded(
         )?;
     }
 
+    // glTF coordinates are meters; the OBJ import wizard and Home Model use
+    // centimeters. Convert geometry too, so resetting orientation keeps scale.
+    for mesh in &mut decoded.asset.meshes {
+        for position in &mut mesh.positions {
+            *position *= 100.0;
+        }
+    }
     let bundle = write_bundle(
         &decoded.asset,
         &BundleOptions {
@@ -481,12 +592,16 @@ fn prepare_decoded(
     let mut controller = FurnitureImportController::new(target, user_category);
     controller.load_model(staging.path().join(&bundle.model_name))?;
     controller.name = display_name;
+    if let Some(creator) = provenance.source_metadata.get("creator") {
+        controller.creator.clone_from(creator);
+    }
     Ok(PreparedFabFurniture {
         furniture: controller,
         catalog_textures,
         pbr_texture_bindings: decoded.texture_bindings,
         visual_asset_content_digest,
         provenance,
+        library_parts,
     })
 }
 
@@ -580,6 +695,30 @@ struct UnpackedArchive {
 }
 
 impl UnpackedArchive {
+    fn decode_model(
+        &self,
+        archive_path: &str,
+    ) -> Result<(DecodedGltf, BTreeSet<String>), FabImportError> {
+        let bytes = self.read(archive_path)?;
+        let base = archive_path
+            .rsplit_once('/')
+            .map_or("", |(directory, _)| directory);
+        let referenced = RefCell::new(BTreeSet::new());
+        let decoded = decode_downloaded_model(&bytes, &|relative| {
+            let full = if base.is_empty() {
+                relative.to_owned()
+            } else {
+                format!("{base}/{relative}")
+            };
+            let resolved = self.find(&full)?;
+            referenced
+                .borrow_mut()
+                .insert(resolved.archive_path.clone());
+            self.read(&resolved.archive_path).ok()
+        })?;
+        Ok((decoded, referenced.into_inner()))
+    }
+
     /// Finds an entry by archive path, falling back to a case-insensitive match
     /// because exporters and archivers disagree about case more often than they
     /// disagree about spelling.
@@ -740,6 +879,12 @@ pub enum FabImportError {
         "{0:?} holds no GLB or glTF model; Unreal Engine only downloads can't be imported, so choose a listing that includes glTF"
     )]
     NoModelInArchive(PathBuf),
+    #[error(
+        "{path:?} has no usable static GLB or glTF model: {reason}. Download another GLB/GLTF version from Fab."
+    )]
+    NoUsableModelInArchive { path: PathBuf, reason: String },
+    #[error("the downloaded model contains {0}; choose a complete static GLB or glTF model")]
+    UnsupportedContent(&'static str),
     #[error("the downloaded archive has no model at position {0}")]
     NoSuchArchiveModel(usize),
     #[error("the downloaded archive is missing the file {0:?} its model refers to")]
@@ -793,6 +938,246 @@ mod tests {
         TriangleGlb::default()
             .with_texture(sh3d_workshop::testing::solid_png(4, 4, [190, 150, 110]))
             .build()
+    }
+
+    #[test]
+    fn imported_metallic_base_color_texture_remains_visible_in_the_wizard() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("textured-metal.glb");
+        fs::write(
+            &path,
+            TriangleGlb::default()
+                .with_material([1.0; 4], 1.0, 1.0)
+                .with_texture_coordinates()
+                .with_texture(sh3d_workshop::testing::solid_png(4, 4, [40, 200, 60]))
+                .build(),
+        )
+        .unwrap();
+        let prepared = FabFurnitureImportWorkflow::default()
+            .prepare_selected_asset(&path, FurnitureImportTarget::Catalog, "User")
+            .unwrap();
+        let preview = prepared.furniture.preview_image().unwrap();
+        let visible = preview
+            .pixels()
+            .filter(|pixel| pixel[3] == 255)
+            .collect::<Vec<_>>();
+        assert!(!visible.is_empty(), "the imported triangle must be visible");
+        assert!(
+            visible
+                .iter()
+                .any(|pixel| pixel[1] > 90 && u16::from(pixel[1]) > u16::from(pixel[0]) * 2),
+            "the green base-color texture must not become a black silhouette"
+        );
+    }
+
+    #[test]
+    fn downloaded_gltf_meters_become_home_centimeters() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("meter-scale.glb");
+        fs::write(
+            &path,
+            TriangleGlb::default().with_scale([2.0, 3.0, 1.0]).build(),
+        )
+        .unwrap();
+        let mut prepared = FabFurnitureImportWorkflow::default()
+            .prepare_selected_asset(&path, FurnitureImportTarget::Home, "User")
+            .unwrap();
+        assert!((prepared.furniture.width - 200.0).abs() < 0.01);
+        assert!((prepared.furniture.height - 300.0).abs() < 0.01);
+        prepared
+            .furniture
+            .rotate(crate::import_wizard::ModelRotationAction::Default, false);
+        assert!(
+            (prepared.furniture.width - 200.0).abs() < 0.01,
+            "resetting orientation must preserve units"
+        );
+        while prepared.furniture.go_next() {}
+        let result = prepared.furniture.finish("unit-test", 0).unwrap();
+        assert!((result.home_piece.unwrap().width - 200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn archive_choices_exclude_models_the_app_cannot_use() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive_path = directory.path().join("mixed-pack.zip");
+        let mut animated: serde_json::Value =
+            serde_json::from_str(&TriangleGlb::default().build_json_with_data_uri()).unwrap();
+        animated["animations"] = serde_json::json!([{}]);
+        write_archive(
+            &archive_path,
+            &[
+                ("chair.glb", textured_glb()),
+                ("broken.glb", b"not a model".to_vec()),
+                ("animated.gltf", serde_json::to_vec(&animated).unwrap()),
+                (
+                    "missing-buffer.gltf",
+                    TriangleGlb::default()
+                        .build_unpacked()
+                        .document
+                        .into_bytes(),
+                ),
+                ("unreal.uasset", b"unreal package".to_vec()),
+            ],
+        );
+
+        let archive = FabFurnitureImportWorkflow::default()
+            .open_downloaded_archive(&archive_path)
+            .unwrap();
+        assert_eq!(
+            archive
+                .models()
+                .iter()
+                .map(|model| model.archive_path.as_str())
+                .collect::<Vec<_>>(),
+            ["chair.glb"]
+        );
+        assert!(archive.is_unambiguous());
+        assert_eq!(archive.rejected_models().len(), 3);
+        assert!(
+            archive
+                .prepare(0, FurnitureImportTarget::Catalog, "User")
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn selected_gltf_loads_sibling_geometry_and_textures() {
+        let directory = tempfile::tempdir().unwrap();
+        let unpacked = TriangleGlb::default()
+            .with_texture(sh3d_workshop::testing::solid_png(4, 2, [120, 60, 30]))
+            .build_unpacked();
+        let path = directory.path().join("chair.gltf");
+        fs::write(&path, unpacked.document).unwrap();
+        for (name, bytes) in unpacked.files {
+            let destination = directory.path().join(name);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::write(destination, bytes).unwrap();
+        }
+        let prepared = FabFurnitureImportWorkflow::default()
+            .prepare_selected_asset(&path, FurnitureImportTarget::Catalog, "User")
+            .expect("the same glTF must import zipped or already extracted");
+        assert!(prepared.furniture.model_preview().is_some());
+        assert_eq!(prepared.catalog_textures.len(), 1);
+        assert_eq!(prepared.catalog_textures[0].pixel_size, (4, 2));
+    }
+
+    #[test]
+    fn archive_with_no_usable_model_explains_why() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive_path = directory.path().join("broken.zip");
+        write_archive(&archive_path, &[("chair.glb", b"not a model".to_vec())]);
+        let error = FabFurnitureImportWorkflow::default()
+            .open_downloaded_archive(&archive_path)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            FabImportError::NoUsableModelInArchive { .. }
+        ));
+        assert!(
+            error
+                .to_string()
+                .contains("no usable static GLB or glTF model")
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("Download another GLB/GLTF version")
+        );
+    }
+
+    #[test]
+    fn archive_choices_exclude_missing_or_corrupt_model_textures() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive_path = directory.path().join("textures.zip");
+        let unpacked = TriangleGlb::default()
+            .with_texture(sh3d_workshop::testing::solid_png(2, 2, [120, 60, 30]))
+            .build_unpacked();
+        let mut entries = vec![
+            ("good.glb", textured_glb()),
+            ("missing-texture.gltf", unpacked.document.into_bytes()),
+            (
+                "broken-texture.glb",
+                TriangleGlb::default()
+                    .with_texture(b"broken image".to_vec())
+                    .build(),
+            ),
+            ("unrelated.png", b"broken image".to_vec()),
+        ];
+        entries.extend(
+            unpacked
+                .files
+                .iter()
+                .filter(|(name, _)| name.ends_with(".bin"))
+                .map(|(name, bytes)| (name.as_str(), bytes.clone())),
+        );
+        write_archive(&archive_path, &entries);
+        let archive = FabFurnitureImportWorkflow::default()
+            .open_downloaded_archive(&archive_path)
+            .unwrap();
+        assert_eq!(archive.models().len(), 1);
+        assert_eq!(archive.models()[0].archive_path, "good.glb");
+        assert_eq!(archive.rejected_models().len(), 2);
+        let prepared = archive
+            .prepare(0, FurnitureImportTarget::Catalog, "User")
+            .unwrap();
+        assert_eq!(
+            prepared.catalog_textures.len(),
+            1,
+            "a corrupt spare image is never offered"
+        );
+    }
+
+    #[test]
+    fn selected_gltf_cannot_read_files_outside_its_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let model_directory = directory.path().join("model");
+        fs::create_dir(&model_directory).unwrap();
+        let unpacked = TriangleGlb::default().build_unpacked();
+        for (name, bytes) in &unpacked.files {
+            fs::write(directory.path().join(name), bytes).unwrap();
+        }
+        let buffer_name = sh3d_workshop::testing::EXTERNAL_BUFFER_NAME;
+        for uri in [
+            format!("../{buffer_name}"),
+            format!("%2e%2e/{buffer_name}"),
+            format!("file:///{}", directory.path().join(buffer_name).display()),
+            format!("https://example.test/{buffer_name}"),
+        ] {
+            let mut document: serde_json::Value = serde_json::from_str(&unpacked.document).unwrap();
+            document["buffers"][0]["uri"] = serde_json::json!(uri);
+            let path = model_directory.join("chair.gltf");
+            fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+            assert!(matches!(
+                FabFurnitureImportWorkflow::default().prepare_selected_asset(
+                    &path,
+                    FurnitureImportTarget::Catalog,
+                    "User"
+                ),
+                Err(FabImportError::Gltf(
+                    sh3d_workshop::GltfError::ExternalBuffer(0)
+                ))
+            ));
+        }
+    }
+
+    #[test]
+    fn selected_model_file_is_bounded_before_reading() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("huge.glb");
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(GltfLimits::default().max_input_bytes as u64 + 1)
+            .unwrap();
+        assert!(matches!(
+            FabFurnitureImportWorkflow::default().prepare_selected_asset(
+                &path,
+                FurnitureImportTarget::Catalog,
+                "User"
+            ),
+            Err(FabImportError::Gltf(sh3d_workshop::GltfError::Limit(
+                "input bytes"
+            )))
+        ));
     }
 
     #[test]
@@ -1023,15 +1408,10 @@ mod tests {
             ],
         );
 
-        let archive = FabFurnitureImportWorkflow::default()
-            .open_downloaded_archive(&archive_path)
-            .expect("the archive opens");
-
         assert!(matches!(
-            archive.prepare(0, FurnitureImportTarget::Catalog, "User"),
-            Err(FabImportError::Gltf(
-                sh3d_workshop::GltfError::ExternalBuffer(0)
-            ))
+            FabFurnitureImportWorkflow::default().open_downloaded_archive(&archive_path),
+            Err(FabImportError::NoUsableModelInArchive { reason, .. })
+                if reason.contains("buffer 0")
         ));
     }
 
@@ -1091,6 +1471,22 @@ mod tests {
             FabFurnitureImportWorkflow::default().open_downloaded_archive(&model_path),
             Err(FabImportError::UnsupportedType(rejected)) if rejected == model_path
         ));
+    }
+
+    #[test]
+    fn default_browser_search_offers_downloadable_neutral_models() {
+        FabFurnitureImportWorkflow::default()
+            .open_fab(|url| {
+                let query = url.split_once('?').unwrap().1;
+                let parameters = query.split('&').collect::<Vec<_>>();
+                assert!(parameters.contains(&"listing_types=3d-model"));
+                assert!(parameters.contains(&"asset_formats=glb"));
+                assert!(parameters.contains(&"asset_formats=gltf"));
+                assert!(parameters.contains(&"asset_formats=converted-files"));
+                assert!(!parameters.contains(&"asset_formats=unreal-engine"));
+                Ok::<_, ()>(())
+            })
+            .unwrap();
     }
 
     #[test]

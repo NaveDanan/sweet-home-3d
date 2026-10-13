@@ -55,6 +55,8 @@ fn synthetic_interactive_scene(columns: usize, rows: usize) -> RasterScene {
                     cull_face: RasterCullFace::None,
                 });
                 scene.material_bindings.push(RasterMaterialBinding {
+                    base_color_encoding: Default::default(),
+                    optical_surface: None,
                     triangle_key: key,
                     ambient_rgb: Vec3::splat(0.2),
                     specular_rgb: Vec3::ZERO,
@@ -66,7 +68,10 @@ fn synthetic_interactive_scene(columns: usize, rows: usize) -> RasterScene {
                     metallic_texture_index: None,
                     occlusion_texture_index: None,
                     emissive_texture_index: None,
+                    emissive_color_linear: None,
                     opacity_texture_index: None,
+                    height_texture_index: None,
+                    thin_translucent: false,
                 });
             }
         }

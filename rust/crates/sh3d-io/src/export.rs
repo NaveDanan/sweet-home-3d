@@ -1,4 +1,7 @@
-use crate::Sh3dError;
+use crate::{
+    DRAWING_SET_JAVA_PROPERTY, DRAWING_SET_UNREADABLE_PROPERTY, Sh3dError, TERRAIN_JAVA_PROPERTY,
+    TERRAIN_UNREADABLE_PROPERTY, decode_unreadable_element,
+};
 use sh3d_core::{
     AspectRatio, BackgroundImage, Baseboard, CURRENT_HOME_VERSION, Camera, CameraKind, CameraLens,
     Compass, ContentProperty, DimensionLine, DrawingMode, FurnitureKind, Home, HomeEnvironment,
@@ -22,7 +25,7 @@ pub(crate) fn write_home_xml_with_content_names(
     saved_content_names: Option<&HashMap<String, String>>,
 ) -> Result<Vec<u8>, Sh3dError> {
     let mut exporter = HomeXmlExporter::new(home, saved_content_names);
-    exporter.write_home(home);
+    exporter.write_home(home)?;
     Ok(exporter.writer.finish().into_bytes())
 }
 
@@ -270,7 +273,19 @@ impl<'a> HomeXmlExporter<'a> {
         }
     }
 
-    fn write_home(&mut self, home: &Home) {
+    fn write_home(&mut self, home: &Home) -> Result<(), Sh3dError> {
+        let terrain_json = home
+            .terrain
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| Sh3dError::Xml(format!("couldn't serialize terrain: {error}")))?;
+        let drawing_set_json = home
+            .drawing_set
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| Sh3dError::Xml(format!("couldn't serialize drawing set: {error}")))?;
         self.writer.start("home");
         self.writer
             .attribute("version", &CURRENT_HOME_VERSION.to_string());
@@ -306,6 +321,14 @@ impl<'a> HomeXmlExporter<'a> {
         let mut properties = home.properties.iter().collect::<Vec<_>>();
         properties.sort_by(|(left, _), (right, _)| java_string_cmp(left, right));
         for (name, value) in properties {
+            if matches!(
+                name.as_str(),
+                TERRAIN_UNREADABLE_PROPERTY | DRAWING_SET_UNREADABLE_PROPERTY
+            ) || home.terrain.is_some() && name == TERRAIN_JAVA_PROPERTY
+                || home.drawing_set.is_some() && name == DRAWING_SET_JAVA_PROPERTY
+            {
+                continue;
+            }
             self.write_property(name, value, false);
         }
         for property in &home.furniture_visible_property_names {
@@ -323,12 +346,53 @@ impl<'a> HomeXmlExporter<'a> {
         if let Some(site) = &home.site {
             self.writer.start("site");
             self.writer.attribute("id", site.id.as_str());
-            for (key, value) in [("x",site.x),("y",site.y),("width",site.width),("depth",site.depth),("angle",site.angle)] {
-                self.writer.float_attribute(key,value);
+            for (key, value) in [
+                ("x", site.x),
+                ("y", site.y),
+                ("width", site.width),
+                ("depth", site.depth),
+                ("angle", site.angle),
+            ] {
+                self.writer.float_attribute(key, value);
             }
-            self.writer.bool_default_attribute("visible",site.visible,true);
+            self.writer
+                .bool_default_attribute("visible", site.visible, true);
             self.write_properties(site);
             self.writer.end();
+        }
+        if let (Some(payload), Some(terrain)) = (terrain_json.as_deref(), home.terrain.as_ref()) {
+            self.writer.start("terrain");
+            self.writer.attribute("id", terrain.id.as_str());
+            self.writer
+                .u32_attribute("schemaVersion", terrain.schema_version);
+            self.writer.attribute("encoding", "json");
+            self.writer.text(payload);
+            self.writer.end();
+        } else if let Some(unreadable) = home.properties.get(TERRAIN_UNREADABLE_PROPERTY) {
+            self.write_unreadable_element(
+                "terrain",
+                unreadable,
+                "unreadable-terrain",
+                sh3d_core::terrain::TERRAIN_SCHEMA_VERSION,
+            );
+        }
+        if let (Some(payload), Some(drawing_set)) =
+            (drawing_set_json.as_deref(), home.drawing_set.as_ref())
+        {
+            self.writer.start("drawingSet");
+            self.writer.attribute("id", drawing_set.id.as_str());
+            self.writer
+                .u32_attribute("schemaVersion", drawing_set.schema_version);
+            self.writer.attribute("encoding", "json");
+            self.writer.text(payload);
+            self.writer.end();
+        } else if let Some(unreadable) = home.properties.get(DRAWING_SET_UNREADABLE_PROPERTY) {
+            self.write_unreadable_element(
+                "drawingSet",
+                unreadable,
+                "unreadable-drawing-set",
+                sh3d_core::drawing::DRAWING_SET_SCHEMA_VERSION,
+            );
         }
         self.write_compass(&home.compass);
         self.write_camera(&home.observer_camera, "observerCamera");
@@ -356,6 +420,31 @@ impl<'a> HomeXmlExporter<'a> {
         }
         for label in &home.labels {
             self.write_label(label);
+        }
+        self.writer.end();
+        Ok(())
+    }
+
+    fn write_unreadable_element(
+        &mut self,
+        element: &'static str,
+        unreadable: &str,
+        fallback_id: &str,
+        fallback_schema_version: u32,
+    ) {
+        self.writer.start(element);
+        if let Some(envelope) = decode_unreadable_element(unreadable) {
+            for (name, value) in envelope.attributes {
+                self.writer.attribute(&name, &value);
+            }
+            self.writer.text(&envelope.text);
+        } else {
+            // Plain text is the pre-envelope representation and remains readable.
+            self.writer.attribute("id", fallback_id);
+            self.writer
+                .u32_attribute("schemaVersion", fallback_schema_version);
+            self.writer.attribute("encoding", "json");
+            self.writer.text(unreadable);
         }
         self.writer.end();
     }

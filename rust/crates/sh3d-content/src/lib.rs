@@ -7,7 +7,8 @@ mod manifest;
 
 pub use content::{
     ContentError, ContentLocator, ContentReadLimits, ContentRef, ContentScope, ContentStream,
-    EmbeddedContent, EmbeddedContentEntry, SourceIdentity, file_url, jar_entry_url,
+    EmbeddedContent, EmbeddedContentCache, EmbeddedContentEntry, SourceIdentity, file_url,
+    jar_entry_url,
 };
 pub use context::{ContentLookup, HomeContentContext, LookupStatus};
 pub use digest::{DeduplicatedContent, Sha1Digest, content_equal, deduplicate};

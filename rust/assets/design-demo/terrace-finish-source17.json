@@ -1,0 +1,42 @@
+{
+  "id": "design-demo-front-terrace-gray-weathered-v17",
+  "name": "Raw weathered gray terrace timber candidate",
+  "category": "Wood",
+  "source": "Poly Haven",
+  "source_url": "https://polyhaven.com/a/wood_planks_grey",
+  "license": "CC0-1.0",
+  "dimensions_cm": [
+    150,
+    150.00001192092896
+  ],
+  "size_cm": [
+    150,
+    150.00001192092896
+  ],
+  "rotation_degrees": 90,
+  "offset_cm": [
+    353.9,
+    -1804.7
+  ],
+  "tint": [
+    1,
+    1,
+    1
+  ],
+  "glossiness": 0.5,
+  "relief": 1,
+  "mesh_depth_cm": 0,
+  "metallic": 0,
+  "normal_opengl": true,
+  "quality": "1k",
+  "maps": {
+    "base": "textures/wood_planks_grey-Diffuse.jpg",
+    "normal": "textures/wood_planks_grey-nor_gl.png",
+    "roughness": "textures/wood_planks_grey-Rough.png",
+    "ao": "textures/wood_planks_grey-AO.png"
+  },
+  "target_room_id": "design-demo-third-front-terrace",
+  "target_surface": "Floor",
+  "scalar_note": "Finish producer roughness=rawR+.5-glossiness. .5 therefore retains raw roughness before8bit runtime decode; tint1 retains vendor albedo.",
+  "physical_layout_note": "Five original board strips per150cm full tile imply~30cm pitch; no crop or recolor. Photographic pitch remains uncertain."
+}

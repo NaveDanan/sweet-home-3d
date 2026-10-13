@@ -9,9 +9,7 @@ use std::path::{Path, PathBuf};
 
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use sh3d_content::ContentRef;
-use sh3d_core::{
-    FurnitureKind, Home, HomeMaterial, HomePieceOfFurniture, ObjectId,
-};
+use sh3d_core::{FurnitureKind, Home, HomeMaterial, HomePieceOfFurniture, ObjectId};
 use sh3d_import::{
     ImportOptions, ImportedGeometry, ImportedModel, Material, ResourceMap,
     import_3ds_archive_bytes, import_3ds_bytes, import_dae_archive_bytes, import_dae_bytes,
@@ -28,7 +26,7 @@ const MINIMUM_MODEL_SIZE: f32 = 0.001;
 pub const FURNITURE_MODEL_COMPATIBILITY_GAPS: &[&str] = &[
     "LWS motion/keyframe hierarchies are flattened after Lw3dLoader's first-frame transforms",
     "LWS accepts classic FORM/LWOB only; LWO2, sequences, bones, scene lights/cameras/fog/backdrop, and procedural textures aren't represented",
-    "LWS surface luminosity and ObjDissolve have no emissive/per-instance-dissolve fields in the flat scene material schema",
+    "LWS surface luminosity and ObjDissolve aren't mapped to emission radiance or per-instance dissolve",
     "COLLADA is flattened after DAELoader transforms; named deformable node hierarchy edits aren't retained",
     "3DS keyframe hierarchies are flattened after Max3DSLoader's first-frame transforms",
     "HIDE_EDGE_COLOR_MATERIAL and non-default source polygon cull modes aren't represented yet",
@@ -92,6 +90,7 @@ pub trait ModelContentResolver {
 #[derive(Clone, Debug)]
 pub struct Sh3dArchiveModelResolver {
     archive: Option<PathBuf>,
+    embedded: std::sync::Arc<std::sync::Mutex<sh3d_content::EmbeddedContentCache>>,
 }
 
 impl Sh3dArchiveModelResolver {
@@ -99,6 +98,7 @@ impl Sh3dArchiveModelResolver {
     pub fn new(archive: impl Into<PathBuf>) -> Self {
         Self {
             archive: Some(archive.into()),
+            embedded: Default::default(),
         }
     }
 
@@ -106,7 +106,10 @@ impl Sh3dArchiveModelResolver {
     /// locators (absolute paths and URLs) can be resolved.
     #[must_use]
     pub fn external() -> Self {
-        Self { archive: None }
+        Self {
+            archive: None,
+            embedded: Default::default(),
+        }
     }
 
     #[must_use]
@@ -155,9 +158,11 @@ fn has_url_scheme(value: &str) -> bool {
 impl ModelContentResolver for Sh3dArchiveModelResolver {
     fn resolve_model(&self, locator: &str) -> Result<ResolvedModelContent, String> {
         let content = self.content_ref(locator)?;
-        let logical_size = content.size().map_err(|error| error.to_string())?;
-        let embedded = content
-            .embedded_content()
+        let (logical_size, embedded) = self
+            .embedded
+            .lock()
+            .map_err(|_| "model content cache lock poisoned".to_owned())?
+            .read(&content)
             .map_err(|error| error.to_string())?;
         let selected_suffix = embedded.selected_suffix.trim_start_matches('/');
         let source_name = if selected_suffix.is_empty() {
@@ -240,6 +245,7 @@ pub struct SceneModelMeshPart {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneModelMaterial {
+    pub optical_surface: Option<crate::OpticalSurface>,
     pub name: String,
     pub ambient: [f32; 3],
     pub diffuse: [f32; 3],
@@ -249,6 +255,9 @@ pub struct SceneModelMaterial {
     pub metallic: f32,
     pub opacity: f32,
     pub illumination_model: Option<i32>,
+    /// Optical transmission intent for clear panes and crystal. Generic
+    /// fractional alpha (cloth, water, or alpha maps) does not imply glass.
+    pub thin_translucent: bool,
     pub diffuse_texture: Option<String>,
     /// Index into [`SceneFurnitureModels::textures`]. `None` preserves the
     /// material-color fallback if a resource is absent or can't be decoded.
@@ -258,6 +267,8 @@ pub struct SceneModelMaterial {
     pub metallic_texture_index: Option<usize>,
     pub occlusion_texture_index: Option<usize>,
     pub emissive_texture_index: Option<usize>,
+    /// Unnormalized authored linear HDR radiance; None preserves map-only gain.
+    pub emissive_color_linear: Option<[f32; 3]>,
     pub opacity_texture_index: Option<usize>,
 }
 
@@ -355,23 +366,130 @@ pub struct SceneModelIssue {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneFurnitureModels {
-    pub assets: Vec<SceneModelAsset>,
+    pub finishes: Vec<crate::SceneFinishBinding>,
+    pub finish_texture_start: Option<usize>,
+    pub assets: std::sync::Arc<Vec<SceneModelAsset>>,
     pub instances: Vec<SceneFurnitureModelInstance>,
-    pub textures: Vec<SceneModelTexture>,
+    pub textures: std::sync::Arc<Vec<SceneModelTexture>>,
     pub texture_issues: Vec<SceneTextureIssue>,
     pub issues: Vec<SceneModelIssue>,
     /// Logical content sizes retained even while the last instance is deleted.
     pub asset_sizes: BTreeMap<String, u64>,
+    /// Source state used to skip unchanged instances during asset projection.
+    pub source_furniture: BTreeMap<ObjectId, HomePieceOfFurniture>,
+    pub source_levels: Vec<sh3d_core::Level>,
 }
 
 impl SceneFurnitureModels {
+    /// Generated UVs preserve a texture's physical size as a piece is resized.
+    /// Authored model UVs can reuse geometry and change only the object scale.
+    pub fn has_size_dependent_texture_coordinates(
+        &self,
+        instance: &SceneFurnitureModelInstance,
+    ) -> bool {
+        instance.texture_override_mapping.is_some()
+            || instance
+                .material_overrides
+                .iter()
+                .any(|material| material.texture_mapping.is_some())
+            || self.assets[instance.asset_index].parts.iter().any(|part| {
+                part.generated_texture_coordinates
+                    && self.assets[instance.asset_index]
+                        .materials
+                        .get(part.material_slot)
+                        .is_some_and(|material| material.diffuse_texture_index.is_some())
+            })
+    }
+
+    /// Updates placements and cached material parameters without decoding,
+    /// copying, or hashing Visual Assets. The caller checks that geometry,
+    /// texture references, and material visibility are unchanged.
+    pub fn with_cached_state(&self, home: &Home) -> Self {
+        let mut result = self.clone();
+        result
+            .issues
+            .retain(|issue| issue.source_id != "surroundings-models");
+        let authored = match crate::authored_surroundings::pieces(home) {
+            Ok(pieces) => pieces,
+            Err(message) => {
+                result.issues.push(authored_surroundings_issue(message));
+                Vec::new()
+            }
+        };
+        let filtered;
+        let home = if home.site.is_some() {
+            filtered = home.on_site_home();
+            &filtered
+        } else {
+            home
+        };
+        let pieces = furniture_leaves(&home.furniture)
+            .into_iter()
+            .chain(authored.iter())
+            .map(|piece| (&piece.id, piece))
+            .collect::<BTreeMap<_, _>>();
+        result
+            .instances
+            .retain(|instance| pieces.contains_key(&instance.source_id));
+        for instance in &mut result.instances {
+            let Some(piece) = pieces.get(&instance.source_id) else {
+                continue;
+            };
+            if self.source_furniture.get(&instance.source_id) == Some(*piece)
+                && self.source_levels == home.levels
+            {
+                continue;
+            }
+            let asset = &result.assets[instance.asset_index];
+            let normalized = NormalizedModel {
+                matrix: instance.normalization,
+            };
+            let next = placement(asset, normalized, home, piece);
+            if next != instance.placement {
+                instance.placement = next;
+                instance.model_to_world = next * instance.normalization;
+                instance.world_bounds = transformed_asset_bounds(asset, instance.model_to_world)
+                    .expect("a loaded model has bounds");
+                instance.piece_size_cm = Vec3::new(piece.width, piece.height, piece.depth);
+                instance.mirrored = piece.model_mirrored;
+                instance.cull_face = if piece.model_mirrored ^ instance.back_face_shown {
+                    ModelCullFace::Front
+                } else {
+                    ModelCullFace::Back
+                };
+            }
+            instance.color_override = piece.color;
+            instance.shininess_override = piece.shininess;
+            instance.material_overrides = piece
+                .materials
+                .iter()
+                .map(|material| {
+                    let texture_index = material.texture.as_ref().and_then(|texture| {
+                        result
+                            .textures
+                            .iter()
+                            .position(|candidate| candidate.source_name == texture.image.0)
+                    });
+                    material_override(material, texture_index, &mut result.texture_issues)
+                })
+                .collect();
+        }
+        result.source_furniture = pieces
+            .into_iter()
+            .map(|(id, piece)| (id.clone(), piece.clone()))
+            .collect();
+        result.source_levels = home.levels.clone();
+        result
+    }
+
     /// Stable hash over assets, instances, transforms and material slots.
     #[must_use]
     pub fn semantic_hash64(&self) -> u64 {
         let mut writer = ModelHash::default();
         writer.text("SH3D-FURNITURE-MODELS-v4");
+        writer.text(&format!("{:?}", self.finishes));
         writer.usize(self.assets.len());
-        for asset in &self.assets {
+        for asset in self.assets.iter() {
             writer.text(&asset.key);
             writer.text(&asset.locator);
             writer.u64(asset.import_hash);
@@ -400,6 +518,20 @@ impl SceneFurnitureModels {
                 writer.option_usize(material.occlusion_texture_index);
                 writer.option_usize(material.emissive_texture_index);
                 writer.option_usize(material.opacity_texture_index);
+                if material.thin_translucent {
+                    writer.text("thin_translucent");
+                }
+                if let Some(optical) = material.optical_surface {
+                    writer.text("authored-optical-surface");
+                    writer.byte(optical.mode as u8);
+                    writer.f32(optical.index_of_refraction);
+                }
+                if let Some(color) = material.emissive_color_linear {
+                    writer.text("authored-linear-emission");
+                    for value in color {
+                        writer.f32(value);
+                    }
+                }
             }
             writer.usize(asset.parts.len());
             for part in &asset.parts {
@@ -425,7 +557,7 @@ impl SceneFurnitureModels {
             }
         }
         writer.usize(self.textures.len());
-        for texture in &self.textures {
+        for texture in self.textures.iter() {
             writer.text(&texture.key);
             writer.text(&texture.source_name);
             writer.u64(texture.source_hash);
@@ -481,9 +613,17 @@ impl SceneFurnitureModels {
     }
 }
 
-/// Loads each non-group furniture model in depth-first home order. Assets are
-/// deduplicated by logical locator, while each piece retains its own exact Java
-/// normalization and placement matrices.
+fn authored_surroundings_issue(message: String) -> SceneModelIssue {
+    SceneModelIssue {
+        source_id: "surroundings-models".into(),
+        locator: sh3d_core::SURROUNDINGS_MODEL_INSTANCES_PROPERTY.into(),
+        kind: SceneModelIssueKind::Resolve,
+        message,
+    }
+}
+
+/// Loads non-group on-Site furniture, followed by authored Surroundings models.
+/// Assets are deduplicated by logical locator; placements use Java normalization.
 #[must_use]
 pub fn project_furniture_models(
     home: &Home,
@@ -505,23 +645,73 @@ pub fn project_furniture_models_reusing(
     previous: Option<&SceneFurnitureModels>,
 ) -> SceneFurnitureModels {
     let mut result = previous.cloned().unwrap_or_default();
+    if let Some(start) = result.finish_texture_start.take() {
+        std::sync::Arc::make_mut(&mut result.textures).truncate(start);
+    }
+    let previous_instances = result
+        .instances
+        .iter()
+        .cloned()
+        .map(|instance| (instance.source_id.clone(), instance))
+        .collect::<BTreeMap<_, _>>();
     let mut cache = BTreeMap::<String, Result<CachedAsset, CachedFailure>>::new();
     for (index, asset) in result.assets.iter().enumerate() {
         if !asset.key.contains(":transformed:") {
-            let logical_size = result.asset_sizes.get(&asset.locator).copied().unwrap_or_else(||
-                result.instances.iter().find(|instance| instance.locator == asset.locator)
-                    .map_or(0, |instance| instance.resolved_model_size));
-            cache.insert(asset.locator.clone(), Ok(CachedAsset { index, logical_size }));
+            let logical_size = result
+                .asset_sizes
+                .get(&asset.locator)
+                .copied()
+                .unwrap_or_else(|| {
+                    result
+                        .instances
+                        .iter()
+                        .find(|instance| instance.locator == asset.locator)
+                        .map_or(0, |instance| instance.resolved_model_size)
+                });
+            cache.insert(
+                asset.locator.clone(),
+                Ok(CachedAsset {
+                    index,
+                    logical_size,
+                }),
+            );
         }
     }
     result.instances.clear();
     result.issues.clear();
     let mut transformed_asset_cache = BTreeMap::<(usize, Vec<(String, [u32; 12])>), usize>::new();
-    let mut texture_cache: BTreeMap<String, Result<usize, String>> = result.textures.iter().enumerate()
-        .map(|(index, texture)| (texture.source_name.clone(), Ok(index))).collect();
+    let mut texture_cache: BTreeMap<String, Result<usize, String>> = result
+        .textures
+        .iter()
+        .enumerate()
+        .map(|(index, texture)| (texture.source_name.clone(), Ok(index)))
+        .collect();
+    let authored = match crate::authored_surroundings::pieces(home) {
+        Ok(pieces) => pieces,
+        Err(message) => {
+            result.issues.push(authored_surroundings_issue(message));
+            Vec::new()
+        }
+    };
     let filtered;
-    let home = if home.site.is_some() { filtered = home.on_site_home(); &filtered } else { home };
-    for piece in furniture_leaves(&home.furniture) {
+    let home = if home.site.is_some() {
+        filtered = home.on_site_home();
+        &filtered
+    } else {
+        home
+    };
+    let pieces: Vec<_> = furniture_leaves(&home.furniture)
+        .into_iter()
+        .chain(authored.iter())
+        .collect();
+    for piece in pieces.iter().copied() {
+        if result.source_furniture.get(&piece.id) == Some(piece)
+            && result.source_levels == home.levels
+            && let Some(instance) = previous_instances.get(&piece.id)
+        {
+            result.instances.push(instance.clone());
+            continue;
+        }
         let Some(model) = &piece.model else {
             continue;
         };
@@ -547,10 +737,12 @@ pub fn project_furniture_models_reusing(
             )
             .map(|asset| {
                 let index = result.assets.len();
-                result.asset_sizes.insert(locator.clone(), asset.logical_size);
-                result.textures.extend(asset.textures);
+                result
+                    .asset_sizes
+                    .insert(locator.clone(), asset.logical_size);
+                std::sync::Arc::make_mut(&mut result.textures).extend(asset.textures);
                 result.texture_issues.extend(asset.texture_issues);
-                result.assets.push(asset.asset);
+                std::sync::Arc::make_mut(&mut result.assets).push(asset.asset);
                 CachedAsset {
                     index,
                     logical_size: asset.logical_size,
@@ -581,13 +773,24 @@ pub fn project_furniture_models_reusing(
                     if let Some(index) = transformed_asset_cache.get(&key) {
                         *index
                     } else {
-                        let asset_key = format!("{}:transformed:{}", result.assets[cached_asset.index].key, asset_transform_key(piece));
-                        let index = if let Some(index) = result.assets.iter().position(|asset| asset.key == asset_key) {
+                        let asset_key = format!(
+                            "{}:transformed:{}",
+                            result.assets[cached_asset.index].key,
+                            asset_transform_key(piece)
+                        );
+                        let index = if let Some(index) = result
+                            .assets
+                            .iter()
+                            .position(|asset| asset.key == asset_key)
+                        {
                             index
                         } else {
                             let index = result.assets.len();
-                            let transformed = apply_model_transformations(&result.assets[cached_asset.index], piece);
-                            result.assets.push(transformed);
+                            let transformed = apply_model_transformations(
+                                &result.assets[cached_asset.index],
+                                piece,
+                            );
+                            std::sync::Arc::make_mut(&mut result.assets).push(transformed);
                             index
                         };
                         transformed_asset_cache.insert(key, index);
@@ -672,6 +875,46 @@ pub fn project_furniture_models_reusing(
             }),
         }
     }
+    result.source_furniture = pieces
+        .into_iter()
+        .map(|piece| (piece.id.clone(), piece.clone()))
+        .collect();
+    result.source_levels = home.levels.clone();
+    let mut finish_home = Home::default();
+    finish_home.furniture = home.furniture.clone();
+    let mut finishes = crate::SceneSurfaceTextures::default();
+    crate::finishes::project(
+        &finish_home,
+        resolver,
+        &crate::SurfaceTextureOptions {
+            decode: options.texture_decode.clone(),
+        },
+        &mut finishes,
+    );
+    result.finish_texture_start = Some(result.textures.len());
+    let textures = std::sync::Arc::make_mut(&mut result.textures);
+    for binding in &mut finishes.finishes {
+        for index in [
+            &mut binding.normal,
+            &mut binding.roughness,
+            &mut binding.metallic,
+            &mut binding.ao,
+        ] {
+            if let Some(i) = *index {
+                let texture = &finishes.textures[i];
+                *index = Some(
+                    if let Some(existing) = textures.iter().position(|t| t.key == texture.key) {
+                        existing
+                    } else {
+                        let next = textures.len();
+                        textures.push(texture.clone());
+                        next
+                    },
+                );
+            }
+        }
+    }
+    result.finishes = finishes.finishes;
     result
 }
 
@@ -944,6 +1187,13 @@ fn convert_material(
     let emissive_texture_index = resolve(material.emissive_map.as_ref());
     let opacity_texture_index = resolve(material.opacity_map.as_ref());
     SceneModelMaterial {
+        optical_surface: material
+            .optical_surface_mode
+            .zip(material.optical_density)
+            .map(|(mode, index_of_refraction)| crate::OpticalSurface {
+                mode,
+                index_of_refraction,
+            }),
         name: material.name.clone(),
         ambient: material.ambient,
         diffuse: material.diffuse,
@@ -953,6 +1203,16 @@ fn convert_material(
         metallic: material.metallic,
         opacity: material.opacity,
         illumination_model: material.illumination_model,
+        thin_translucent: material.optical_surface_mode.map_or_else(
+            || {
+                optical_transmission_intent(
+                    &material.name,
+                    material.opacity,
+                    material.illumination_model,
+                )
+            },
+            |mode| mode == crate::OpticalSurfaceMode::Thin,
+        ),
         diffuse_texture: material
             .diffuse_map
             .as_ref()
@@ -963,8 +1223,22 @@ fn convert_material(
         metallic_texture_index,
         occlusion_texture_index,
         emissive_texture_index,
+        emissive_color_linear: material.emissive_color_linear,
         opacity_texture_index,
     }
+}
+
+fn optical_transmission_intent(name: &str, opacity: f32, illumination_model: Option<i32>) -> bool {
+    if !(opacity > 0.0 && opacity < 0.999) {
+        return false;
+    }
+    // OBJ illumination models 4/6/7/9 explicitly request transparency/refraction.
+    // Legacy SH3D glass resources often use 1/3, so their optical names matter.
+    let lowercase = name.to_ascii_lowercase();
+    matches!(illumination_model, Some(4 | 6 | 7 | 9))
+        || ["glass", "crystal", "verre", "vitre"]
+            .iter()
+            .any(|token| lowercase.contains(token))
 }
 
 fn apply_model_transformations(
@@ -973,10 +1247,13 @@ fn apply_model_transformations(
 ) -> SceneModelAsset {
     let mut asset = source.clone();
     asset.key = format!("{}:transformed:{}", source.key, asset_transform_key(piece));
-    let hierarchy = crate::ModelJointHierarchy::new(source.parts.iter().map(|p| p.group_name.as_str()));
+    let hierarchy =
+        crate::ModelJointHierarchy::new(source.parts.iter().map(|p| p.group_name.as_str()));
     for part in &mut asset.parts {
         let transform = crate::model_joint_transform(
-            &hierarchy.chain(&part.group_name), &piece.transformations);
+            &hierarchy.chain(&part.group_name),
+            &piece.transformations,
+        );
         if transform == Mat4::IDENTITY {
             continue;
         }
@@ -1007,7 +1284,10 @@ fn asset_transform_key(piece: &HomePieceOfFurniture) -> String {
         .transformations
         .iter()
         .flat_map(|transformation| {
-            transformation.name.bytes().map(u32::from)
+            transformation
+                .name
+                .bytes()
+                .map(u32::from)
                 .chain(std::iter::once(u32::MAX))
                 .chain(transformation.matrix.into_iter().map(f32::to_bits))
         })
@@ -1048,7 +1328,7 @@ fn resolve_standalone_texture(
             })
             .map(|texture| {
                 let index = result.textures.len();
-                result.textures.push(texture);
+                std::sync::Arc::make_mut(&mut result.textures).push(texture);
                 index
             });
         cache.insert(locator.to_owned(), decoded.clone());

@@ -2,8 +2,30 @@
 //!
 //! Centimeters and radians are used exactly as in the Java model.
 
+pub mod drawing;
+pub mod sky;
+mod camera_projection;
+mod room_ceiling;
+mod furniture_plan;
+pub mod finishes;
 mod site;
-pub use site::{Site, SITE_ADVISORY_DISMISSED};
+mod surroundings_vegetation;
+mod surroundings_models;
+pub mod terrain;
+pub mod terrain_placement;
+pub use drawing::DrawingSet;
+pub use room_ceiling::ROOM_CEILING_HEIGHT_PROPERTY;
+pub use furniture_plan::FURNITURE_PLAN_VISIBLE_PROPERTY;
+pub use site::{SITE_ADVISORY_DISMISSED, Site};
+pub use surroundings_vegetation::{
+    BROADLEAF_TREE_SMALL_02_RESOURCE_KEY, SURROUNDINGS_VEGETATION_INSTANCES_PROPERTY,
+    SurroundingsVegetationInstance, validate_surroundings_vegetation_instances,
+};
+pub use surroundings_models::{
+    SURROUNDINGS_MODEL_INSTANCES_PROPERTY, SurroundingsModelInstance,
+    validate_surroundings_model_instances,
+};
+pub use terrain::Terrain;
 
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -1252,8 +1274,9 @@ impl Default for HomeEnvironment {
     }
 }
 
-/// Shipped Surroundings selection, persisted through the existing environment
-/// properties so older home readers can safely ignore it.
+/// Surroundings selection, persisted through environment properties so older
+/// home readers can safely ignore it. Authored scenery keeps placed resources
+/// without adding the renderer's procedural backdrop.
 pub const SURROUNDINGS_PRESET_PROPERTY: &str = "sh3d.surroundings.preset";
 pub const SURROUNDINGS_AREA_PROPERTY: &str = "sh3d.surroundings.clear-area-cm";
 
@@ -1261,6 +1284,7 @@ impl HomeEnvironment {
     pub fn surroundings_preset(&self) -> &str {
         match self.properties.get(SURROUNDINGS_PRESET_PROPERTY) {
             Some(PropertyValue::String(value)) if value == "subron" => "subron",
+            Some(PropertyValue::String(value)) if value == "authored" => "authored",
             _ => "default",
         }
     }
@@ -1318,12 +1342,18 @@ impl_home_object!(
     Label,
     HomeEnvironment,
     Site,
+    Terrain,
 );
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Home {
     #[serde(default)]
     pub site: Option<Site>,
+    /// Authored terrain; suspended rather than removed while there is no Site.
+    #[serde(default)]
+    pub terrain: Option<Terrain>,
+    #[serde(default)]
+    pub drawing_set: Option<DrawingSet>,
     pub version: u64,
     pub name: Option<String>,
     pub wall_height: f32,
@@ -1374,6 +1404,8 @@ impl Home {
     pub fn new(wall_height: f32) -> Self {
         Self {
             site: None,
+            terrain: None,
+            drawing_set: None,
             version: CURRENT_HOME_VERSION,
             name: None,
             wall_height,

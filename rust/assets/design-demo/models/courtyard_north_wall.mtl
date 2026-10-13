@@ -1,0 +1,8 @@
+newmtl courtyard_matte_dark
+Kd .020288563 .020288563 .020288563
+Ks .5 .5 .5
+Ke 0 0 0
+d 1
+illum 2
+Pr .82
+Pm 0

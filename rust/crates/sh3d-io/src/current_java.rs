@@ -3,10 +3,13 @@
 //! This is intentionally separate from the legacy reader and builds the
 //! identity-preserving binary `Home` graph used in dual-entry archives.
 
-use crate::Sh3dError;
 use crate::java_serialization::{
     JavaAnnotation, JavaClassData, JavaClassDesc, JavaFieldDesc, JavaNode, JavaStream,
     JavaStreamLimits, JavaValue, SC_ENUM, SC_SERIALIZABLE, SC_WRITE_METHOD, encode_java_stream,
+};
+use crate::{
+    DRAWING_SET_JAVA_PROPERTY, DRAWING_SET_UNREADABLE_PROPERTY, Sh3dError, TERRAIN_JAVA_PROPERTY,
+    TERRAIN_UNREADABLE_PROPERTY,
 };
 use sh3d_core::{
     AspectRatio, BackgroundImage, Baseboard, CURRENT_HOME_VERSION, Camera, CameraKind, CameraLens,
@@ -173,7 +176,7 @@ impl<'a> HomeJavaProjector<'a> {
                 .iter()
                 .map(String::as_str),
         )?;
-        let properties = self.push_home_properties(&home.properties)?;
+        let properties = self.push_home_properties(home)?;
         let visual_properties = self.push_hash_map(Vec::new(), false)?;
         let name = self.string(home.name.as_deref());
         let furniture_sorted_property_name =
@@ -1708,10 +1711,34 @@ impl<'a> HomeJavaProjector<'a> {
         Ok(JavaValue::Handle(handle))
     }
 
-    fn push_home_properties(
-        &mut self,
-        properties: &BTreeMap<String, String>,
-    ) -> Result<usize, Sh3dError> {
+    fn push_home_properties(&mut self, home: &Home) -> Result<usize, Sh3dError> {
+        let mut properties = home.properties.clone();
+        let unreadable_terrain = properties.remove(TERRAIN_UNREADABLE_PROPERTY);
+        let unreadable_drawing_set = properties.remove(DRAWING_SET_UNREADABLE_PROPERTY);
+        if let Some(terrain) = &home.terrain {
+            properties.insert(
+                TERRAIN_JAVA_PROPERTY.to_owned(),
+                serde_json::to_string(terrain).map_err(|error| {
+                    Sh3dError::JavaSerialization(format!(
+                        "couldn't serialize terrain compatibility property: {error}"
+                    ))
+                })?,
+            );
+        } else if let Some(payload) = unreadable_terrain {
+            properties.insert(TERRAIN_JAVA_PROPERTY.to_owned(), payload);
+        }
+        if let Some(drawing_set) = &home.drawing_set {
+            properties.insert(
+                DRAWING_SET_JAVA_PROPERTY.to_owned(),
+                serde_json::to_string(drawing_set).map_err(|error| {
+                    Sh3dError::JavaSerialization(format!(
+                        "couldn't serialize drawing-set compatibility property: {error}"
+                    ))
+                })?,
+            );
+        } else if let Some(payload) = unreadable_drawing_set {
+            properties.insert(DRAWING_SET_JAVA_PROPERTY.to_owned(), payload);
+        }
         let entries = properties
             .iter()
             .map(|(name, value)| (name.clone(), self.string(Some(value))))

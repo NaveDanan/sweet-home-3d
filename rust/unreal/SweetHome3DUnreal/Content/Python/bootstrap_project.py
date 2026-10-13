@@ -1,6 +1,8 @@
 import unreal
+import importlib.util
 import math
 import os
+from pathlib import Path
 
 
 def ensure_directory(path):
@@ -14,7 +16,17 @@ def create_material_variant(
     two_sided,
     default_color=(0.72, 0.72, 0.72, 1.0),
     default_roughness=0.65,
+    thin_translucent=False,
+    ray_translucent_shadow=False,
+    optical_surface=None,
+    physical_normal_trial=False,
 ):
+    if optical_surface not in (None, "thin", "solid"):
+        raise ValueError("Unknown authored optical surface")
+    if optical_surface is not None:
+        if blend_mode != unreal.BlendMode.BLEND_TRANSLUCENT or ray_translucent_shadow:
+            raise ValueError("Authored optics requires independent translucent camera transport")
+        thin_translucent = optical_surface == "thin"
     material_path = f"/Game/Materials/{name}"
     ensure_directory("/Game/Materials")
     existing = unreal.EditorAssetLibrary.does_asset_exist(material_path)
@@ -29,11 +41,29 @@ def create_material_variant(
         )
     material.set_editor_property("two_sided", two_sided)
     material.set_editor_property("blend_mode", blend_mode)
+    material.set_editor_property(
+        "shading_model",
+        unreal.MaterialShadingModel.MSM_THIN_TRANSLUCENT
+        if thin_translucent
+        else unreal.MaterialShadingModel.MSM_DEFAULT_LIT,
+    )
+    if thin_translucent and blend_mode != unreal.BlendMode.BLEND_TRANSLUCENT:
+        raise ValueError("Optical transmission requires a translucent material")
+    if ray_translucent_shadow and (
+        thin_translucent or blend_mode != unreal.BlendMode.BLEND_TRANSLUCENT
+    ):
+        raise ValueError("RT transmission-shadow control requires non-thin translucency")
     if name in ("M_SH3D_Canopy", "M_SH3D_Rock", "M_SH3D_Bark"):
         # These meshes are spawned as HISM components only at runtime. The
         # editor cannot discover their usage while cooking an empty viewer map.
         unreal.MaterialEditingLibrary.set_base_material_usage(
             material, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES
+        )
+    if name in ("M_SH3D_Terrain", "M_SH3D_Rock", "M_SH3D_Canopy"):
+        # Runtime-created components cannot auto-enable material usage in -game.
+        # Save the Nanite permutation before importing or assigning these meshes.
+        unreal.MaterialEditingLibrary.set_base_material_usage(
+            material, unreal.MaterialUsage.MATUSAGE_NANITE
         )
     if blend_mode == unreal.BlendMode.BLEND_MASKED:
         material.set_editor_property("opacity_mask_clip_value", 0.33)
@@ -46,7 +76,11 @@ def create_material_variant(
             "translucency_lighting_mode",
             unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING,
         )
-        material.set_editor_property("cast_ray_traced_shadows", False)
+        material.set_editor_property("cast_ray_traced_shadows", ray_translucent_shadow)
+        if optical_surface == "solid":
+            material.set_editor_property(
+                "refraction_method", unreal.RefractionMode.RM_INDEX_OF_REFRACTION
+            )
     else:
         material.set_editor_property("cast_ray_traced_shadows", True)
 
@@ -95,6 +129,37 @@ def create_material_variant(
         node.set_editor_property("default_value", default)
         return node
 
+    # Every surface sampler reads through this UV node so a height map can
+    # shift the lookup per pixel (parallax). HeightScale * UseHeightTexture is
+    # zero without a height map, which makes the node an identity.
+    parallax_samplers = [texture]
+    height_texture = unreal.MaterialEditingLibrary.create_material_expression(
+        material, unreal.MaterialExpressionTextureSampleParameter2D, -1200, 1600
+    )
+    height_texture.set_editor_property("parameter_name", "HeightTexture")
+    height_texture.set_editor_property("texture", default_texture)
+    use_height = scalar_parameter("UseHeightTexture", -1200, 1720, 0.0)
+    height_scale = scalar_parameter("HeightScale", -1200, 1800, 0.03)
+    height_ratio = unreal.MaterialEditingLibrary.create_material_expression(
+        material, unreal.MaterialExpressionMultiply, -980, 1740
+    )
+    unreal.MaterialEditingLibrary.connect_material_expressions(
+        use_height, "", height_ratio, "A"
+    )
+    unreal.MaterialEditingLibrary.connect_material_expressions(
+        height_scale, "", height_ratio, "B"
+    )
+    parallax_uv = unreal.MaterialEditingLibrary.create_material_expression(
+        material, unreal.MaterialExpressionBumpOffset, -980, 1600
+    )
+    parallax_uv.set_editor_property("reference_plane", 0.5)
+    unreal.MaterialEditingLibrary.connect_material_expressions(
+        height_texture, "R", parallax_uv, "Height"
+    )
+    unreal.MaterialEditingLibrary.connect_material_expressions(
+        height_ratio, "", parallax_uv, "HeightRatioInput"
+    )
+
     def texture_parameter(parameter_name, x, y, default, sampler_type=None):
         node = unreal.MaterialEditingLibrary.create_material_expression(
             material, unreal.MaterialExpressionTextureSampleParameter2D, x, y
@@ -103,6 +168,7 @@ def create_material_variant(
         node.set_editor_property("texture", default)
         if sampler_type is not None:
             node.set_editor_property("sampler_type", sampler_type)
+        parallax_samplers.append(node)
         return node
 
     def switched_texture(parameter_name, fallback, output_name, x, y, sampled=None):
@@ -124,6 +190,30 @@ def create_material_variant(
 
     roughness = scalar_parameter("Roughness", -760, 210, default_roughness)
     specular = scalar_parameter("Specular", -300, 460, 0.5)
+    if optical_surface is not None:
+        ior = scalar_parameter("IndexOfRefraction", -1100, 2070, 1.5)
+        # Legacy specular controls remain unchanged. Explicit dielectric intent
+        # derives F0 from Ni; Engine's legacy Specular input may clamp high IOR.
+        dielectric_specular = unreal.MaterialEditingLibrary.create_material_expression(
+            material, unreal.MaterialExpressionCustom, -800, 2070
+        )
+        dielectric_specular.set_editor_property(
+            "code", "float f=(IOR-1.0)/(IOR+1.0); return f*f/0.08;"
+        )
+        dielectric_specular.set_editor_property(
+            "output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1
+        )
+        ior_input = unreal.CustomInput()
+        ior_input.set_editor_property("input_name", "IOR")
+        dielectric_specular.set_editor_property("inputs", [ior_input])
+        unreal.MaterialEditingLibrary.connect_material_expressions(
+            ior, "", dielectric_specular, "IOR"
+        )
+        specular = dielectric_specular
+        if optical_surface == "solid":
+            unreal.MaterialEditingLibrary.connect_material_property(
+                ior, "", unreal.MaterialProperty.MP_REFRACTION
+            )
     metallic = scalar_parameter("Metallic", -760, 520, 0.0)
     packed = scalar_parameter("MetallicRoughnessPacked", -430, 650, 0.0)
 
@@ -224,9 +314,40 @@ def create_material_variant(
     unreal.MaterialEditingLibrary.connect_material_expressions(
         use_normal, "", normal_blend, "Alpha"
     )
-    unreal.MaterialEditingLibrary.connect_material_property(
-        normal_blend, "", unreal.MaterialProperty.MP_NORMAL
+    normal_output = normal_blend
+    if physical_normal_trial:
+        material.set_editor_property("used_with_instanced_static_meshes", True)
+        adapter = unreal.MaterialEditingLibrary.create_material_expression(
+            material, unreal.MaterialExpressionCustom, 400, 950
+        )
+        adapter.set_editor_property("code", Path(__file__).with_name("physical_normal_adapter.hlsl").read_text(encoding="utf-8"))
+        adapter.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+        inputs = []
+        for name in ("MapNormal", "RowX", "RowY", "RowZ"):
+            pin = unreal.CustomInput()
+            pin.set_editor_property("input_name", name)
+            inputs.append(pin)
+        adapter.set_editor_property("inputs", inputs)
+        if not unreal.MaterialEditingLibrary.connect_material_expressions(normal_blend, "", adapter, "MapNormal"):
+            raise RuntimeError("Unable to connect the sampled tangent-space normal")
+        for axis, name in enumerate(("RowX", "RowY", "RowZ")):
+            basis = unreal.MaterialEditingLibrary.create_material_expression(material, unreal.MaterialExpressionConstant3Vector, -1100, 2300+axis*180)
+            value = [0.0, 0.0, 0.0, 0.0]
+            value[axis] = 1.0
+            basis.set_editor_property("constant", unreal.LinearColor(*value))
+            transform = unreal.MaterialEditingLibrary.create_material_expression(material, unreal.MaterialExpressionTransform, -800, 2300+axis*180)
+            transform.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_INSTANCE)
+            transform.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+            if not unreal.MaterialEditingLibrary.connect_material_expressions(basis, "", transform, ""):
+                raise RuntimeError("Unable to connect full-scale Instance->World basis")
+            if not unreal.MaterialEditingLibrary.connect_material_expressions(transform, "", adapter, name):
+                raise RuntimeError("Unable to connect physical-normal basis row")
+        normal_output = adapter
+    normal_connected = unreal.MaterialEditingLibrary.connect_material_property(
+        normal_output, "", unreal.MaterialProperty.MP_NORMAL
     )
+    if physical_normal_trial and not normal_connected:
+        raise RuntimeError("Unable to connect physical-normal output")
 
     occlusion = scalar_parameter("AmbientOcclusion", -760, 1180, 1.0)
     occlusion_blend, _ = switched_texture(
@@ -243,8 +364,29 @@ def create_material_variant(
     emissive.set_editor_property(
         "default_value", unreal.LinearColor(0.0, 0.0, 0.0, 1.0)
     )
-    emissive_blend, _ = switched_texture(
+    emissive_blend, emissive_texture = switched_texture(
         "EmissiveTexture", emissive, "RGB", -430, 1390
+    )
+    # Ke is authored linear radiance, including values above one. A texture
+    # modulates that radiance; it must not replace the authored brightness.
+    emissive_multiplier = unreal.MaterialEditingLibrary.create_material_expression(
+        material, unreal.MaterialExpressionVectorParameter, -760, 1540
+    )
+    emissive_multiplier.set_editor_property("parameter_name", "EmissiveTextureMultiplier")
+    emissive_multiplier.set_editor_property(
+        "default_value", unreal.LinearColor(1.0, 1.0, 1.0, 1.0)
+    )
+    emissive_sample = unreal.MaterialEditingLibrary.create_material_expression(
+        material, unreal.MaterialExpressionMultiply, -100, 1510
+    )
+    unreal.MaterialEditingLibrary.connect_material_expressions(
+        emissive_texture, "RGB", emissive_sample, "A"
+    )
+    unreal.MaterialEditingLibrary.connect_material_expressions(
+        emissive_multiplier, "RGB", emissive_sample, "B"
+    )
+    unreal.MaterialEditingLibrary.connect_material_expressions(
+        emissive_sample, "", emissive_blend, "B"
     )
     unreal.MaterialEditingLibrary.connect_material_property(
         emissive_blend, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR
@@ -302,13 +444,105 @@ def create_material_variant(
         unreal.MaterialEditingLibrary.connect_material_expressions(
             opacity_map, "", final_alpha, "B"
         )
-        unreal.MaterialEditingLibrary.connect_material_property(
-            final_alpha, "", alpha_property
+        if thin_translucent:
+            # Optical glass absorbs/tints light passing through it. Default Lit
+            # instead adds lit diffuse paint over the background, making clear
+            # white legacy window materials look like a cloudy sheet.
+            optical_output = unreal.MaterialEditingLibrary.create_material_expression(
+                material, unreal.MaterialExpressionThinTranslucentMaterialOutput, 760, 600
+            )
+            transmittance = unreal.MaterialEditingLibrary.create_material_expression(
+                material, unreal.MaterialExpressionLinearInterpolate, 430, 530
+            )
+            unreal.MaterialEditingLibrary.connect_material_expressions(
+                alpha_fallback, "", transmittance, "A"
+            )
+            unreal.MaterialEditingLibrary.connect_material_expressions(
+                blend, "", transmittance, "B"
+            )
+            unreal.MaterialEditingLibrary.connect_material_expressions(
+                opacity, "", transmittance, "Alpha"
+            )
+            unreal.MaterialEditingLibrary.connect_material_expressions(
+                transmittance, "", optical_output, "TransmittanceColor"
+            )
+            # Texture cutouts control coverage of both reflection and tint.
+            # The scalar opacity controls absorption, not diffuse paint.
+            coverage = unreal.MaterialEditingLibrary.create_material_expression(
+                material, unreal.MaterialExpressionMultiply, 430, 720
+            )
+            unreal.MaterialEditingLibrary.connect_material_expressions(
+                texture_alpha, "", coverage, "A"
+            )
+            unreal.MaterialEditingLibrary.connect_material_expressions(
+                opacity_map, "", coverage, "B"
+            )
+            unreal.MaterialEditingLibrary.connect_material_expressions(
+                coverage, "", optical_output, "SurfaceCoverage"
+            )
+            coating = unreal.MaterialEditingLibrary.create_material_expression(
+                material, unreal.MaterialExpressionConstant, 760, 820
+            )
+            coating.set_editor_property("r", 0.0)
+            unreal.MaterialEditingLibrary.connect_material_property(
+                coating, "", unreal.MaterialProperty.MP_OPACITY
+            )
+        else:
+            unreal.MaterialEditingLibrary.connect_material_property(
+                final_alpha, "", alpha_property
+            )
+
+    for sampler in parallax_samplers:
+        unreal.MaterialEditingLibrary.connect_material_expressions(
+            parallax_uv, "", sampler, "UVs"
         )
 
     unreal.MaterialEditingLibrary.recompile_material(material)
     unreal.EditorAssetLibrary.save_loaded_asset(material)
     return material
+
+
+def create_transmission_shadow_materials():
+    """Create only the opt-in RT control parents; leave default parents intact."""
+    return [
+        create_material_variant(
+            "M_SH3D_TransmissionShadowTranslucent",
+            unreal.BlendMode.BLEND_TRANSLUCENT,
+            False,
+            ray_translucent_shadow=True,
+        ),
+        create_material_variant(
+            "M_SH3D_TransmissionShadowTranslucentTwoSided",
+            unreal.BlendMode.BLEND_TRANSLUCENT,
+            True,
+            ray_translucent_shadow=True,
+        ),
+    ]
+
+
+def create_authored_optics_materials():
+    """Create only explicit thin/solid IOR parents; keep legacy parents intact."""
+    result = []
+    for mode in ("thin", "solid"):
+        for two_sided in (False, True):
+            name = "M_SH3D_Optical" + mode.capitalize() + "Translucent"
+            if two_sided:
+                name += "TwoSided"
+            result.append(create_material_variant(
+                name, unreal.BlendMode.BLEND_TRANSLUCENT, two_sided,
+                optical_surface=mode,
+            ))
+    return result
+
+
+def create_physical_normal_trial_materials():
+    """Only two opt-in prototypes; existing parents are never selected here."""
+    return [
+        create_material_variant("M_SH3D_PhysicalNormalOpticalSolidTranslucent",
+            unreal.BlendMode.BLEND_TRANSLUCENT, False, optical_surface="solid", physical_normal_trial=True),
+        create_material_variant("M_SH3D_PhysicalNormalOpaque",
+            unreal.BlendMode.BLEND_OPAQUE, False, physical_normal_trial=True),
+    ]
 
 
 def create_materials():
@@ -332,6 +566,18 @@ def create_materials():
             "M_SH3D_TranslucentTwoSided",
             unreal.BlendMode.BLEND_TRANSLUCENT,
             True,
+        ),
+        create_material_variant(
+            "M_SH3D_ThinTranslucent",
+            unreal.BlendMode.BLEND_TRANSLUCENT,
+            False,
+            thin_translucent=True,
+        ),
+        create_material_variant(
+            "M_SH3D_ThinTranslucentTwoSided",
+            unreal.BlendMode.BLEND_TRANSLUCENT,
+            True,
+            thin_translucent=True,
         ),
         create_material_variant(
             "M_SH3D_Terrain",
@@ -522,9 +768,28 @@ def create_map():
         raise RuntimeError(f"Unable to save {map_path}")
 
 
+def create_reference_vegetation():
+    # Keep the authored asset importer separate from the runtime renderer and
+    # shared material variants. Packaging reconstructs the same cooked tree.
+    importer_path = Path(__file__).resolve().parents[4] / "assets" / "design-demo" / "import_vegetation_unreal.py"
+    if not importer_path.is_file():
+        raise RuntimeError(f"Reference vegetation importer is missing: {importer_path}")
+    specification = importlib.util.spec_from_file_location("sh3d_reference_vegetation_import",importer_path)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module.create_reference_vegetation()
+
+
 def main():
+    sky_spec = importlib.util.spec_from_file_location("sh3d_sky_material", Path(__file__).with_name("sky_material.py"))
+    sky_module = importlib.util.module_from_spec(sky_spec)
+    sky_spec.loader.exec_module(sky_module)
+    sky_module.create_cloud_material()
     create_materials()
+    create_transmission_shadow_materials()
+    create_authored_optics_materials()
     create_nanite_environment()
+    create_reference_vegetation()
     create_map()
     unreal.log("Sweet Home 3D Unreal bootstrap complete")
 

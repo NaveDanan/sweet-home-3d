@@ -18,8 +18,14 @@ const EDITING_IN_3D_VIEW_ENABLED: &str = "editingIn3DViewEnabled";
 fn import_creation_preferences(rust: &mut PortablePreferences, java: &PortablePreferences) -> bool {
     let mut changed = false;
     for key in ["newHomeWallHeight", "newFloorThickness", "defaultFontName"] {
-        if rust.get(key).is_none() && let Some(value) = java.get(key) {
-            if key != "defaultFontName" && !value.parse::<f32>().is_ok_and(|value| value.is_finite() && value > 0.0) {
+        if rust.get(key).is_none()
+            && let Some(value) = java.get(key)
+        {
+            if key != "defaultFontName"
+                && !value
+                    .parse::<f32>()
+                    .is_ok_and(|value| value.is_finite() && value > 0.0)
+            {
                 continue;
             }
             rust.insert(key, value);
@@ -38,12 +44,28 @@ fn latest_java_creation_preferences() -> Option<PortablePreferences> {
     if let Some(local) = std::env::var_os("LOCALAPPDATA")
         && let Ok(packages) = std::fs::read_dir(PathBuf::from(local).join("Packages"))
     {
-        for package in packages.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("eTeks.SweetHome3D_")) {
-            candidates.push(package.path().join("LocalCache/Roaming/eTeks/Sweet Home 3D/preferences.xml"));
+        for package in packages.flatten().filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("eTeks.SweetHome3D_")
+        }) {
+            candidates.push(
+                package
+                    .path()
+                    .join("LocalCache/Roaming/eTeks/Sweet Home 3D/preferences.xml"),
+            );
         }
     }
-    candidates.sort_by_key(|path| std::fs::metadata(path).and_then(|metadata| metadata.modified()).ok());
-    candidates.into_iter().rev().find_map(|path| PortablePreferences::read(path).ok())
+    candidates.sort_by_key(|path| {
+        std::fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+    });
+    candidates
+        .into_iter()
+        .rev()
+        .find_map(|path| PortablePreferences::read(path).ok())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +80,14 @@ pub struct ShellStrings {
     pub preferences_title: String,
     pub language_label: String,
     pub unit_label: String,
+    pub currency_label: String,
+    pub no_currency: String,
+    pub value_added_tax_enabled: String,
+    pub furniture_catalog_view_label: String,
+    pub category_folders: String,
+    pub searchable_list: String,
+    pub navigation_panel_label: String,
+    pub navigation_panel_visible: String,
     pub magnetism_label: String,
     pub magnetism_enabled: String,
     pub rulers_label: String,
@@ -66,6 +96,26 @@ pub struct ShellStrings {
     pub grid_visible: String,
     pub editing_in_3d_view_label: String,
     pub editing_in_3d_view_enabled: String,
+    pub aerial_view_centered_on_selection_label: String,
+    pub aerial_view_centered_on_selection_enabled: String,
+    pub observer_camera_selected_at_change_label: String,
+    pub observer_camera_selected_at_change_enabled: String,
+    pub default_font_name_label: String,
+    pub system_default_font_name: String,
+    pub furniture_icon_label: String,
+    pub catalog_icons: String,
+    pub top_view: String,
+    pub icon_size_label: String,
+    pub room_rendering_label: String,
+    pub monochrome: String,
+    pub floor_color_or_texture: String,
+    pub new_wall_pattern_label: String,
+    pub new_wall_thickness_label: String,
+    pub new_wall_height_label: String,
+    pub new_floor_thickness_label: String,
+    pub auto_save_delay_for_recovery: String,
+    pub auto_save_delay_for_recovery_unit: String,
+    pub reset_displayed_action_tips: String,
     pub ok: String,
     pub cancel: String,
     pub new_example_title: String,
@@ -128,9 +178,10 @@ impl ShellStrings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PreferencesDialogState {
     pub draft: SweetHomePreferenceState,
+    pub recovery_minutes: u32,
     pub error: Option<String>,
 }
 
@@ -154,6 +205,7 @@ pub struct ActionShell {
     paths: Option<FileUserPreferencesPaths>,
     preferences: PortablePreferences,
     state: SweetHomePreferenceState,
+    defaults: PreferenceDefaults,
     strings: ShellStrings,
     examples: Vec<HomeExample>,
     supported_languages: Vec<String>,
@@ -172,12 +224,16 @@ impl ActionShell {
         // Rust keeps its own preferences. Seed previously unsupported creation
         // settings from the user's latest Java installation once, retaining
         // every explicit Rust setting and never writing to Java's preferences.
-        if let Some(java) = latest_java_creation_preferences()
-            && import_creation_preferences(&mut shell.preferences, &java)
-            && let Some(paths) = &shell.paths
-        {
-            shell.preferences.write_folder_atomic(&paths.preferences_folder)
-                .map_err(|error| ActionShellError::Write(error.to_string()))?;
+        if let Some(java) = latest_java_creation_preferences() {
+            let mut preferences = shell.preferences.clone();
+            if import_creation_preferences(&mut preferences, &java) {
+                if let Some(paths) = &shell.paths {
+                    preferences
+                        .write_folder_atomic(&paths.preferences_folder)
+                        .map_err(|error| ActionShellError::Write(error.to_string()))?;
+                }
+                shell.replace_portable_preferences(preferences);
+            }
         }
         Ok(shell)
     }
@@ -225,6 +281,7 @@ impl ActionShell {
             paths,
             preferences,
             state,
+            defaults,
             strings,
             examples,
             supported_languages,
@@ -272,6 +329,16 @@ impl ActionShell {
     }
 
     pub fn replace_portable_preferences(&mut self, preferences: PortablePreferences) {
+        let state = preferences.state(&self.defaults);
+        if state.language != self.state.language {
+            let (strings, examples, supported_languages) =
+                load_resources(&self.source_root, &state.language)
+                    .expect("stored preference language must have bundled resources");
+            self.strings = strings;
+            self.examples = examples;
+            self.supported_languages = supported_languages;
+        }
+        self.state = state;
         self.preferences = preferences;
     }
 
@@ -290,6 +357,11 @@ impl ActionShell {
     pub fn preferences_dialog(&self) -> PreferencesDialogState {
         PreferencesDialogState {
             draft: self.state.clone(),
+            recovery_minutes: if self.state.auto_save_delay_for_recovery_ms == 0 {
+                10
+            } else {
+                (self.state.auto_save_delay_for_recovery_ms / 60_000).clamp(1, 60)
+            },
             error: None,
         }
     }
@@ -412,6 +484,42 @@ fn load_resources(
         preferences_title: localized(PREFERENCES_PANE_CLASS, "preferences.title", "Preferences"),
         language_label: localized(PREFERENCES_PANE_CLASS, "languageLabel.text", "Language:"),
         unit_label: localized(PREFERENCES_PANE_CLASS, "unitLabel.text", "Unit:"),
+        currency_label: localized(PREFERENCES_PANE_CLASS, "currencyLabel.text", "Currency:"),
+        no_currency: localized(
+            PREFERENCES_PANE_CLASS,
+            "currencyComboBox.noCurrency.text",
+            "Ignore prices",
+        ),
+        value_added_tax_enabled: localized(
+            PREFERENCES_PANE_CLASS,
+            "valueAddedTaxCheckBox.text",
+            "Use sales tax",
+        ),
+        furniture_catalog_view_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "furnitureCatalogViewLabel.text",
+            "Furniture catalog view:",
+        ),
+        category_folders: localized(
+            PREFERENCES_PANE_CLASS,
+            "treeRadioButton.text",
+            "Category folders",
+        ),
+        searchable_list: localized(
+            PREFERENCES_PANE_CLASS,
+            "listRadioButton.text",
+            "Searchable list",
+        ),
+        navigation_panel_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "navigationPanelLabel.text",
+            "3D navigation arrows:",
+        ),
+        navigation_panel_visible: localized(
+            PREFERENCES_PANE_CLASS,
+            "navigationPanelCheckBox.text",
+            "Visible",
+        ),
         magnetism_label: localized(PREFERENCES_PANE_CLASS, "magnetismLabel.text", "Magnetism:"),
         magnetism_enabled: localized(PREFERENCES_PANE_CLASS, "magnetismCheckBox.text", "Enabled"),
         rulers_label: localized(PREFERENCES_PANE_CLASS, "rulersLabel.text", "Rulers:"),
@@ -427,6 +535,102 @@ fn load_resources(
             PREFERENCES_PANE_CLASS,
             "editingIn3DViewCheckBox.text",
             "Enabled",
+        ),
+        aerial_view_centered_on_selection_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "aerialViewCenteredOnSelectionLabel.text",
+            "Aerial view centered on selection:",
+        ),
+        aerial_view_centered_on_selection_enabled: localized(
+            PREFERENCES_PANE_CLASS,
+            "aerialViewCenteredOnSelectionCheckBox.text",
+            "Enabled",
+        ),
+        observer_camera_selected_at_change_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "observerCameraSelectedAtChangeLabel.text",
+            "Select visitor in plan at 3D move:",
+        ),
+        observer_camera_selected_at_change_enabled: localized(
+            PREFERENCES_PANE_CLASS,
+            "observerCameraSelectedAtChangeCheckBox.text",
+            "Enabled",
+        ),
+        default_font_name_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "defaultFontNameLabel.text",
+            "Default font:",
+        ),
+        system_default_font_name: localized(
+            "com.eteks.sweethome3d.swing.FontNameComboBox",
+            "systemFontName",
+            "System default",
+        ),
+        furniture_icon_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "furnitureIconLabel.text",
+            "Furniture icons in plan:",
+        ),
+        catalog_icons: localized(
+            PREFERENCES_PANE_CLASS,
+            "catalogIconRadioButton.text",
+            "Catalog icons",
+        ),
+        top_view: localized(
+            PREFERENCES_PANE_CLASS,
+            "topViewRadioButton.text",
+            "Top view",
+        ),
+        icon_size_label: localized(PREFERENCES_PANE_CLASS, "iconSizeLabel.text", "Icon size:"),
+        room_rendering_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "roomRenderingLabel.text",
+            "Room rendering in plan:",
+        ),
+        monochrome: localized(
+            PREFERENCES_PANE_CLASS,
+            "monochromeRadioButton.text",
+            "Monochrome",
+        ),
+        floor_color_or_texture: localized(
+            PREFERENCES_PANE_CLASS,
+            "floorColorOrTextureRadioButton.text",
+            "Floor color or texture",
+        ),
+        new_wall_pattern_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "newWallPatternLabel.text",
+            "New walls pattern in plan:",
+        ),
+        new_wall_thickness_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "newWallThicknessLabel.text",
+            "New walls thickness:",
+        ),
+        new_wall_height_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "newWallHeightLabel.text",
+            "New walls height:",
+        ),
+        new_floor_thickness_label: localized(
+            PREFERENCES_PANE_CLASS,
+            "newFloorThicknessLabel.text",
+            "New levels floor thickness:",
+        ),
+        auto_save_delay_for_recovery: localized(
+            PREFERENCES_PANE_CLASS,
+            "autoSaveDelayForRecoveryCheckBox.text",
+            "Save home data for recovery every:",
+        ),
+        auto_save_delay_for_recovery_unit: localized(
+            PREFERENCES_PANE_CLASS,
+            "autoSaveDelayForRecoveryUnitLabel.text",
+            "minutes",
+        ),
+        reset_displayed_action_tips: localized(
+            PREFERENCES_PANE_CLASS,
+            "RESET_DISPLAYED_ACTION_TIPS.Name",
+            "Reset the display of tips",
         ),
         ok: "OK".to_owned(),
         cancel: localized(HOME_PANE_CLASS, "confirmSave.cancel", "Cancel"),
@@ -592,6 +796,22 @@ mod tests {
     }
 
     #[test]
+    fn replacing_stored_preferences_updates_the_typed_creation_defaults() {
+        let mut shell = ActionShell::transient(source_root()).unwrap();
+        let mut stored = shell.portable_preferences().clone();
+        stored.insert("newWallThickness", "23.0");
+        stored.insert("newHomeWallHeight", "270.0");
+        stored.insert("newFloorThickness", "18.0");
+        stored.insert("defaultFontName", "Arial");
+        shell.replace_portable_preferences(stored);
+        let dialog = shell.preferences_dialog();
+        assert_eq!(dialog.draft.new_wall_thickness, 23.0);
+        assert_eq!(dialog.draft.new_wall_height, 270.0);
+        assert_eq!(dialog.draft.new_floor_thickness, 18.0);
+        assert_eq!(dialog.draft.default_font_name.as_deref(), Some("Arial"));
+    }
+
+    #[test]
     fn examples_and_dialog_strings_come_from_java_bundles() {
         let shell = ActionShell::transient(source_root()).unwrap();
         assert_eq!(shell.examples().len(), 9);
@@ -599,6 +819,12 @@ mod tests {
         assert!(shell.examples()[0].xml_path.ends_with("Studio.xml"));
         assert!(shell.examples()[0].icon_path.ends_with("Studio.png"));
         assert_eq!(shell.strings().preferences_title, "Preferences");
+        assert_eq!(shell.strings().value_added_tax_enabled, "Use sales tax");
+        assert_eq!(shell.strings().system_default_font_name, "System default");
+        assert_eq!(
+            shell.strings().reset_displayed_action_tips,
+            "Reset the display of tips"
+        );
         assert_eq!(shell.strings().confirm_save_title, "Close");
         assert_eq!(shell.strings().about_title, "About Sweet Home 3D");
         assert_eq!(shell.strings().application_version, "7.5");
@@ -632,10 +858,25 @@ mod tests {
 
         let mut accepted = shell.preferences_dialog().draft;
         accepted.unit = PreferenceLengthUnit::Meter;
+        accepted.currency = Some("EUR".to_owned());
+        accepted.value_added_tax_enabled = true;
+        accepted.furniture_catalog_viewed_in_tree = false;
+        accepted.navigation_panel_visible = false;
         accepted.magnetism_enabled = false;
         accepted.rulers_visible = false;
         accepted.grid_visible = false;
         accepted.editing_in_3d_view_enabled = false;
+        accepted.aerial_view_centered_on_selection_enabled = true;
+        accepted.observer_camera_selected_at_change = false;
+        accepted.default_font_name = Some("Arial".to_owned());
+        accepted.furniture_viewed_from_top = false;
+        accepted.furniture_model_icon_size = 256;
+        accepted.room_floor_colored_or_textured = false;
+        accepted.new_wall_pattern = "crossHatch".to_owned();
+        accepted.new_wall_thickness = 12.5;
+        accepted.new_wall_height = 270.0;
+        accepted.new_floor_thickness = 18.0;
+        accepted.auto_save_delay_for_recovery_ms = 300_000;
         shell.apply_preferences(accepted.clone()).unwrap();
         assert_eq!(shell.state(), &accepted);
 

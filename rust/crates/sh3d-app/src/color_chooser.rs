@@ -278,16 +278,17 @@ fn tab_bar(ui: &mut egui::Ui, selected: &mut ColorChooserTab) {
     ui.painter().hline(
         ui.max_rect().x_range(),
         row.bottom(),
-        Stroke::new(1.0, Color32::from_gray(0xd0)),
+        Stroke::new(1.0, theme::palette().fieldset_border),
     );
 }
 
 /// The running Java look and feel marks the selected tab with a blue underline.
 fn tab_item(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
+    let palette = theme::palette();
     let galley = ui.painter().layout_no_wrap(
         text.to_owned(),
         egui::FontId::proportional(theme::FONT_SIZE),
-        theme::TEXT,
+        palette.text,
     );
     let size = Vec2::new(galley.size().x + 16.0, galley.size().y + 9.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -296,13 +297,13 @@ fn tab_item(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
         painter.hline(
             rect.x_range(),
             rect.bottom(),
-            Stroke::new(2.0, Color32::from_rgb(0, 128, 255)),
+            Stroke::new(2.0, palette.accent),
         );
     } else if response.hovered() {
-        painter.rect_filled(rect, CornerRadius::same(2), Color32::from_gray(0xea));
+        painter.rect_filled(rect, CornerRadius::same(2), palette.button_hovered);
     }
     let origin = rect.center() - galley.size() * 0.5;
-    painter.galley(origin, galley, theme::TEXT);
+    painter.galley(origin, galley, palette.text);
     response
 }
 
@@ -973,21 +974,19 @@ fn java_color_slider(
         egui::lerp(left..=right, (*value - start) / (end - start)),
         rect.center().y,
     );
+    let palette = theme::palette();
     ui.painter().line_segment(
         [Pos2::new(left, center.y), Pos2::new(right, center.y)],
-        Stroke::new(6.0, Color32::from_gray(222)),
+        Stroke::new(6.0, palette.control_background),
     );
     ui.painter().line_segment(
         [Pos2::new(left, center.y), center],
-        Stroke::new(6.0, Color32::from_rgb(0, 128, 255)),
+        Stroke::new(6.0, palette.accent),
     );
     ui.painter()
-        .circle_filled(center, 6.5, Color32::from_gray(240));
-    ui.painter().circle_stroke(
-        center,
-        6.5,
-        Stroke::new(1.2, Color32::from_rgb(0, 160, 255)),
-    );
+        .circle_filled(center, 6.5, palette.button_background);
+    ui.painter()
+        .circle_stroke(center, 6.5, Stroke::new(1.2, palette.accent_hovered));
     response
 }
 
@@ -1020,14 +1019,14 @@ fn split_preview(ui: &mut egui::Ui, previous: u32, current: u32) {
 fn eyedropper(ui: &mut egui::Ui) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
     ui.painter()
-        .rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
+        .rect_filled(rect, CornerRadius::ZERO, theme::palette().field_background);
     ui.painter().rect_stroke(
         rect,
         CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::from_gray(0x70)),
+        Stroke::new(1.0, theme::palette().control_border),
         StrokeKind::Inside,
     );
-    let stroke = Stroke::new(1.4, Color32::BLACK);
+    let stroke = Stroke::new(1.4, theme::palette().text);
     let inner = rect.shrink(6.0);
     ui.painter().line_segment(
         [

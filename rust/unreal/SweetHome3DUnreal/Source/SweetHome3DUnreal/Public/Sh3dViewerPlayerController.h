@@ -22,10 +22,15 @@ public:
         const FVector& Up,
         float HorizontalFieldOfViewDegrees,
         const FString& CameraKind,
-        int64 Sequence);
+        int64 Sequence,
+        const FVector2D& ProjectionOffset = FVector2D::ZeroVector);
     bool ApplyAuthoritativeCamera(const struct FSh3dCameraStateUpdate& Update);
 
 private:
+    friend class FSh3dHudPhysicalPixelsTest;
+    friend class FSh3dHostInfoStateTest;
+    friend class FSh3dCameraProjectionViewTest;
+    friend class FSh3dCameraManagerProjectionTest;
     UPROPERTY()
     TObjectPtr<class ACameraActor> ViewCamera;
 
@@ -69,6 +74,7 @@ private:
     void SetUp(float Value);
     void Zoom(float Value);
     bool UpdateHudNavigation();
+    bool GetHudMousePosition(float& MouseX, float& MouseY);
     void PollHostNavigationState();
     void RecordFrameTelemetry(float DeltaTime);
     void ApplyNavigationAction(uint8 Action);

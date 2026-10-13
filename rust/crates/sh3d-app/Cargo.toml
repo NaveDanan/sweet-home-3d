@@ -21,6 +21,8 @@ raw-window-handle = "0.6.2"
 serde.workspace = true
 sha2 = "0.10.9"
 serde_json.workspace = true
+ureq = { version = "2.12.1", default-features = false, features = ["tls"] }
+md5 = "0.8"
 tempfile = "3.23.0"
 thiserror.workspace = true
 wgpu.workspace = true
@@ -40,6 +42,7 @@ sh3d-plugin = { path = "../sh3d-plugin" }
 sh3d-render = { path = "../sh3d-render" }
 sh3d-recovery = { path = "../sh3d-recovery" }
 sh3d-scene = { path = "../sh3d-scene" }
+sh3d-terrain = { path = "../sh3d-terrain" }
 sh3d-unreal = { path = "../sh3d-unreal" }
 sh3d-undo = { path = "../sh3d-undo" }
 sh3d-video = { path = "../sh3d-video" }
@@ -63,4 +66,5 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
+sh3d-viewport-fixture = { path = "../sh3d-viewport-fixture" }
 sh3d-unreal-smoke-viewer = { path = "../../tools/sh3d-unreal-smoke-viewer" }

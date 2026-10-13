@@ -5,7 +5,7 @@ use std::path::Path;
 
 use glam::Vec2;
 use image::{DynamicImage, ImageFormat, RgbaImage};
-use sh3d_core::{Baseboard, ContentProperty, Home, HomeTexture, Room, Wall};
+use sh3d_core::{Baseboard, ContentProperty, Home, HomeTexture, Level, Room, Wall};
 use sh3d_import::ResourceMap;
 use sh3d_io::read_home;
 use sh3d_scene::{
@@ -31,6 +31,31 @@ impl ModelContentResolver for RejectDecodeResolver {
     fn resolve_model(&self, locator: &str) -> Result<ResolvedModelContent, String> {
         panic!("quarantined texture {locator:?} reached the decoder")
     }
+}
+
+#[test]
+fn upstairs_floor_finish_does_not_texture_the_slab_ceiling() {
+    let bytes = png_rgba(1, 1, &[210, 190, 160, 255]);
+    let resolver = MemoryResolver(BTreeMap::from([(
+        "texture".into(),
+        ResolvedModelContent::new("texture.png", bytes.clone(), ResourceMap::default(), bytes.len() as u64),
+    )]));
+    let mut home = Home::default();
+    home.levels.extend([("ground", 0.0), ("upper", 300.0)].map(|(id, elevation)| Level {
+        id: id.into(), properties: BTreeMap::new(), name: id.to_owned(), elevation,
+        floor_thickness: 20.0, height: 300.0, elevation_index: 0,
+        background_image: None, visible: true, viewable: true,
+    }));
+    let mut upper = room();
+    upper.level_id = Some("upper".into());
+    upper.floor_texture = Some(texture(false));
+    home.rooms.push(upper);
+    let graph = SceneGraph::from_home(&home);
+    let bottom = graph.geometry.meshes().find(|mesh| mesh.part == SceneMeshPart::RoomFloorBottom).unwrap();
+    let projected = project_surface_textures(&home, &graph, &resolver, &SurfaceTextureOptions::default());
+    assert!(projected.issues.is_empty(), "{:?}", projected.issues);
+    assert!(!projected.bindings.iter().any(|binding| binding.mesh_key == bottom.key));
+    assert!(projected.bindings.iter().any(|binding| binding.mesh_key == "room-mesh:room:0"));
 }
 
 #[test]
@@ -119,6 +144,31 @@ fn room_and_wall_transforms_match_java_texture_attributes() {
         "left-to-right wall orientation is encoded before S*R*T"
     );
     assert_eq!(projected.semantic_hash64(), 2_871_423_732_113_297_715);
+}
+
+#[test]
+fn physical_finish_changes_invalidate_surface_identity_and_removal_restores_it() {
+    let mut projected = sh3d_scene::SceneSurfaceTextures::default();
+    let inherited_identity = projected.semantic_hash64();
+    projected.finishes.push(sh3d_scene::SceneFinishBinding {
+        source_id: "room".into(),
+        slot: Some(sh3d_scene::SceneMaterialSlot::RoomFloor),
+        finish: sh3d_core::finishes::Finish::default(),
+        normal: None,
+        roughness: None,
+        metallic: None,
+        ao: None,
+        height: None,
+    });
+    let coated_identity = projected.semantic_hash64();
+    assert_ne!(coated_identity, inherited_identity);
+    projected.finishes[0].finish.glossiness = 0.9;
+    assert_ne!(projected.semantic_hash64(), coated_identity);
+    let gloss_identity = projected.semantic_hash64();
+    projected.finishes[0].finish.relief = 1.7;
+    assert_ne!(projected.semantic_hash64(), gloss_identity);
+    projected.finishes.clear();
+    assert_eq!(projected.semantic_hash64(), inherited_identity);
 }
 
 #[test]

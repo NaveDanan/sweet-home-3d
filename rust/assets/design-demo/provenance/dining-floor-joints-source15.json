@@ -1,0 +1,42 @@
+{
+  "source": "Original analytic technical maps; PDF page15/page16 inferred floor grid",
+  "reference_status": "First physical candidate: pitch +/-15%, phase +/-20-30cm",
+  "reference_audit": ".scratch/design-demo-parity/debug/floor-joints-audit/measurements-source13.json",
+  "pitch_cm": [
+    100.0,
+    200.0
+  ],
+  "finish_offset_cm": [
+    30.0,
+    -70.0
+  ],
+  "world_joint_phase_cm": [
+    30.0,
+    70.0
+  ],
+  "rotation_degrees": 0.0,
+  "joint_width_cm": 0.25,
+  "groove_depth_cm": 0.02,
+  "size_pixels": [
+    2048,
+    4096
+  ],
+  "normal_opengl": true,
+  "roughness_source_stone": 128,
+  "roughness_source_joint": 242,
+  "finish_glossiness": 0.75,
+  "base_sha256_unchanged": "bcd2ccabc85e1d9b20afe0895b1d2948bda45eb874bb859a7a40a016acd4560f",
+  "normal": {
+    "file": "ivory-stone-joints-normal-v15.png",
+    "sha256": "13d53150b47bb76d9306abf7e8afda0c56555af0336e3ff8e0cdb90fc5666fb1"
+  },
+  "roughness": {
+    "file": "ivory-stone-joints-roughness-v15.png",
+    "sha256": "2cc86ee9e9a9f8577fd57881d681eeaa8fb25591eb6617096a12894a8f992a35"
+  },
+  "validation": {
+    "recovered_groove_depth_cm": 0.018905750920779646,
+    "roughness_support_width_cm": 0.1953125,
+    "normal_convention": "OpenGL +Y; native import flips G exactly once"
+  }
+}

@@ -8,6 +8,15 @@
 class USceneComponent;
 class UStaticMeshComponent;
 
+/// Native diagnostic policy, derived from the existing typed material family.
+/// It adds no authoring or wire default: transmission is opt-in at process start.
+enum class ESh3dMeshShadowPolicy : uint8
+{
+    StandardShadow,
+    LegacyNoShadow,
+    RayTranslucentTransmission
+};
+
 /// Components and bookkeeping of one exported mesh group, which is one home
 /// object. Keeping the groups apart is what lets a scene update rebuild a
 /// single moved piece of furniture instead of the whole home.
@@ -18,6 +27,9 @@ struct FSh3dMeshGroup
 
     UPROPERTY()
     TArray<TObjectPtr<UActorComponent>> Components;
+
+    UPROPERTY()
+    TArray<uint8> ShadowPolicies;
 
     UPROPERTY()
     int32 SectionCount = 0;
@@ -43,6 +55,8 @@ struct FSh3dVisualAssetRuntime
     UPROPERTY()
     TArray<uint8> CastShadow;
     UPROPERTY()
+    TArray<uint8> ShadowPolicies;
+    UPROPERTY()
     int32 SectionCount = 0;
     UPROPERTY()
     int64 TriangleCount = 0;
@@ -67,12 +81,16 @@ struct FSh3dMaterialBindingRuntime
 
     UPROPERTY()
     TObjectPtr<class UMaterialInstanceDynamic> Material;
+    /// Wall material used by lighting, independent of the visibility slider.
+    UPROPERTY()
+    TObjectPtr<class UMaterialInstanceDynamic> WallLightingMaterial;
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> Component;
     UPROPERTY()
     int32 MaterialSlot = INDEX_NONE;
     FSh3dMaterialBindingDescriptor Descriptor;
     bool bEnvironmentFamilyOverride = false;
+    bool bTypedShaderFamily = false;
 };
 
 USTRUCT()
@@ -94,6 +112,9 @@ struct FSh3dSceneObjectRuntime
     TObjectPtr<USceneComponent> Root;
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> Components;
+    /// Wall-only counterparts of Components, sharing their meshes and transforms.
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> WallLightingComponents;
     UPROPERTY()
     FString VisualAssetId;
     UPROPERTY()
@@ -108,6 +129,24 @@ UCLASS()
 class SWEETHOME3DUNREAL_API ASh3dSceneActor : public AActor
 {
     GENERATED_BODY()
+
+    friend class FSh3dWallLightingIsolationTest;
+    friend class FSh3dViewportRetainedShadowQualityTest;
+    friend class FSh3dViewportRealtimeLightingContinuityTest;
+    friend class FSh3dAssetCacheVerifiedReloadTest;
+    friend class FSh3dRuntimeMeshLightingCardsTest;
+    friend class FSh3dBackFaceWindingCompositionTest;
+    friend class FSh3dOpticalGlassFamilyTest;
+    friend class FSh3dExplicitSurroundingsVegetationTest;
+    friend class FSh3dPhysicalSunDirectionalFillTest;
+    friend class FSh3dPhysicalDaylightExposureTest;
+    friend class FSh3dTypedEmissionMapTest;
+    friend class FSh3dAuthoredEmissionRadianceTest;
+    friend class FSh3dHudPhysicalPixelsTest;
+    friend class FSh3dRayTranslucentShadowTrialTest;
+    friend class FSh3dAuthoredOpticalSurfaceTest;
+    friend class FSh3dSolidOpticsSnellReadbackTest;
+    friend class FSh3dPhysicalNormalTransformTest;
 
 public:
     ASh3dSceneActor();
@@ -158,6 +197,9 @@ private:
     TObjectPtr<class UExponentialHeightFogComponent> EnvironmentFog;
 
     UPROPERTY()
+    TObjectPtr<USh3dSkySystem> SkySystem;
+
+    UPROPERTY()
     TObjectPtr<class UPostProcessComponent> EnvironmentPostProcess;
 
     UPROPERTY()
@@ -186,6 +228,10 @@ private:
 
     UPROPERTY()
     TMap<FString, FSh3dSceneObjectRuntime> SceneObjects;
+
+    TSet<FString> CutWalls;
+    TSet<FString> ViewHiddenObjects;
+    void ApplyWallViewVisibility(FSh3dSceneObjectRuntime& Runtime, const FSh3dSceneObjectDescriptor& Descriptor);
 
     UPROPERTY()
     TArray<TObjectPtr<UTexture2D>> RuntimeTextures;
@@ -286,12 +332,33 @@ private:
     uint64 StaticMeshResourceBuildCount = 0;
     uint64 MaterialResourceBuildCount = 0;
     uint64 RayTracingGeometryBuildCount = 0;
+    bool bRuntimeLumenCardsEnabled = true;
+    bool bUseBoundsRuntimeLumenCards = false;
+    bool bLegacyOpticalGlass = false;
+    bool bLegacyDirectionalFill = false;
+    bool bPhysicalDaylight = false;
+    bool bRayTranslucentShadowTrial = false;
+    bool bSolidOpticsTrial = false;
+    bool bPhysicalNormalTrial = false;
+    bool bLinearSunColorTrial = false;
+    friend class FSh3dLinearSunColorTrialTest;
+    bool bExplicitVegetationNaniteActive = false;
+    uint32 ExplicitVegetationRequestedCount = 0;
+    uint32 ExplicitVegetationInstanceCount = 0;
+    uint32 ExplicitVegetationMissingAssetCount = 0;
+    uint64 RuntimeLumenCardBuildCount = 0;
+    uint64 RuntimeLumenCardCount = 0;
+    uint64 RuntimeLumenCardFailureCount = 0;
+    uint64 RuntimeLumenGeometryPatchCount = 0;
+    uint64 RuntimeLumenBudgetLimitedMeshCount = 0;
+    uint64 ImportedTriangleWindingCorrectionCount = 0;
     uint64 LastSceneObjectStateSequence = 0;
     uint64 LastGeometryUpdateSequence = 0;
     uint64 LastMaterialStateSequence = 0;
     uint64 LastLightStateSequence = 0;
     uint64 LastEnvironmentStateSequence = 0;
     FSh3dPublicationIdentity ActivePublication;
+    uint32 ActiveSceneFormatVersion = 3;
     FSh3dSceneInteractionState ActiveInteraction;
     FSh3dSceneObjectStateStore SceneObjectStateStore;
     FSh3dMaterialStateStore MaterialStateStore;
@@ -317,9 +384,26 @@ private:
     void PublishRendererStatus();
     void ConfigurePerformanceProfile();
     TSharedPtr<class FSh3dFrameCapture> FrameCapture;
+    TSharedPtr<class FSh3dPrintCapture> PrintCapture;
+    TSharedPtr<class FSh3dCinematicCapture> CinematicCapture;
+    /// While a print still is prepared the HUD and selection outlines are
+    /// hidden and the view renders at settled quality, like Java printing its
+    /// 3D view without the selection.
+    bool bPrintPresentation = false;
+    bool bPrintForcedSettledQuality = false;
+    bool bHostQualitySettled = false;
+    /// While a cinematic capture renders, the viewport takes the capture's
+    /// pixel size and camera, wall-view cuts and hidden objects are ignored,
+    /// and the opaque wall lighting copies stand in for the camera copies, so
+    /// photos and videos never show the walls transparency slider.
+    bool bCinematicPresentation = false;
+    void SetPrintPresentation(bool bEnabled);
+    void SetCinematicPresentation(bool bEnabled);
+    void ApplyViewportPresentation();
     void ApplyLiveViewportState(const FSh3dViewportStateUpdate& Update);
     void ApplyAdaptiveQuality(bool bSettled);
     void ConfigureLumenForRuntimeGeometry();
+    USceneComponent* CreateLiveStagingRoot();
     bool ApplyLiveScene(FSh3dLiveSceneOffer&& Offer, FString& OutError);
     bool ApplyLiveCameraState(const FSh3dCameraStateUpdate& Update);
     bool ApplyLiveSceneObjectState(const FSh3dSceneObjectStateUpdate& Update, FString& OutError);
@@ -413,6 +497,7 @@ private:
         FSh3dLightRuntime& OutRuntime,
         bool bInitiallyVisible,
         FString& OutError);
+    bool ShouldSuppressSyntheticDirectionalFill(const FSh3dLightDescriptor& Descriptor) const;
     void ApplyLiveLightParameters(FSh3dLightRuntime& Runtime);
     void RefreshAmbientLighting();
     void ApplyEnvironmentResources(
@@ -422,4 +507,16 @@ private:
     void ApplyEnvironmentDrawingMode(FSh3dMaterialBindingRuntime& Runtime);
     class UMaterialInterface* CreateMaterial(
         const TSharedPtr<class FJsonObject>& MaterialObject);
+    void ConfigureRayTranslucentShadowTrial();
+    void AppendRayTranslucentShadowTelemetry(class FJsonObject& Status) const;
+    void ConfigureSolidOpticsTrial();
+    void ConfigurePhysicalNormalTrial();
+    void ConfigureLinearSunColorTrial();
+    void AppendSolidOpticsTelemetry(class FJsonObject& Status) const;
+    void AppendPhysicalNormalTelemetry(class FJsonObject& Status) const;
+    ESh3dMeshShadowPolicy MeshShadowPolicy(
+        const FSh3dMaterialShaderFamily& Family, bool bTypedFamily = true) const;
+    FString MaterialFamilyAssetPath(
+        const FSh3dMaterialShaderFamily& Family, bool bTypedFamily = true) const;
+    void CreateExplicitSurroundingsVegetation(const FJsonObject& Environment);
 };

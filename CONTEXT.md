@@ -17,12 +17,64 @@ The rotatable rectangle that delimits a Site, dividing the Home Model into the S
 _Avoid_: Property line, perimeter, fence, site rectangle
 
 **Surroundings**:
-The unchanging shipped environment presented beyond a Site Boundary, chosen by the user from a set of alternatives.
+The environment presented beyond a Site Boundary, chosen from shipped alternatives or explicitly authored as separate visual resources. It is independent of the home's structure and furnishings.
 _Avoid_: Backdrop, environment, background, scenery, skybox
 
 **Off-Site**:
 Describing a Home Model object lying entirely beyond the Site Boundary, and therefore absent from every 3D presentation of the home while remaining fully editable in the plan.
 _Avoid_: Outside, external, excluded, hidden
+
+**Terrain Model**:
+The authored ground of a Site: survey sources, the Survey Datum, and grading controls. Suspended, not deleted, while the home has no Site.
+_Avoid_: Landscape, heightmap, terrain mesh
+
+**Survey Datum**:
+The named vertical datum, the absolute elevation of the building reference zero, and the reversible transform from survey coordinates to plan coordinates.
+_Avoid_: Origin, offset
+
+**Terrain Placement**:
+An object's chosen relationship to its building Level or the ground, including its height above that reference. Ground-following walls remain vertical, floors share the ground's slope, and furniture stays upright with its elevation measured from its Level.
+_Avoid_: Terrain attachment, automatic levelling
+
+**Existing Terrain**:
+The surveyed or explicitly authored baseline ground. Grading never overwrites it; a survey correction is a deliberate edit.
+_Avoid_: Original ground, natural grade
+
+**Proposed Terrain**:
+Existing Terrain plus the enabled grading controls. Without grading controls it equals Existing Terrain.
+_Avoid_: Finished grade, new terrain
+
+**Grade Limit**:
+A closed region within which grading may change the ground. Outside every Grade Limit, Proposed and Existing Terrain agree.
+_Avoid_: Disturbance boundary, work area
+
+**Contour**:
+A horizontal curve at one constant elevation. A line with varying elevation is a Breakline.
+_Avoid_: Level line, isoline
+
+**Breakline**:
+A line with elevations that constrains how ground is triangulated, marking an abrupt change of slope. It does not by itself make a vertical step.
+_Avoid_: Ridge line, crease
+
+**Terrain Step**:
+A vertical discontinuity in ground with distinct high-side and low-side elevations, kept apart by a narrow strip without ground.
+_Avoid_: Cliff, drop
+
+**Retaining Wall**:
+A modeled wall that retains a difference in ground elevation, with its own top and base profiles and an associated Terrain Step. It never encloses rooms or joins home walls, and it is not furniture.
+_Avoid_: Garden wall, wall (alone)
+
+**Drawing Set**:
+The saved collection of drawing views and sheets from which coordinated technical drawings are regenerated.
+_Avoid_: Print layout, page setup
+
+**Drawing View**:
+A saved plan, elevation, section or profile definition with its scale-independent settings; its linework is always regenerated from the Home Model.
+_Avoid_: Screenshot, viewport (alone)
+
+**Sheet**:
+One page of a Drawing Set, holding independently scaled viewports of Drawing Views and a title block.
+_Avoid_: Page, layout
 
 **Live 3D Viewport**:
 The primary interactive 3D presentation synchronized from the Home Model. It may fall back to a lower-fidelity presentation without changing ownership of the Home Model.
@@ -87,3 +139,19 @@ _Avoid_: Low quality, draft render
 **Settled Quality**:
 The hardware ray-traced Live 3D Viewport quality state restored after interaction stops.
 _Avoid_: Path tracing, offline quality
+
+**Cinematic Capture**:
+A single still the Live 3D Viewport renders on request at an exact camera, size, lens and render policy, path traced and denoised where the GPU allows, used to produce photos and video frames.
+_Avoid_: Screenshot, print capture, offline render
+
+**Capture Tile**:
+One padded, off-center Cinematic Capture covering part of a photo too large for the GPU's tile budget, stitched with its neighbours at a locked exposure.
+_Avoid_: Chunk, slice
+
+**Viewer Stall**:
+The state in which the Live 3D Viewport's heartbeat has gone stale but its process is alive, in practice while compiling ray tracing pipelines for a first Cinematic Capture; the host waits it out and reports it rather than treating the viewer as gone.
+_Avoid_: Timeout, hang, crash
+
+**Renderer Fallback Reason**:
+The sentence the photo and video dialogs show when a render did not use the Live 3D Viewport, naming the renderer actually used and why (viewer not running, still loading, packaged without the capture protocol, or a lens it cannot render).
+_Avoid_: Error, warning

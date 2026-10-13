@@ -11,6 +11,7 @@ geo.workspace = true
 glam.workspace = true
 serde.workspace = true
 sh3d-core = { path = "../sh3d-core" }
+sh3d-terrain = { path = "../sh3d-terrain" }
 sh3d-undo = { path = "../sh3d-undo" }
 
 [build-dependencies]

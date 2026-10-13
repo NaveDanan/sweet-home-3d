@@ -361,6 +361,91 @@ fn active_camera_environment_and_default_lights_are_projected() {
 }
 
 #[test]
+fn camera_projection_changes_the_scene_without_changing_pose_or_geometry() {
+    let mut home = Home::default();
+    let centered = SceneGraph::from_home(&home);
+    home.top_camera.set_projection_offset([0.125, -0.25]).unwrap();
+    let shifted = SceneGraph::from_home(&home);
+    assert_eq!(shifted.camera.projection_offset, [0.125, -0.25]);
+    assert_eq!(centered.camera.transform, shifted.camera.transform);
+    assert_eq!(centered.geometry, shifted.geometry);
+    assert_ne!(centered.semantic_hash64(), shifted.semantic_hash64());
+    home.top_camera.set_projection_offset([0.0; 2]).unwrap();
+    assert_eq!(centered.semantic_hash64(), SceneGraph::from_home(&home).semantic_hash64());
+}
+
+#[test]
+fn surroundings_vegetation_changes_environment_identity_without_weakening_site_filtering() {
+    let mut home = Home::default();
+    home.site = Some(sh3d_core::Site {
+        x: 50.0,
+        y: 50.0,
+        width: 100.0,
+        depth: 100.0,
+        ..Default::default()
+    });
+    let mut inside = HomePieceOfFurniture::new("inside", "Inside", 10.0, 10.0, 10.0);
+    inside.x = 50.0;
+    inside.y = 50.0;
+    let mut outside = HomePieceOfFurniture::new("outside", "Off-Site furniture", 10.0, 10.0, 10.0);
+    outside.x = -420.0;
+    outside.y = 1040.0;
+    home.furniture = vec![inside, outside];
+    let site = home.site.clone();
+    let original = SceneGraph::from_home(&home);
+    let tree = sh3d_core::SurroundingsVegetationInstance {
+        id: "west-tree".into(),
+        resource_key: sh3d_core::BROADLEAF_TREE_SMALL_02_RESOURCE_KEY.into(),
+        position_cm: [-420.0, 1040.0, -25.0],
+        yaw_radians: 0.28,
+        scale: 1.25,
+    };
+    home.environment
+        .set_surroundings_vegetation_instances(&[tree.clone()])
+        .unwrap();
+    let planted = SceneGraph::from_home(&home);
+    assert_eq!(
+        planted.environment.surroundings_vegetation_instances,
+        vec![tree.clone()]
+    );
+    let xml = sh3d_io::write_home_xml(&home).unwrap();
+    let recovered = sh3d_io::read_home_xml(std::io::Cursor::new(xml))
+        .unwrap()
+        .home;
+    assert_eq!(
+        recovered
+            .environment
+            .surroundings_vegetation_instances()
+            .unwrap(),
+        vec![tree.clone()]
+    );
+    assert_eq!(recovered.site, site);
+    assert_ne!(original.semantic_hash64(), planted.semantic_hash64());
+    assert_eq!(original.geometry, planted.geometry);
+    assert_eq!(original.root, planted.root);
+    assert_eq!(home.site, site);
+    assert!(home.off_site_ids().contains(&"outside".into()));
+    assert_eq!(home.on_site_home().furniture.len(), 1);
+    assert!(planted.node_by_key("furniture:outside").is_none());
+    let mut moved = tree;
+    moved.position_cm[1] += 100.0;
+    home.environment
+        .set_surroundings_vegetation_instances(&[moved])
+        .unwrap();
+    assert_ne!(
+        planted.semantic_hash64(),
+        SceneGraph::from_home(&home).semantic_hash64()
+    );
+    home.environment
+        .set_surroundings_vegetation_instances(&[])
+        .unwrap();
+    assert_eq!(
+        original.semantic_hash64(),
+        SceneGraph::from_home(&home).semantic_hash64()
+    );
+}
+
+#[test]
 fn semantic_bytes_and_hash_are_repeatable_and_change_with_scene_state() {
     let mut home = Home::default();
     home.rooms.push(room("room"));
@@ -397,7 +482,11 @@ fn real_project_fixture_projects_repeatably_when_available() {
     assert_eq!(first.canonical_bytes(), second.canonical_bytes());
     assert_eq!(
         first.root.children.len(),
-        read.home.rooms.len() + read.home.walls.len() + read.home.furniture.len() + read.home.labels.len() + 5
+        read.home.rooms.len()
+            + read.home.walls.len()
+            + read.home.furniture.len()
+            + read.home.labels.len()
+            + 5
     );
     assert!(first.nodes_depth_first().len() > first.root.children.len());
 }

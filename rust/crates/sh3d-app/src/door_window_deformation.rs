@@ -116,7 +116,10 @@ impl DeformationDialogState {
                 } else if let Some(texture) = &material.texture {
                     face.texture = Some(texture.clone());
                 }
-                if material.color.is_some() || material.texture.is_some() || material.shininess.is_some() {
+                if material.color.is_some()
+                    || material.texture.is_some()
+                    || material.shininess.is_some()
+                {
                     let gloss = material.shininess.unwrap_or(face.default_shininess / 128.0);
                     face.specular = [gloss; 3];
                     face.shininess = (gloss * 128.0).max(1.0);
@@ -186,7 +189,7 @@ impl DeformationDialogState {
             ui.set_width(421.0 + side_width);
             if theme::title_bar(ui, "Modify deformation") { action = DeformationAction::Cancel; }
             ui.add_space(13.0);
-            ui.label(egui::RichText::new("Drag and drop parts of the 3D model below to move them,\nor click in the background to change of point of view.").color(theme::LABEL_TEXT));
+            ui.label(egui::RichText::new("Drag and drop parts of the 3D model below to move them,\nor click in the background to change of point of view.").color(theme::palette().label_text));
             ui.add_space(4.0);
             ui.horizontal_top(|ui| {
                 self.model.viewport(ui, &mut self.yaw_degrees, &mut self.pitch_degrees, images);
@@ -303,19 +306,27 @@ fn lit_material_color(face: &ModelFace, normal: Vec3, eye: Vec3) -> Color32 {
         (Vec3::new(1.732, 0.8, 1.0), 0.9),
         (Vec3::new(0.0, 0.8, -1.0), 0.9),
         (-Vec3::Y, 0.66),
-    ].into_iter().map(|(direction, intensity)| {
+    ]
+    .into_iter()
+    .map(|(direction, intensity)| {
         let direction = direction.normalize();
         if normal.dot(direction) > 0.0 {
-            intensity * normal.dot((direction + eye).normalize_or_zero()).max(0.0)
-                .powf(face.shininess.max(1.0))
+            intensity
+                * normal
+                    .dot((direction + eye).normalize_or_zero())
+                    .max(0.0)
+                    .powf(face.shininess.max(1.0))
         } else {
             0.0
         }
-    }).sum();
+    })
+    .sum();
     let color = face.color.to_srgba_unmultiplied();
-    let channel = |i: usize| (f32::from(color[i]) * diffuse
-        + 255.0 * (face.ambient[i] * 0.2 + face.specular[i] * specular))
-        .clamp(0.0, 255.0) as u8;
+    let channel = |i: usize| {
+        (f32::from(color[i]) * diffuse
+            + 255.0 * (face.ambient[i] * 0.2 + face.specular[i] * specular))
+            .clamp(0.0, 255.0) as u8
+    };
     Color32::from_rgba_unmultiplied(channel(0), channel(1), channel(2), color[3])
 }
 
@@ -497,10 +508,22 @@ impl DeformableModel {
                         .get(part.material_slot)
                         .map(|m| m.ambient)
                         .unwrap_or([0.2; 3]),
-                    specular: asset.materials.get(part.material_slot).map_or([0.0; 3], |m| m.specular),
-                    default_specular: asset.materials.get(part.material_slot).map_or([0.0; 3], |m| m.specular),
-                    shininess: asset.materials.get(part.material_slot).map_or(1.0, |m| m.shininess),
-                    default_shininess: asset.materials.get(part.material_slot).map_or(1.0, |m| m.shininess),
+                    specular: asset
+                        .materials
+                        .get(part.material_slot)
+                        .map_or([0.0; 3], |m| m.specular),
+                    default_specular: asset
+                        .materials
+                        .get(part.material_slot)
+                        .map_or([0.0; 3], |m| m.specular),
+                    shininess: asset
+                        .materials
+                        .get(part.material_slot)
+                        .map_or(1.0, |m| m.shininess),
+                    default_shininess: asset
+                        .materials
+                        .get(part.material_slot)
+                        .map_or(1.0, |m| m.shininess),
                     joint,
                     chain: chain.clone(),
                     material_name: asset
@@ -568,19 +591,37 @@ impl DeformableModel {
             // Only horizontal pointer motion determines its sign.
             let normalization = Mat4::from_scale(self.shape_scale) * self.rotation;
             let size = normalization.transform_vector3(joint.reference_size).abs();
-            let view = (Mat4::from_rotation_y(-camera.yaw)
-                * Mat4::from_rotation_x(camera.pitch))
-            .inverse();
+            let view = (Mat4::from_rotation_y(-camera.yaw) * Mat4::from_rotation_x(camera.pitch))
+                .inverse();
             let axis = if size.y > size.x && size.y > size.z {
-                Vec3::Y * if view.transform_vector3(Vec3::Y).y > 0.0 { -1.0 } else { 1.0 }
+                Vec3::Y
+                    * if view.transform_vector3(Vec3::Y).y > 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    }
             } else if size.z > size.x && size.z > size.y {
-                Vec3::Z * if view.transform_vector3(Vec3::Z).x > 0.0 { -1.0 } else { 1.0 }
+                Vec3::Z
+                    * if view.transform_vector3(Vec3::Z).x > 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    }
             } else {
-                Vec3::X * if view.transform_vector3(Vec3::X).x > 0.0 { -1.0 } else { 1.0 }
+                Vec3::X
+                    * if view.transform_vector3(Vec3::X).x > 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    }
             };
             let horizontal = previous.x - pointer.x;
             let distance = previous.distance(pointer)
-                * if horizontal == 0.0 { 0.0 } else { horizontal.signum() };
+                * if horizontal == 0.0 {
+                    0.0
+                } else {
+                    horizontal.signum()
+                };
             Mat4::from_translation(normalization.inverse().transform_vector3(axis * distance))
         } else {
             let angle = (pivot.y - pointer.y).atan2(pointer.x - pivot.x)
@@ -648,8 +689,14 @@ impl DeformableModel {
             let normal = (vertices[1] - vertices[0])
                 .cross(vertices[2] - vertices[0])
                 .normalize_or_zero();
-            let normal_matrix = (Mat4::from_scale(self.shape_scale) * self.rotation * matrix).inverse().transpose();
-            let eye = Vec3::new(-camera.yaw.sin() * camera.pitch.cos(), -camera.pitch.sin(), camera.yaw.cos() * camera.pitch.cos());
+            let normal_matrix = (Mat4::from_scale(self.shape_scale) * self.rotation * matrix)
+                .inverse()
+                .transpose();
+            let eye = Vec3::new(
+                -camera.yaw.sin() * camera.pitch.cos(),
+                -camera.pitch.sin(),
+                camera.yaw.cos() * camera.pitch.cos(),
+            );
             let colors = face
                 .normals
                 .map(|normals| {
@@ -664,7 +711,11 @@ impl DeformableModel {
                 .unwrap_or(
                     [lit_material_color(
                         face,
-                        (Mat4::from_scale(self.shape_scale) * self.rotation).inverse().transpose().transform_vector3(normal).normalize_or_zero(),
+                        (Mat4::from_scale(self.shape_scale) * self.rotation)
+                            .inverse()
+                            .transpose()
+                            .transform_vector3(normal)
+                            .normalize_or_zero(),
                         eye,
                     ); 3],
                 );
@@ -678,7 +729,9 @@ impl DeformableModel {
             let ab = points[1] - points[0];
             let ac = points[2] - points[0];
             let area = ab.x * ac.y - ab.y * ac.x;
-            let alpha_texture = face.texture.as_ref()
+            let alpha_texture = face
+                .texture
+                .as_ref()
                 .and_then(|texture| textures.get(&texture.image.0))
                 .and_then(|image| image.as_ref())
                 .is_some_and(|(_, transparent)| *transparent);
@@ -687,7 +740,8 @@ impl DeformableModel {
             if !alpha_texture && ((area >= 0.0) != self.back_face_shown) {
                 continue;
             }
-            let depth = vertices.map(|v| 1.0 / (PERSPECTIVE * self.view_scale - camera.depth(v)).max(40.0));
+            let depth =
+                vertices.map(|v| 1.0 / (PERSPECTIVE * self.view_scale - camera.depth(v)).max(40.0));
             projected.push((depth, points, colors, face.joint, face_index));
         }
         for event in ui.input(|input| input.events.clone()) {
@@ -701,8 +755,10 @@ impl DeformableModel {
                     self.dragged_joint = projected
                         .iter()
                         .filter_map(|(depth, points, _, joint, _)| {
-                            let positions = std::array::from_fn(|i| [points[i].x, points[i].y, depth[i]]);
-                            crate::preview_mesh::weights(pos, &positions).map(|(_, depth)| (depth, *joint))
+                            let positions =
+                                std::array::from_fn(|i| [points[i].x, points[i].y, depth[i]]);
+                            crate::preview_mesh::weights(pos, &positions)
+                                .map(|(_, depth)| (depth, *joint))
                         })
                         .max_by(|a, b| a.0.total_cmp(&b.0))
                         .and_then(|(_, joint)| joint);
@@ -757,7 +813,9 @@ impl DeformableModel {
         let mut triangles = Vec::with_capacity(projected.len());
         for (depth, points, colors, _, face_index) in projected {
             let face = &self.faces[face_index];
-            let image = face.texture.as_ref()
+            let image = face
+                .texture
+                .as_ref()
                 .and_then(|texture| textures.get(&texture.image.0))
                 .and_then(|image| image.as_ref())
                 .map(|(image, _)| std::sync::Arc::clone(image));
@@ -795,7 +853,13 @@ impl DeformableModel {
                 }
             });
             triangles.push(crate::preview_mesh::Triangle {
-                positions: std::array::from_fn(|i| [points[i].x - inner.left(), points[i].y - inner.top(), depth[i]]),
+                positions: std::array::from_fn(|i| {
+                    [
+                        points[i].x - inner.left(),
+                        points[i].y - inner.top(),
+                        depth[i],
+                    ]
+                }),
                 colors,
                 uv,
                 texture: image,
@@ -1038,20 +1102,52 @@ mod tests {
     #[test]
     fn material_gloss_changes_preview_highlights_and_restores_defaults() {
         let mut dialog = window_fixture();
-        let original = dialog.model.faces.iter().find(|face| !face.window_pane).unwrap().clone();
+        let original = dialog
+            .model
+            .faces
+            .iter()
+            .find(|face| !face.window_pane)
+            .unwrap()
+            .clone();
         let material = |gloss| HomeMaterial {
-            name: original.material_name.clone(), key: None, color: Some(0xff202020),
-            texture: None, shininess: Some(gloss),
+            name: original.material_name.clone(),
+            key: None,
+            color: Some(0xff202020),
+            texture: None,
+            shininess: Some(gloss),
         };
         let normal = (Vec3::new(-1.732, 0.8, 1.0).normalize() + Vec3::Z).normalize();
         dialog.configure_appearance(None, None, &[material(0.0)], &[]);
-        let matte = lit_material_color(dialog.model.faces.iter().find(|face| !face.window_pane).unwrap(), normal, Vec3::Z);
+        let matte = lit_material_color(
+            dialog
+                .model
+                .faces
+                .iter()
+                .find(|face| !face.window_pane)
+                .unwrap(),
+            normal,
+            Vec3::Z,
+        );
         dialog.configure_appearance(None, None, &[material(1.0)], &[]);
-        let shiny = lit_material_color(dialog.model.faces.iter().find(|face| !face.window_pane).unwrap(), normal, Vec3::Z);
+        let shiny = lit_material_color(
+            dialog
+                .model
+                .faces
+                .iter()
+                .find(|face| !face.window_pane)
+                .unwrap(),
+            normal,
+            Vec3::Z,
+        );
         assert!(shiny.r() > matte.r() + 100);
         assert_eq!(shiny.a(), matte.a());
         dialog.configure_appearance(None, None, &[], &[]);
-        let restored = dialog.model.faces.iter().find(|face| !face.window_pane).unwrap();
+        let restored = dialog
+            .model
+            .faces
+            .iter()
+            .find(|face| !face.window_pane)
+            .unwrap();
         assert_eq!(restored.specular, original.default_specular);
         assert_eq!(restored.shininess, original.default_shininess);
     }
@@ -1103,13 +1199,22 @@ mod tests {
         let mut input = egui::RawInput::default();
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 500.0)));
         let _ = ctx.run_ui(input.clone(), |ui| {
-            dialog.model.viewport(ui, &mut yaw, &mut pitch, &mut textures);
+            dialog
+                .model
+                .viewport(ui, &mut yaw, &mut pitch, &mut textures);
         });
-        let alt = egui::Modifiers { alt: true, ..Default::default() };
+        let alt = egui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
         // The left margin is outside the model, so the gesture must affect
         // the camera even while deformable joints are available.
         for (start, end, expected_scale) in [
-            (pos2(30.0, 100.0), pos2(30.0, 110.0), 1.0_f32 * 0.2_f32.exp()),
+            (
+                pos2(30.0, 100.0),
+                pos2(30.0, 110.0),
+                1.0_f32 * 0.2_f32.exp(),
+            ),
             (pos2(30.0, 100.0), pos2(30.0, 300.0), 1.3),
             (pos2(30.0, 300.0), pos2(30.0, 30.0), 0.5),
         ] {
@@ -1117,17 +1222,23 @@ mod tests {
                 egui::Event::ModifiersChanged(alt),
                 egui::Event::PointerMoved(start),
                 egui::Event::PointerButton {
-                    pos: start, button: egui::PointerButton::Primary,
-                    pressed: true, modifiers: alt,
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: alt,
                 },
                 egui::Event::PointerMoved(end),
                 egui::Event::PointerButton {
-                    pos: end, button: egui::PointerButton::Primary,
-                    pressed: false, modifiers: alt,
+                    pos: end,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: alt,
                 },
             ];
             let _ = ctx.run_ui(input.clone(), |ui| {
-                dialog.model.viewport(ui, &mut yaw, &mut pitch, &mut textures);
+                dialog
+                    .model
+                    .viewport(ui, &mut yaw, &mut pitch, &mut textures);
             });
             assert!((dialog.model.view_scale - expected_scale).abs() < 0.00001);
             assert_eq!((yaw, pitch), (0.0, 0.0));
@@ -1153,8 +1264,15 @@ mod tests {
         assert!(translation.distance(Vec3::new(2.5, 0.0, 0.0)) < 0.00001);
 
         model.current.clear();
-        model.drag_joint(0, &Camera { view_scale: 0.5, ..camera },
-            pos2(100.0, 100.0), pos2(97.0, 104.0));
+        model.drag_joint(
+            0,
+            &Camera {
+                view_scale: 0.5,
+                ..camera
+            },
+            pos2(100.0, 100.0),
+            pos2(97.0, 104.0),
+        );
         let translation = transform_matrix(&model.current[0]).transform_point3(Vec3::ZERO);
         assert!(translation.distance(Vec3::new(-2.5, 0.0, 0.0)) < 0.00001);
 
@@ -1184,8 +1302,15 @@ mod tests {
         model.current.clear();
         model.rotation = Mat4::IDENTITY;
         model.shape_scale = Vec3::ONE;
-        model.drag_joint(0, &Camera { yaw: std::f32::consts::PI, ..camera },
-            pos2(100.0, 100.0), pos2(103.0, 104.0));
+        model.drag_joint(
+            0,
+            &Camera {
+                yaw: std::f32::consts::PI,
+                ..camera
+            },
+            pos2(100.0, 100.0),
+            pos2(103.0, 104.0),
+        );
         let translation = transform_matrix(&model.current[0]).transform_point3(Vec3::ZERO);
         assert!(translation.distance(Vec3::new(-5.0, 0.0, 0.0)) < 0.00001);
     }

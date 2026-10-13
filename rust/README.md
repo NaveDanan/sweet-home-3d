@@ -5,6 +5,9 @@ r9047. The official Java source beside this folder is the authoritative parity
 reference. Original GPL artwork may be embedded from that source tree; Java code
 is never linked into the Rust desktop binary.
 
+See the [repository layout and cleanup guide](../README.md) for source locations,
+the shared Cargo build cache, and conventions for temporary output.
+
 The baseline was rechecked on 2026-08-15: the official site still identifies
 7.5 as the current release and SourceForge still reports SVN HEAD r9047. This is
 the source snapshot in the workspace, not a packaged `.exe` application.
@@ -42,6 +45,9 @@ The rewrite is split so that behavior can be compared module by module:
 - `sh3d-scene`: deterministic Java-coordinate semantic 3D scene,
   room/wall/opening mesh projection, and source-derived furniture-model
   instancing.
+- `sh3d-terrain`: derived terrain geometry shared by every presentation —
+  constrained Delaunay surfaces, grading, contours, sections, cut/fill, and
+  CSV/XYZ/DXF survey import (see ADR-0008 and `crates/sh3d-terrain/IMPORT.md`).
 - `sh3d-unreal`: versioned Unreal Engine 5.8 scene/camera interchange used by
   the live architectural renderer.
 - `sh3d-recovery`: source-derived dirty-home snapshots, locks, startup salvage,
@@ -108,6 +114,17 @@ and recovery path in workflow tests. The project-owned fixture and packaged
 baseline report are documented in
 [`tools/sh3d-unreal-acceptance/README.md`](tools/sh3d-unreal-acceptance/README.md).
 
+While that viewer runs, Create photo and Create video also render through it:
+a Cinematic Capture request carries the exact camera, size, lens and render
+policy, and the viewer answers with a path-traced, denoised still (settled
+Lumen on GPUs without hardware ray tracing). Photos larger than the GPU's tile
+budget are tiled and stitched with a locked exposure; videos are one capture
+per frame with the sun from that frame's camera time. The dialogs name the
+renderer in use, and the CPU renderer remains the fallback whenever the viewer
+is unavailable or the lens is fisheye or spherical. See
+[`unreal/SweetHome3DUnreal/README.md`](unreal/SweetHome3DUnreal/README.md#cinematic-capture-photos-and-videos)
+and [ADR 0007](../docs/adr/0007-render-photos-and-videos-through-unreal.md).
+
 Run all checks with `cargo test --workspace`. Run the current desktop port with
 `cargo run -p sh3d-app`; the workspace's optimized, debuggable development
 profile keeps the CPU renderer responsive without requiring a release build.
@@ -125,25 +142,37 @@ Reference inputs and their immutable fingerprints are recorded in
 The **Workshop → Furniture Workshop…** window is an addition to the port, not a
 port of a Java feature, so it lives in its own menu and leaves the source-derived
 menus untouched. It turns photographs of a piece of furniture into a catalog
-entry: photos are sent to a local image-to-3D model server, the returned GLB is
+entry: photos are processed by a local image-to-3D worker, the returned GLB is
 decoded into an editable mesh, and the user corrects the real-world size,
 material colours, metallic/roughness, opacity and textures before the piece is
-written as an OBJ bundle and added to the catalog through the normal furniture
-import path.
+written as a textured SH3F library and added to the catalog through the normal
+furniture import path with one **Add to furniture** action.
 
-No model weights or inference code ship with the application. The default
-backend is Microsoft **TRELLIS.2** driven through the MIT-licensed `trellis2cpp`
-server on `http://127.0.0.1:8742`; **Hunyuan3D 2.1** is available as an
-alternative but is never selected automatically because its licence excludes the
-EU, the UK and South Korea. See
-[`crates/sh3d-workshop/README.md`](crates/sh3d-workshop/README.md) for the server
-APIs and the format details.
+The default is full **TRELLIS.2 4B F16** for one photo. Adding another selects
+full **Hunyuan3D 2mv + Paint 2.0**, with labeled views for shape and all references
+for appearance. Both pipelines were tested on a 12 GB RTX 3080 Ti. The app installs
+pinned model files, exposes their licenses, and releases the GPU after every job.
+See [`crates/sh3d-workshop/README.md`](crates/sh3d-workshop/README.md) for setup,
+measurements, model limitations and file formats.
 
 The workshop only accepts real inference: a server that reports itself as a
 stub, mock or placeholder is refused, both when the connection is tested and
-when a result comes back. The server can be launched from the window itself with
-**Start server**, which supervises the process and reports when it is genuinely
-reachable.
+when a result comes back. Background cutouts are reviewed before inference,
+generation is cancellable, and native results without generated textures fail
+instead of silently using a projected photograph.
+
+The window is laid out as the pipeline it runs. A stepper across the top shows
+where each step stands (AI model, photos, cutouts, 3D model, SH3F library,
+catalog), and a banner beneath it says what is running now, with progress and
+elapsed time, or what the next step is. The left column chooses the AI model and
+its settings and holds the Generate button. The center shows photos in a large
+canvas: scroll to zoom around the cursor, right-drag or Space+drag to pan, drag
+a box or its handles to crop, and **Enlarge** for a separate resizable
+viewer. Its 3D model tab shows the generated model, which can be orbited. The
+right column names, sizes and edits the piece, and **Add to furniture** converts
+it in the background while a checklist follows each stage. The **Activity**
+button opens a timestamped history of everything the workshop did. On-screen
+text is kept short: explanations live in hover tooltips and in the **Info** tab.
 
 The canonical visual profile is Windows 11, 100% display scaling, the bundled
 Temurin JDK 8u502 reference runtime, English locale, and the system Swing look

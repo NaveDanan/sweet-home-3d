@@ -244,7 +244,8 @@ pub(crate) fn plan_text_layout_job(
     color: egui::Color32,
     italic: bool,
 ) -> egui::text::LayoutJob {
-    let synthetic_italic = italic && !sh3d_app::system_fonts::installed().is_italic_face(&font_id.family);
+    let synthetic_italic =
+        italic && !sh3d_app::system_fonts::installed().is_italic_face(&font_id.family);
     let mut job = egui::text::LayoutJob::simple(value, font_id, color, f32::INFINITY);
     if let Some(section) = job.sections.first_mut() {
         section.format.italics = synthetic_italic;
@@ -306,7 +307,9 @@ mod tests {
         assert_eq!(regular.size, 11.0);
         assert_eq!(
             plan_font_id(11.0, Some("DialogInput"), true, true).family,
-            sh3d_app::system_fonts::installed().family("DialogInput", true, true).unwrap_or(FontFamily::Monospace)
+            sh3d_app::system_fonts::installed()
+                .family("DialogInput", true, true)
+                .unwrap_or(FontFamily::Monospace)
         );
 
         let directory = tempdir().expect("temporary font root");

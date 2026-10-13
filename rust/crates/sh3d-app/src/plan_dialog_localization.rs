@@ -34,6 +34,10 @@ pub const BACKGROUND_IMAGE_CONTROLLER: &str =
 pub const PLAN_CONTROLLER: &str = "com.eteks.sweethome3d.viewcontroller.PlanController";
 pub const HOME_FURNITURE_CONTROLLER: &str =
     "com.eteks.sweethome3d.viewcontroller.HomeFurnitureController";
+pub const ROOM_CONTROLLER: &str = "com.eteks.sweethome3d.viewcontroller.RoomController";
+pub const WALL_CONTROLLER: &str = "com.eteks.sweethome3d.viewcontroller.WallController";
+pub const BASEBOARD_CHOICE_CONTROLLER: &str =
+    "com.eteks.sweethome3d.viewcontroller.BaseboardChoiceController";
 
 const JDK_BASIC: &str = "com.sun.swing.internal.plaf.basic.resources.basic";
 const LENGTH_UNIT: &str = "com.eteks.sweethome3d.model.LengthUnit";
@@ -79,6 +83,7 @@ const TEXT_RESOURCES: &[ResourceSpec] = resources![
     (WALL_PANEL, "endPointPanel.title"),
     (WALL_PANEL, "xLabel.text", unit),
     (WALL_PANEL, "yLabel.text", unit),
+    (WALL_PANEL, "distanceToEndPointLabel.text", unit),
     (WALL_PANEL, "leftSidePanel.title"),
     (WALL_PANEL, "leftSideColorRadioButton.text"),
     (WALL_PANEL, "leftSideTextureRadioButton.text"),
@@ -93,14 +98,25 @@ const TEXT_RESOURCES: &[ResourceSpec] = resources![
     (WALL_PANEL, "patternLabel.text"),
     (WALL_PANEL, "topColorLabel.text"),
     (WALL_PANEL, "topDefaultColorRadioButton.text"),
+    (WALL_PANEL, "topColorRadioButton.text"),
+    (WALL_PANEL, "topColorDialog.title"),
     (WALL_PANEL, "heightPanel.title"),
+    (WALL_PANEL, "rectangularWallRadioButton.text"),
     (WALL_PANEL, "rectangularWallHeightLabel.text", unit),
+    (WALL_PANEL, "slopingWallRadioButton.text"),
+    (WALL_PANEL, "slopingWallHeightAtStartLabel.text"),
     (WALL_PANEL, "slopingWallHeightAtEndLabel.text"),
     (WALL_PANEL, "thicknessLabel.text", unit),
     (WALL_PANEL, "arcExtentLabel.text"),
     (WALL_PANEL, "arcExtentSpinner.tooltip"),
+    (WALL_PANEL, "MODIFY_LEFT_SIDE_BASEBOARD.Name"),
+    (WALL_PANEL, "MODIFY_RIGHT_SIDE_BASEBOARD.Name"),
+    (WALL_PANEL, "leftSideColorDialog.title"),
+    (WALL_PANEL, "rightSideColorDialog.title"),
     (WALL_PANEL, "leftSideBaseboardDialog.title"),
     (WALL_PANEL, "rightSideBaseboardDialog.title"),
+    (WALL_CONTROLLER, "leftSideTextureTitle"),
+    (WALL_CONTROLLER, "rightSideTextureTitle"),
     (BASEBOARD_CHOICE, "visibleCheckBox.text"),
     (BASEBOARD_CHOICE, "sameColorAsWallRadioButton.text"),
     (BASEBOARD_CHOICE, "colorRadioButton.text"),
@@ -125,6 +141,21 @@ const TEXT_RESOURCES: &[ResourceSpec] = resources![
     (ROOM_PANEL, "ceilingShinyRadioButton.text"),
     (ROOM_PANEL, "ceilingFlatCheckBox.text"),
     (ROOM_PANEL, "splitSurroundingWallsCheckBox.tooltip"),
+    (ROOM_PANEL, "splitSurroundingWallsCheckBox.text"),
+    (ROOM_PANEL, "wallSidesPanel.title"),
+    (ROOM_PANEL, "wallSidesColorRadioButton.text"),
+    (ROOM_PANEL, "wallSidesTextureRadioButton.text"),
+    (ROOM_PANEL, "wallSidesMattRadioButton.text"),
+    (ROOM_PANEL, "wallSidesShinyRadioButton.text"),
+    (ROOM_PANEL, "wallSidesBaseboardPanel.title"),
+    (ROOM_PANEL, "floorColorDialog.title"),
+    (ROOM_PANEL, "ceilingColorDialog.title"),
+    (ROOM_PANEL, "wallSidesColorDialog.title"),
+    (BASEBOARD_CHOICE, "colorDialog.title"),
+    (ROOM_CONTROLLER, "floorTextureTitle"),
+    (ROOM_CONTROLLER, "ceilingTextureTitle"),
+    (ROOM_CONTROLLER, "wallSidesTextureTitle"),
+    (BASEBOARD_CHOICE_CONTROLLER, "baseboardTextureTitle"),
     (POLYLINE_PANEL, "polyline.title"),
     (POLYLINE_PANEL, "thicknessLabel.text", unit),
     (POLYLINE_PANEL, "arrowsStyleLabel.text"),
@@ -140,10 +171,17 @@ const TEXT_RESOURCES: &[ResourceSpec] = resources![
     (DIMENSION_LINE_PANEL, "xLabel.text", unit),
     (DIMENSION_LINE_PANEL, "yLabel.text", unit),
     (DIMENSION_LINE_PANEL, "elevationLabel.text", unit),
+    (DIMENSION_LINE_PANEL, "distanceToEndPointLabel.text", unit),
     (DIMENSION_LINE_PANEL, "offsetLabel.text", unit),
+    (DIMENSION_LINE_PANEL, "planDimensionLineRadioButton.text"),
+    (
+        DIMENSION_LINE_PANEL,
+        "elevationDimensionLineRadioButton.text"
+    ),
     (DIMENSION_LINE_PANEL, "stylePanel.title"),
     (DIMENSION_LINE_PANEL, "lengthFontSizeLabel.text", unit),
     (DIMENSION_LINE_PANEL, "colorLabel.text"),
+    (DIMENSION_LINE_PANEL, "colorDialog.title"),
     (DIMENSION_LINE_PANEL, "rendering3DPanel.title"),
     (DIMENSION_LINE_PANEL, "visibleIn3DViewCheckBox.text"),
     (DIMENSION_LINE_PANEL, "pitchLabel.text"),
@@ -400,7 +438,16 @@ const MNEMONIC_RESOURCES: &[(&str, &str)] = &[
     (DIMENSION_LINE_PANEL, "xLabel.mnemonic"),
     (DIMENSION_LINE_PANEL, "yLabel.mnemonic"),
     (DIMENSION_LINE_PANEL, "elevationLabel.mnemonic"),
+    (DIMENSION_LINE_PANEL, "distanceToEndPointLabel.mnemonic"),
     (DIMENSION_LINE_PANEL, "offsetLabel.mnemonic"),
+    (
+        DIMENSION_LINE_PANEL,
+        "planDimensionLineRadioButton.mnemonic",
+    ),
+    (
+        DIMENSION_LINE_PANEL,
+        "elevationDimensionLineRadioButton.mnemonic",
+    ),
     (DIMENSION_LINE_PANEL, "lengthFontSizeLabel.mnemonic"),
     (DIMENSION_LINE_PANEL, "visibleIn3DViewCheckBox.mnemonic"),
     (DIMENSION_LINE_PANEL, "pitch0DegreeRadioButton.mnemonic"),
@@ -454,14 +501,29 @@ const MNEMONIC_RESOURCES: &[(&str, &str)] = &[
 ];
 
 pub const PLAN_DIALOG_ACTIONS: &[&str] = &[
-    "UNDO", "REDO", "CUT", "COPY", "PASTE", "PASTE_STYLE", "DELETE",
-    "MODIFY_FURNITURE", "GROUP_FURNITURE", "UNGROUP_FURNITURE",
-    "ALIGN_FURNITURE_ON_TOP", "ALIGN_FURNITURE_ON_BOTTOM",
-    "ALIGN_FURNITURE_ON_LEFT", "ALIGN_FURNITURE_ON_RIGHT",
-    "ALIGN_FURNITURE_ON_FRONT_SIDE", "ALIGN_FURNITURE_ON_BACK_SIDE",
-    "ALIGN_FURNITURE_ON_LEFT_SIDE", "ALIGN_FURNITURE_ON_RIGHT_SIDE",
-    "ALIGN_FURNITURE_SIDE_BY_SIDE", "DISTRIBUTE_FURNITURE_HORIZONTALLY",
-    "DISTRIBUTE_FURNITURE_VERTICALLY", "RESET_FURNITURE_ELEVATION", "EXPORT_TO_SVG",
+    "UNDO",
+    "REDO",
+    "CUT",
+    "COPY",
+    "PASTE",
+    "PASTE_STYLE",
+    "DELETE",
+    "MODIFY_FURNITURE",
+    "GROUP_FURNITURE",
+    "UNGROUP_FURNITURE",
+    "ALIGN_FURNITURE_ON_TOP",
+    "ALIGN_FURNITURE_ON_BOTTOM",
+    "ALIGN_FURNITURE_ON_LEFT",
+    "ALIGN_FURNITURE_ON_RIGHT",
+    "ALIGN_FURNITURE_ON_FRONT_SIDE",
+    "ALIGN_FURNITURE_ON_BACK_SIDE",
+    "ALIGN_FURNITURE_ON_LEFT_SIDE",
+    "ALIGN_FURNITURE_ON_RIGHT_SIDE",
+    "ALIGN_FURNITURE_SIDE_BY_SIDE",
+    "DISTRIBUTE_FURNITURE_HORIZONTALLY",
+    "DISTRIBUTE_FURNITURE_VERTICALLY",
+    "RESET_FURNITURE_ELEVATION",
+    "EXPORT_TO_SVG",
     "SELECT",
     "PAN",
     "CREATE_WALLS",
@@ -535,6 +597,9 @@ pub struct PlanDialogLocalization {
     unit_name: String,
     square_meter_unit: String,
     square_foot_unit: String,
+    wall_orientation_start: String,
+    wall_orientation_end: String,
+    wall_orientation_description: String,
     pub ok: String,
     pub cancel: String,
     pub apply: String,
@@ -615,6 +680,9 @@ impl PlanDialogLocalization {
             ))
             .cloned()
             .unwrap_or_else(|| "Apply".to_owned());
+        let wall_orientation = catalog.lookup_class(WALL_PANEL, "wallOrientationLabel.text")?;
+        let (wall_orientation_start, wall_orientation_end, wall_orientation_description) =
+            wall_orientation_parts(&wall_orientation);
         Ok(Self {
             language: catalog.selected_language().to_owned(),
             values,
@@ -625,6 +693,9 @@ impl PlanDialogLocalization {
             unit_name,
             square_meter_unit: catalog.lookup_class(LENGTH_UNIT, "squareMeterUnit")?,
             square_foot_unit: catalog.lookup_class(LENGTH_UNIT, "squareFootUnit")?,
+            wall_orientation_start,
+            wall_orientation_end,
+            wall_orientation_description,
             ok,
             cancel,
             apply,
@@ -736,6 +807,15 @@ impl PlanDialogLocalization {
 
     pub fn length_unit_name(&self) -> &str {
         &self.unit_name
+    }
+
+    #[must_use]
+    pub fn wall_orientation(&self) -> (&str, &str, &str) {
+        (
+            &self.wall_orientation_start,
+            &self.wall_orientation_end,
+            &self.wall_orientation_description,
+        )
     }
 
     /// Java `LengthUnit#centimeterToUnit`: the value a spinner must show for a
@@ -912,6 +992,36 @@ fn jdk_button(
     (text, mnemonic)
 }
 
+fn wall_orientation_parts(value: &str) -> (String, String, String) {
+    let bold_values = value
+        .match_indices("<b>")
+        .filter_map(|(start, _)| {
+            let start = start + 3;
+            let end = value[start..].find("</b>")? + start;
+            Some(plain_resource_text(&value[start..end]))
+        })
+        .collect::<Vec<_>>();
+    let description = value
+        .rfind("rowspan=\"2\">")
+        .map(|start| start + "rowspan=\"2\">".len())
+        .and_then(|start| {
+            let end = value[start..].find("</td>")? + start;
+            Some(plain_resource_text(&value[start..end]))
+        })
+        .unwrap_or_else(|| plain_resource_text(value));
+    (
+        bold_values
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Start".to_owned()),
+        bold_values
+            .get(1)
+            .cloned()
+            .unwrap_or_else(|| "End".to_owned()),
+        description,
+    )
+}
+
 fn plain_resource_text(value: &str) -> String {
     let mut output = String::new();
     let mut in_tag = false;
@@ -959,6 +1069,25 @@ mod tests {
     fn source_root() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../sweethome3d-code-r9047-trunk/SweetHome3D/src")
+    }
+
+    #[test]
+    fn wall_orientation_copy_is_extracted_from_java_html() {
+        let localization = PlanDialogLocalization::load(
+            &source_root(),
+            "en",
+            PreferenceLengthUnit::Meter,
+            "Windows 11",
+            LabelPlatform::Other,
+        )
+        .unwrap();
+        let (start, end, description) = localization.wall_orientation();
+        assert_eq!(start, "Start");
+        assert_eq!(end, "End");
+        assert_eq!(
+            description,
+            "The left side of a wall is at left, when you go through the wall from its start point to its end point."
+        );
     }
 
     #[test]

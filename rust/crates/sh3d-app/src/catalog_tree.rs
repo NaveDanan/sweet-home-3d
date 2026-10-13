@@ -647,7 +647,9 @@ pub(crate) fn catalog_item_row(
     );
     // The wrapper reports drag gestures; the inner row reports clicks.
     // Preserve both so single/double click still selects/adds catalog furniture.
-    drag.response.interact(egui::Sense::click()).union(drag.inner)
+    drag.response
+        .interact(egui::Sense::click())
+        .union(drag.inner)
 }
 
 /// Draws a decoded icon letterboxed into `bounds`, never upscaling past its
@@ -912,14 +914,30 @@ mod tests {
         });
         let point = rect.center();
         let mut clicked = false;
-        let _ = context.run_ui(input(vec![
-            egui::Event::PointerMoved(point),
-            egui::Event::PointerButton { pos: point, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
-            egui::Event::PointerButton { pos: point, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
-        ]), |ui| {
-            clicked = catalog_item_row(ui, &item, false, None).clicked();
-        });
-        assert!(clicked, "the drag source must preserve the row's click response");
+        let _ = context.run_ui(
+            input(vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]),
+            |ui| {
+                clicked = catalog_item_row(ui, &item, false, None).clicked();
+            },
+        );
+        assert!(
+            clicked,
+            "the drag source must preserve the row's click response"
+        );
     }
 
     #[test]

@@ -7,6 +7,10 @@ use sh3d_photo::{
     PhotoScene, PhotoSunSky, render, render_with_sun_sky,
 };
 
+use crate::render_dialogs::{
+    camera_date_parts, camera_time_parts, camera_time_with_date, camera_time_with_time,
+};
+
 pub const JAVA_MIN_PHOTO_DIMENSION: u32 = 10;
 pub const JAVA_MAX_PHOTO_DIMENSION: u32 = 10_000;
 pub const PHOTO_QUALITY_LEVELS: u32 = 4;
@@ -84,6 +88,36 @@ impl PhotoDialogState {
     #[must_use]
     pub fn advanced_controls_visible(&self) -> bool {
         self.quality >= 2
+    }
+
+    #[must_use]
+    pub fn date_parts(&self) -> (i32, u32, u32) {
+        camera_date_parts(self.time_millis)
+    }
+
+    #[must_use]
+    pub fn time_parts(&self) -> (u32, u32) {
+        camera_time_parts(self.time_millis)
+    }
+
+    pub fn set_date_parts(&mut self, year: i32, month: u32, day: u32) {
+        self.time_millis = camera_time_with_date(self.time_millis, year, month, day);
+    }
+
+    pub fn set_time_parts(&mut self, hour: u32, minute: u32) {
+        self.time_millis = camera_time_with_time(self.time_millis, hour, minute);
+    }
+
+    /// Whether the sun is above the horizon at the photo's time.
+    #[must_use]
+    pub fn is_daylight(&self, home: &Home) -> bool {
+        let mut camera = match home.active_camera {
+            sh3d_core::CameraKind::Top => home.top_camera.clone(),
+            sh3d_core::CameraKind::Observer => home.observer_camera.clone(),
+        };
+        camera.time = self.time_millis;
+        PhotoSunSky::from_home_camera(home, &camera)
+            .is_ok_and(|sun_sky| sun_sky.sun_elevation_radians > 0.0)
     }
 
     #[must_use]
@@ -281,6 +315,7 @@ mod tests {
         let camera = PhotoCamera {
             camera_to_world: Mat4::IDENTITY,
             horizontal_field_of_view_radians: 1.0,
+            projection_offset: [0.0; 2],
             lens: PhotoLens::Pinhole,
             focus_distance_cm: 250.0,
             lens_radius_cm: 1.0,

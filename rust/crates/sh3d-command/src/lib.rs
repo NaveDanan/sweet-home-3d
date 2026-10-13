@@ -10,6 +10,7 @@
 mod background_image_controller;
 mod camera_controller;
 mod clipboard_controller;
+mod drawing_set_controller;
 mod furniture_controller;
 mod furniture_price;
 mod home_furniture_controller;
@@ -18,6 +19,7 @@ mod level_controller;
 mod plan_edit_controller;
 mod plan_object_controller;
 mod plan_snapping;
+mod terrain_controller;
 mod wall_room_controller;
 
 pub use background_image_controller::{
@@ -43,6 +45,7 @@ pub use clipboard_controller::{
     HOME_UNDO_PASTE_KEY, HOME_UNDO_PASTE_STYLE_KEY, HOME_UNDO_PASTE_TO_GROUP_KEY, HomeClipboard,
     PASTE_OFFSET_CM,
 };
+pub use drawing_set_controller::{DrawingSetController, validate_drawing_set};
 pub use furniture_controller::{
     FURNITURE_PROPERTIES_ORDER, FurnitureAdditionEdit, FurnitureController,
     FurnitureControllerError,
@@ -87,10 +90,12 @@ pub use plan_snapping::{
     JAVA_PLAN_SNAP_MARGIN_PX, PlanLengthUnit, PlanSnap, PlanSnapEndpoint, PlanSnapService,
     PlanSnapTarget, PlanSnappingOptions, door_window_center_distance_cm,
 };
+pub use terrain_controller::{TerrainController, validate_terrain};
 pub use wall_room_controller::{
-    ROOM_UNDO_MODIFY_KEY, RoomController, RoomEditController, RoomModification,
-    SurfaceEditControllerError, SurfacePaint, WALL_UNDO_MODIFY_KEY, WallController,
-    WallEditController, WallModification,
+    BaseboardPaint, NEW_WALL_BASEBOARD_HEIGHT, NEW_WALL_BASEBOARD_THICKNESS, ROOM_UNDO_MODIFY_KEY,
+    RoomController, RoomEditController, RoomModification, RoomWallSide, SurfaceEditControllerError,
+    SurfacePaint, WALL_UNDO_MODIFY_KEY, WallController, WallEditController, WallModification,
+    WallSideKind, WallSidesBaseboardModification,
 };
 
 mod site_controller;

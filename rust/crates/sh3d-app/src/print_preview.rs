@@ -136,6 +136,10 @@ pub struct PrintPreviewFurnitureRow {
     pub width_cm: f32,
     pub depth_cm: f32,
     pub height_cm: f32,
+    /// Width, depth and height formatted in the home's length unit.
+    pub width_text: String,
+    pub depth_text: String,
+    pub height_text: String,
     /// Configured Java furniture columns in visible order.
     pub cells: Vec<(String, String)>,
 }
@@ -341,11 +345,20 @@ impl PrintPreviewDocument {
             width_cm: piece.width,
             depth_cm: piece.depth,
             height_cm: piece.height,
+            width_text: options
+                .furniture_length_format
+                .format_with_unit(piece.width),
+            depth_text: options
+                .furniture_length_format
+                .format_with_unit(piece.depth),
+            height_text: options
+                .furniture_length_format
+                .format_with_unit(piece.height),
             cells: columns
                 .iter()
                 .map(|column| {
                     (
-                        column.english_header().to_owned(),
+                        column.english_header_with_unit(options.furniture_length_format),
                         furniture_field(home, piece, column, options.furniture_length_format),
                     )
                 })

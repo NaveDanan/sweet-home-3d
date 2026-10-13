@@ -2,9 +2,11 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Texture2D.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/Package.h"
+#include "Sh3dSceneActor.h"
 
 namespace
 {
@@ -52,6 +54,68 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FSh3dMaterialGeometryUpdateTest,
     "SweetHome3D.LiveViewport.Material.GeometryUpdateChangesFamilyAndDeletesOnlyTargetBindings",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSh3dOpticalGlassFamilyTest,
+    "SweetHome3D.LiveViewport.Material.OpticalGlassIsASeparateAtomicShaderFamily",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSh3dOpticalGlassFamilyTest::RunTest(const FString& Parameters)
+{
+    const FString BindingId = FString::ChrN(64, TEXT('f'));
+    const auto Legacy = MaterialBinding(*BindingId, TEXT("furniture:window"),
+        ESh3dMaterialAlphaMode::Translucent, false, false);
+    TestFalse(TEXT("omitted optical intent retains legacy family"), Legacy.Family.bThinTranslucent);
+    auto Optical = Legacy;
+    Optical.Family.bThinTranslucent = true;
+    Optical.State.Opacity = 0.5f;
+    TestFalse(TEXT("optical intent changes shader family identity"), Legacy.Family == Optical.Family);
+    TestEqual(TEXT("optical glass selects its one-sided parent"),
+        Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(Optical.Family),
+        FString(TEXT("/Game/Materials/M_SH3D_ThinTranslucent.M_SH3D_ThinTranslucent")));
+    auto TwoSided = Optical.Family;
+    TwoSided.bTwoSided = true;
+    TestEqual(TEXT("optical glass selects its two-sided parent"),
+        Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(TwoSided),
+        FString(TEXT("/Game/Materials/M_SH3D_ThinTranslucentTwoSided.M_SH3D_ThinTranslucentTwoSided")));
+
+    FSh3dMaterialStateStore Store;
+    FString Error;
+    TestTrue(TEXT("legacy binding registers"), Store.Register(Legacy, Error));
+    TestFalse(TEXT("a scalar update cannot replace the glass shader"),
+        Store.ApplyStateUpdate(1, {Optical}, {}, Error));
+    FSh3dMaterialBindingDescriptor Current;
+    TestTrue(TEXT("binding survives rejected scalar update"), Store.Find(BindingId, Current));
+    TestFalse(TEXT("rejected update retains legacy optical intent"), Current.Family.bThinTranslucent);
+    TestEqual(TEXT("rejected update retains opacity"), Current.State.Opacity, Legacy.State.Opacity);
+    TestTrue(TEXT("geometry update may change the shader family"),
+        Store.ApplyGeometryUpdate({Optical}, {}, {}, Error));
+    TestTrue(TEXT("replacement binding is available"), Store.Find(BindingId, Current));
+    TestTrue(TEXT("replacement keeps optical intent"), Current.Family.bThinTranslucent);
+
+    auto Invalid = Optical;
+    Invalid.MaterialBindingId = FString::ChrN(64, TEXT('e'));
+    Invalid.Family.AlphaMode = ESh3dMaterialAlphaMode::Opaque;
+    Invalid.State.Opacity = 1.0f;
+    TestFalse(TEXT("optical intent requires a translucent binding"), Store.Register(Invalid, Error));
+
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    ASh3dSceneActor* Actor = World->SpawnActor<ASh3dSceneActor>();
+    TestNotNull(TEXT("scene fixture is available"), Actor);
+    if (Actor)
+    {
+        TestEqual(TEXT("scene selects the optical shader family"),
+            Actor->MaterialFamilyAssetPath(Optical.Family),
+            Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(Optical.Family));
+        Actor->bLegacyOpticalGlass = true;
+        TestEqual(TEXT("diagnostic override selects the original shader without changing descriptors"),
+            Actor->MaterialFamilyAssetPath(Optical.Family),
+            Sh3dMaterialRuntime::PrecompiledFamilyAssetPath(Legacy.Family));
+        TestTrue(TEXT("diagnostic leaves optical descriptor unchanged"), Optical.Family.bThinTranslucent);
+    }
+    World->DestroyWorld(false);
+    return true;
+}
 
 bool FSh3dPrecompiledMaterialFamiliesTest::RunTest(const FString& Parameters)
 {
@@ -170,7 +234,8 @@ bool FSh3dDynamicMaterialParametersTest::RunTest(const FString& Parameters)
         FName(TEXT("MetallicTexture")),
         FName(TEXT("OcclusionTexture")),
         FName(TEXT("EmissiveTexture")),
-        FName(TEXT("OpacityTexture"))})
+        FName(TEXT("OpacityTexture")),
+        FName(TEXT("HeightTexture"))})
     {
         TestTrue(*FString::Printf(TEXT("precompiled parent exposes %s"), *Name.ToString()),
             TextureParameters.ContainsByPredicate(
@@ -180,6 +245,12 @@ bool FSh3dDynamicMaterialParametersTest::RunTest(const FString& Parameters)
             ScalarParameters.ContainsByPredicate(
                 [UseName](const FMaterialParameterInfo& Parameter) { return Parameter.Name == UseName; }));
     }
+    TestTrue(TEXT("precompiled parent exposes HeightScale"),
+        ScalarParameters.ContainsByPredicate(
+            [](const FMaterialParameterInfo& Parameter)
+            {
+                return Parameter.Name == FName(TEXT("HeightScale"));
+            }));
     TestTrue(TEXT("precompiled parent exposes MetallicRoughnessPacked"),
         ScalarParameters.ContainsByPredicate(
             [](const FMaterialParameterInfo& Parameter)

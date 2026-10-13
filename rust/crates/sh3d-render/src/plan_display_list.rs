@@ -11,10 +11,11 @@ use sh3d_core::{
 };
 
 use crate::{
-    BackgroundImageError, BackgroundImageOwner, FurniturePlanImageKind, ImageInterpolation,
-    PlanBackgroundImageResolver, PlanFontMetricsProvider, PlanFontRequest, PlanRasterImage,
-    PlanTextLayout, ResolvedFurniturePlanImage, ResolvedPlanAssets, ResolvedPlanBackgroundImage,
-    WINDOWS_TAHOMA_FONT_METRICS,
+    BackgroundImageError, BackgroundImageOwner, DEFAULT_WALL_PATTERN, FurniturePlanImageKind,
+    ImageInterpolation, PlanBackgroundImageResolver, PlanFontMetricsProvider, PlanFontRequest,
+    PlanRasterImage, PlanTextLayout, ResolvedFurniturePlanImage, ResolvedPlanAssets,
+    ResolvedPlanBackgroundImage, WALL_PATTERN_TILE_PX, WINDOWS_TAHOMA_FONT_METRICS,
+    effective_wall_pattern, wall_pattern_image,
 };
 use std::sync::Arc;
 
@@ -56,10 +57,15 @@ pub enum LengthUnitSystem {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanMeasurementFormat {
+    Millimeters,
     /// Java `LengthUnit.CENTIMETER` and its square-meter area formatter.
     Centimeters,
+    Meters,
     /// Java `LengthUnit.INCH`: feet/inches rounded to eighths and integer sq ft.
     FeetAndInches,
+    InchFractions,
+    DecimalInches,
+    DecimalFeet,
 }
 
 impl PlanMeasurementFormat {
@@ -72,20 +78,38 @@ impl PlanMeasurementFormat {
 
     pub fn format_length_cm(self, length_cm: f32) -> String {
         match self {
+            Self::Millimeters => format_decimal(f64::from(length_cm) * 10.0, 0),
             Self::Centimeters => format_decimal(f64::from(length_cm), 1),
+            Self::Meters => {
+                let value = format_decimal(f64::from(length_cm) / 100.0, 3);
+                match value.split_once('.') {
+                    None => format!("{value}.00"),
+                    Some((_, decimals)) if decimals.len() == 1 => format!("{value}0"),
+                    _ => value,
+                }
+            }
             Self::FeetAndInches => format_feet_inches(length_cm),
+            Self::InchFractions => format_inches(length_cm),
+            Self::DecimalInches => format_decimal(f64::from(length_cm / 2.54), 3),
+            Self::DecimalFeet => format_decimal(f64::from(length_cm / 30.48), 3),
         }
     }
 
     pub fn format_area_cm2(self, area_cm2: f32) -> String {
         match self {
-            Self::Centimeters => {
+            Self::Millimeters | Self::Centimeters | Self::Meters => {
                 format!("{} m²", format_decimal(f64::from(area_cm2) / 10_000.0, 2))
             }
-            Self::FeetAndInches => {
-                let square_feet =
-                    (f64::from(area_cm2) / (30.48_f64 * 30.48)).round_ties_even() as i64;
-                format!("{} sq ft", grouped_integer(square_feet))
+            Self::FeetAndInches | Self::InchFractions | Self::DecimalInches | Self::DecimalFeet => {
+                let square_feet = f64::from(area_cm2) / (30.48_f64 * 30.48);
+                if matches!(self, Self::DecimalInches | Self::DecimalFeet) {
+                    format!("{} sq ft", format_decimal(square_feet, 2))
+                } else {
+                    format!(
+                        "{} sq ft",
+                        grouped_integer(square_feet.round_ties_even() as i64)
+                    )
+                }
             }
         }
     }
@@ -144,6 +168,11 @@ pub struct PlanDisplayOptions {
     pub show_furniture_names: bool,
     /// Java `UserPreferences.isRoomFloorColoredOrTextured()`.
     pub room_floor_colored_or_textured: bool,
+    /// Java `UserPreferences.getWallPattern()`: the pattern painted in walls
+    /// whose own `pattern` is unset. Built-in pattern names only.
+    pub wall_pattern: String,
+    /// Font for text whose model style doesn't choose its own family.
+    pub default_font_name: Option<String>,
 }
 
 impl Default for PlanDisplayOptions {
@@ -157,6 +186,8 @@ impl Default for PlanDisplayOptions {
             compass: CompassDisplay::default(),
             show_furniture_names: false,
             room_floor_colored_or_textured: true,
+            wall_pattern: DEFAULT_WALL_PATTERN.to_owned(),
+            default_font_name: None,
         }
     }
 }
@@ -259,6 +290,23 @@ fn format_feet_inches(length_cm: f32) -> String {
     }
 }
 
+fn format_inches(length_cm: f32) -> String {
+    const FRACTIONS: [char; 7] = ['⅛', '¼', '⅜', '½', '⅝', '¾', '⅞'];
+    let eighths = (length_cm.abs() / 2.54 * 8.0).round() as u64;
+    let whole = eighths / 8;
+    let fraction = (eighths % 8) as usize;
+    let sign = if length_cm.is_sign_negative() {
+        "-"
+    } else {
+        ""
+    };
+    if fraction == 0 {
+        format!("{sign}{whole}\"")
+    } else {
+        format!("{sign}{whole}{}\"", FRACTIONS[fraction - 1])
+    }
+}
+
 pub(crate) fn grouped_integer(value: i64) -> String {
     let negative = value.is_negative();
     let digits = value.unsigned_abs().to_string();
@@ -283,6 +331,10 @@ pub enum PlanLayer {
     Grid = 1,
     OtherLevels = 5,
     Compass = 10,
+    TerrainAnalysis = 11,
+    TerrainContours = 12,
+    TerrainObjects = 13,
+    TerrainMarkers = 15,
     Rooms = 20,
     Walls = 30,
     Furniture = 40,
@@ -294,6 +346,8 @@ pub enum PlanLayer {
     FurnitureText = 80,
     Labels = 90,
     LabelSelection = 91,
+    SectionMarkers = 92,
+    TerrainSelection = 99,
     CompassSelection = 100,
     RoomSelection = 101,
     WallSelection = 102,
@@ -314,6 +368,16 @@ pub enum PlanItemKind {
     Polyline,
     DimensionLine,
     Label,
+    TerrainControl,
+    TerrainSurveyPoint,
+    TerrainSurveyContour,
+    TerrainSurveyBreakline,
+    TerrainSurveyRegion,
+    TerrainSurveyStep,
+    TerrainReferenceLine,
+    TerrainSketchPoint,
+    TerrainSketchLink,
+    SectionMarker,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,6 +500,19 @@ pub enum StyleRole {
     FurnitureOutline,
     DoorWindowCutout,
     DoorWindowSash,
+    TerrainExistingContour,
+    TerrainProposedContour,
+    TerrainSurvey,
+    TerrainSpotElevation,
+    TerrainGradeLimit,
+    TerrainPad,
+    TerrainRetainingWall,
+    TerrainPath,
+    TerrainGradeArrow,
+    TerrainNoData,
+    TerrainAnalysis,
+    TerrainIssue,
+    SectionMarker,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -456,6 +533,39 @@ pub struct PlanRasterFill {
     pub repeat: RasterRepeat,
     pub opacity: f32,
     pub interpolation: ImageInterpolation,
+    /// Multiplies every sampled pixel. Wall pattern tiles are white alpha
+    /// masks tinted with the plan ink, like `SwingTools.getPatternImage`.
+    pub tint: Option<Color>,
+}
+
+impl PlanRasterFill {
+    /// Tinted, non-premultiplied RGBA8 pixels, for backends without a
+    /// per-primitive colour multiplier.
+    #[must_use]
+    pub fn tinted_rgba8(&self) -> std::borrow::Cow<'_, [u8]> {
+        let Some(tint) = self.tint else {
+            return std::borrow::Cow::Borrowed(&self.image.rgba8);
+        };
+        let channels = [
+            (tint.0 >> 16) & 0xFF,
+            (tint.0 >> 8) & 0xFF,
+            tint.0 & 0xFF,
+            (tint.0 >> 24) & 0xFF,
+        ];
+        std::borrow::Cow::Owned(
+            self.image
+                .rgba8
+                .chunks_exact(4)
+                .flat_map(|pixel| {
+                    let mut out = [0u8; 4];
+                    for (index, value) in pixel.iter().enumerate() {
+                        out[index] = ((u32::from(*value) * channels[index] + 127) / 255) as u8;
+                    }
+                    out
+                })
+                .collect(),
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -482,6 +592,7 @@ impl DrawStyle {
     fn text(
         role: StyleRole,
         model_style: Option<&ModelTextStyle>,
+        default_font_name: Option<&str>,
         default_size_cm: f32,
         color: Color,
         outline_color: Option<Color>,
@@ -501,6 +612,7 @@ impl DrawStyle {
                 )
             },
         );
+        let font_name = font_name.or_else(|| default_font_name.map(str::to_owned));
         let request = PlanFontRequest {
             family: font_name.clone(),
             size: size_cm,
@@ -601,6 +713,7 @@ impl PlanDisplayEntry<'_> {
 pub struct PlanDisplayList {
     background_image: Option<BackgroundImageDraw>,
     primitives: Vec<DrawPrimitive>,
+    default_font_name: Option<String>,
 }
 
 impl PlanDisplayList {
@@ -689,6 +802,7 @@ impl PlanDisplayList {
         metrics_provider: &dyn PlanFontMetricsProvider,
     ) -> Self {
         let mut list = Self {
+            default_font_name: options.default_font_name.clone(),
             background_image: background_image.map(|image| BackgroundImageDraw {
                 layer: PlanLayer::BackgroundImage,
                 image,
@@ -707,6 +821,7 @@ impl PlanDisplayList {
         if options.compass.visible && options.compass.diameter_cm > 0.0 {
             list.push_compass(&home.compass.id, options.compass);
         }
+        list.push_terrain_plan(home, options.length_unit, pixel_cm, metrics_provider);
 
         let mut rooms = home
             .rooms
@@ -726,13 +841,14 @@ impl PlanDisplayList {
                 assets.and_then(|assets| assets.room_floor_texture(&room.id)),
             );
         }
-        for wall in home
-            .walls
-            .iter()
-            .filter(|wall| wall_is_viewable(home, wall, selected_level))
-        {
-            list.push_wall(home, wall, pixel_cm);
-        }
+        list.push_walls(
+            home,
+            home.walls
+                .iter()
+                .filter(|wall| wall_is_viewable(home, wall, selected_level)),
+            pixel_cm,
+            &options.wall_pattern,
+        );
 
         let mut furniture = home
             .furniture
@@ -794,61 +910,141 @@ impl PlanDisplayList {
             list.push_label(label, pixel_cm, metrics_provider);
         }
         list.apply_site(home, viewport, options, metrics_provider);
+        if let Some(drawings) = &home.drawing_set {
+            list.push_section_markers(drawings, viewport.bounds_cm, pixel_cm, metrics_provider);
+        }
         debug_assert!(list.is_layer_ordered());
         list
     }
 
-    fn apply_site(&mut self, home: &Home, viewport: PlanViewport, options: &PlanDisplayOptions, metrics: &dyn PlanFontMetricsProvider) {
-        let Some(site) = home.site.as_ref() else { return; };
+    fn apply_site(
+        &mut self,
+        home: &Home,
+        viewport: PlanViewport,
+        options: &PlanDisplayOptions,
+        metrics: &dyn PlanFontMetricsProvider,
+    ) {
+        let Some(site) = home.site.as_ref() else {
+            return;
+        };
         self.dim_site_grid(site);
         let off = home.off_site_ids();
         for p in &mut self.primitives {
-            if p.source.as_ref().is_some_and(|source| off.contains(&source.id)) {
-                if let Some(stroke) = &mut p.style.stroke { stroke.color.0 = (stroke.color.0 & 0x00ff_ffff) | 0x6000_0000; }
-                if let Some(fill) = &mut p.style.fill { fill.0 = (fill.0 & 0x00ff_ffff) | 0x6000_0000; }
-                if let Some(text) = &mut p.style.text { text.color.0 = (text.color.0 & 0x00ff_ffff) | 0x6000_0000; }
+            if p.source
+                .as_ref()
+                .is_some_and(|source| off.contains(&source.id))
+            {
+                if let Some(stroke) = &mut p.style.stroke {
+                    stroke.color.0 = (stroke.color.0 & 0x00ff_ffff) | 0x6000_0000;
+                }
+                if let Some(fill) = &mut p.style.fill {
+                    fill.0 = (fill.0 & 0x00ff_ffff) | 0x6000_0000;
+                }
+                if let Some(text) = &mut p.style.text {
+                    text.color.0 = (text.color.0 & 0x00ff_ffff) | 0x6000_0000;
+                }
             }
         }
-        if !site.visible { return; }
+        if !site.visible {
+            return;
+        }
         let pixel = 1.0 / viewport.pixels_per_centimeter;
         let points = site.corners();
-        let mut stroke = StrokeStyle::solid(Color::from_rgb(0x368776), pixel*1.5);
-        stroke.dash_pattern_cm = vec![pixel*8.0,pixel*5.0];
-        self.push(DrawPrimitive { layer: PlanLayer::Labels, source: None,
+        let mut stroke = StrokeStyle::solid(Color::from_rgb(0x368776), pixel * 1.5);
+        stroke.dash_pattern_cm = vec![pixel * 8.0, pixel * 5.0];
+        self.push(DrawPrimitive {
+            layer: PlanLayer::Labels,
+            source: None,
             style: DrawStyle::shape(StyleRole::Dimension, None, Some(stroke)),
-            geometry: PrimitiveGeometry::Polyline { points_cm: points.to_vec(), closed: true } });
-        let format = options.measurement_format.unwrap_or_else(|| PlanMeasurementFormat::for_unit_system(options.length_unit));
-        for (a,b,length) in [(0,1,site.width),(1,2,site.depth)] {
-            self.push_text(PlanLayer::Labels, PrimitiveSource {kind: PlanItemKind::Compass, id:site.id.clone()},
+            geometry: PrimitiveGeometry::Polyline {
+                points_cm: points.to_vec(),
+                closed: true,
+            },
+        });
+        let format = options
+            .measurement_format
+            .unwrap_or_else(|| PlanMeasurementFormat::for_unit_system(options.length_unit));
+        for (a, b, length) in [(0, 1, site.width), (1, 2, site.depth)] {
+            self.push_text(
+                PlanLayer::Labels,
+                PrimitiveSource {
+                    kind: PlanItemKind::Compass,
+                    id: site.id.clone(),
+                },
                 StyleRole::DimensionText,
-                (points[a]+points[b])*0.5 + Vec2::from_angle(site.angle).rotate(if a==0 {Vec2::new(0.0,18.0*pixel)} else {Vec2::new(-42.0*pixel,0.0)}), site.angle,
-                match options.length_unit { LengthUnitSystem::Metric => format!("{:.2} m", length/100.0), LengthUnitSystem::Imperial => format.format_length_cm(length) }, None, 14.0*pixel, Color::from_rgb(0x368776), None,None,metrics);
+                (points[a] + points[b]) * 0.5
+                    + Vec2::from_angle(site.angle).rotate(if a == 0 {
+                        Vec2::new(0.0, 18.0 * pixel)
+                    } else {
+                        Vec2::new(-42.0 * pixel, 0.0)
+                    }),
+                site.angle,
+                match options.length_unit {
+                    LengthUnitSystem::Metric => format!("{:.2} m", length / 100.0),
+                    LengthUnitSystem::Imperial => format.format_length_cm(length),
+                },
+                None,
+                14.0 * pixel,
+                Color::from_rgb(0x368776),
+                None,
+                None,
+                metrics,
+            );
             self.primitives.last_mut().unwrap().source = None;
         }
     }
 
     pub fn dim_site_grid(&mut self, site: &sh3d_core::Site) {
-        let mut result=Vec::new();
+        let mut result = Vec::new();
         for primitive in self.primitives.drain(..) {
-            if primitive.layer!=PlanLayer::Grid { result.push(primitive); continue; }
-            let PrimitiveGeometry::Line {from_cm,to_cm} = primitive.geometry else { result.push(primitive); continue; };
-            let a=site.local_point(from_cm); let b=site.local_point(to_cm); let delta=b-a;
-            let half=Vec2::new(site.width,site.depth)*0.5;
-            let mut lo:f32=0.0; let mut hi:f32=1.0;
-            for axis in 0..2 {
-                if delta[axis].abs()<1e-7 { if a[axis].abs()>half[axis] {hi=-1.0;break;} }
-                else { let t1=(-half[axis]-a[axis])/delta[axis];let t2=(half[axis]-a[axis])/delta[axis];lo=lo.max(t1.min(t2));hi=hi.min(t1.max(t2)); }
+            if primitive.layer != PlanLayer::Grid {
+                result.push(primitive);
+                continue;
             }
-            let spans=if lo<=hi {vec![(0.0,lo,true),(lo,hi,false),(hi,1.0,true)]} else {vec![(0.0,1.0,true)]};
-            for (start,end,dim) in spans {
-                if end-start<1e-7 {continue;}
-                let mut p=primitive.clone();
-                p.geometry=PrimitiveGeometry::Line {from_cm:from_cm.lerp(to_cm,start),to_cm:from_cm.lerp(to_cm,end)};
-                if dim && let Some(stroke)=&mut p.style.stroke {stroke.color.0=(stroke.color.0 & 0x00ff_ffff)|0x5000_0000;}
+            let PrimitiveGeometry::Line { from_cm, to_cm } = primitive.geometry else {
+                result.push(primitive);
+                continue;
+            };
+            let a = site.local_point(from_cm);
+            let b = site.local_point(to_cm);
+            let delta = b - a;
+            let half = Vec2::new(site.width, site.depth) * 0.5;
+            let mut lo: f32 = 0.0;
+            let mut hi: f32 = 1.0;
+            for axis in 0..2 {
+                if delta[axis].abs() < 1e-7 {
+                    if a[axis].abs() > half[axis] {
+                        hi = -1.0;
+                        break;
+                    }
+                } else {
+                    let t1 = (-half[axis] - a[axis]) / delta[axis];
+                    let t2 = (half[axis] - a[axis]) / delta[axis];
+                    lo = lo.max(t1.min(t2));
+                    hi = hi.min(t1.max(t2));
+                }
+            }
+            let spans = if lo <= hi {
+                vec![(0.0, lo, true), (lo, hi, false), (hi, 1.0, true)]
+            } else {
+                vec![(0.0, 1.0, true)]
+            };
+            for (start, end, dim) in spans {
+                if end - start < 1e-7 {
+                    continue;
+                }
+                let mut p = primitive.clone();
+                p.geometry = PrimitiveGeometry::Line {
+                    from_cm: from_cm.lerp(to_cm, start),
+                    to_cm: from_cm.lerp(to_cm, end),
+                };
+                if dim && let Some(stroke) = &mut p.style.stroke {
+                    stroke.color.0 = (stroke.color.0 & 0x00ff_ffff) | 0x5000_0000;
+                }
                 result.push(p);
             }
         }
-        self.primitives=result;
+        self.primitives = result;
     }
 
     pub fn from_grid(viewport: PlanViewport, options: &PlanDisplayOptions) -> Self {
@@ -857,12 +1053,60 @@ impl PlanDisplayList {
         list
     }
 
+    pub fn from_room_creation_feedback(
+        room: &Room,
+        viewport: PlanViewport,
+        options: &PlanDisplayOptions,
+        outline_color: Color,
+    ) -> Self {
+        let mut list = Self::default();
+        let pixel_cm = 1.0 / viewport.pixels_per_centimeter;
+        list.push_room(room, pixel_cm, false, None);
+        let outline = list.primitives.last_mut().map(|shape| {
+            shape.style.fill = Some(Color(0xC080_8080));
+            shape.style.stroke = None;
+            DrawPrimitive {
+                layer: PlanLayer::RoomSelection,
+                source: shape.source.clone(),
+                style: DrawStyle::shape(
+                    StyleRole::SelectionOutline,
+                    None,
+                    Some(StrokeStyle {
+                        color: outline_color,
+                        width_cm: 1.5 * pixel_cm,
+                        cap: LineCap::Round,
+                        join: LineJoin::Round,
+                        dash_pattern_cm: Vec::new(),
+                        dash_offset_cm: 0.0,
+                    }),
+                ),
+                geometry: shape.geometry.clone(),
+            }
+        });
+        list.push_room_text(
+            room,
+            pixel_cm,
+            options
+                .measurement_format
+                .unwrap_or_else(|| PlanMeasurementFormat::for_unit_system(options.length_unit)),
+            &WINDOWS_TAHOMA_FONT_METRICS,
+        );
+        if let Some(outline) = outline {
+            list.push(outline);
+        }
+        debug_assert!(list.is_layer_ordered());
+        list
+    }
+
     pub fn from_dimension_lines(
         lines: &[DimensionLine],
         viewport: PlanViewport,
         options: &PlanDisplayOptions,
     ) -> Self {
-        let mut list = Self::default();
+        let mut list = Self {
+            default_font_name: options.default_font_name.clone(),
+            ..Self::default()
+        };
         let pixel_cm = 1.0 / viewport.pixels_per_centimeter;
         let measurement_format = options
             .measurement_format
@@ -997,13 +1241,19 @@ impl PlanDisplayList {
             })
     }
 
-    fn push(&mut self, primitive: DrawPrimitive) {
+    pub(crate) fn push(&mut self, primitive: DrawPrimitive) {
         debug_assert!(
             self.primitives
                 .last()
                 .is_none_or(|previous| previous.layer <= primitive.layer)
         );
         self.primitives.push(primitive);
+    }
+
+    pub(crate) fn clear_last_primitive_source(&mut self) {
+        if let Some(last) = self.primitives.last_mut() {
+            last.source = None;
+        }
     }
 
     fn push_grid_from_options(&mut self, viewport: PlanViewport, options: &PlanDisplayOptions) {
@@ -1192,50 +1442,125 @@ impl PlanDisplayList {
 
     /// Java's `paintOtherLevels`: adjacent structure is a faint reference,
     /// never furniture, editable plan content, or a hit-test target.
-    fn push_other_levels(&mut self, home: &Home, selected: Option<&Level>, opacity: f32, pixel_cm: f32) {
+    fn push_other_levels(
+        &mut self,
+        home: &Home,
+        selected: Option<&Level>,
+        opacity: f32,
+        pixel_cm: f32,
+    ) {
         use geo::{BooleanOps, LineString, MultiPolygon, Polygon};
-        let Some(selected) = selected else { return; };
-        let Some(first) = home.levels.first() else { return; };
+        let Some(selected) = selected else {
+            return;
+        };
+        let Some(first) = home.levels.first() else {
+            return;
+        };
         let ground = first.elevation == selected.elevation;
         let elevation = if ground {
-            home.levels.iter().find(|level| level.elevation > selected.elevation).map(|level| level.elevation)
+            home.levels
+                .iter()
+                .find(|level| level.elevation > selected.elevation)
+                .map(|level| level.elevation)
         } else {
-            home.levels.iter().rev().find(|level| level.elevation < selected.elevation).map(|level| level.elevation)
+            home.levels
+                .iter()
+                .rev()
+                .find(|level| level.elevation < selected.elevation)
+                .map(|level| level.elevation)
         };
-        let Some(elevation) = elevation else { return; };
-        let adjacent = |id: Option<&ObjectId>| id.and_then(|id| find_level(home, id))
-            .is_some_and(|level| level.viewable && level.elevation == elevation);
+        let Some(elevation) = elevation else {
+            return;
+        };
+        let adjacent = |id: Option<&ObjectId>| {
+            id.and_then(|id| find_level(home, id))
+                .is_some_and(|level| level.viewable && level.elevation == elevation)
+        };
         let alpha = ((opacity.clamp(0.0, 1.0) * 255.0).round() as u32) << 24;
         for role in [StyleRole::Room, StyleRole::Wall] {
             let polygons = if role == StyleRole::Room {
-                home.rooms.iter().filter(|room| adjacent(room.level_id.as_ref()) && if ground { room.floor_visible } else { room.ceiling_visible })
-                    .map(|room| room.points.clone()).collect::<Vec<_>>()
+                home.rooms
+                    .iter()
+                    .filter(|room| {
+                        adjacent(room.level_id.as_ref())
+                            && if ground {
+                                room.floor_visible
+                            } else {
+                                room.ceiling_visible
+                            }
+                    })
+                    .map(|room| room.points.clone())
+                    .collect::<Vec<_>>()
             } else {
-                home.walls.iter().filter(|wall| adjacent(wall.level_id.as_ref()) && !wall_is_viewable(home, wall, Some(selected)))
-                    .map(|wall| wall_polygon(home, wall)).collect()
+                home.walls
+                    .iter()
+                    .filter(|wall| {
+                        adjacent(wall.level_id.as_ref())
+                            && !wall_is_viewable(home, wall, Some(selected))
+                    })
+                    .map(|wall| wall_polygon(home, wall))
+                    .collect()
             };
             let mut area = MultiPolygon::<f64>::new(Vec::new());
             for points in polygons.into_iter().filter(|points| points.len() >= 3) {
-                let ring = LineString::from(points.iter().map(|point| (f64::from(point.x), f64::from(point.y))).collect::<Vec<_>>());
+                let ring = LineString::from(
+                    points
+                        .iter()
+                        .map(|point| (f64::from(point.x), f64::from(point.y)))
+                        .collect::<Vec<_>>(),
+                );
                 area = area.union(&MultiPolygon::new(vec![Polygon::new(ring, Vec::new())]));
             }
             for polygon in area.0 {
                 let mut coordinates = Vec::new();
                 let mut holes = Vec::new();
                 let mut contours = Vec::new();
-                for (index, ring) in std::iter::once(polygon.exterior()).chain(polygon.interiors()).enumerate() {
-                    if index > 0 { holes.push(coordinates.len() / 2); }
-                    let points = ring.0.iter().take(ring.0.len().saturating_sub(1))
-                        .map(|point| Vec2::new(point.x as f32, point.y as f32)).collect::<Vec<_>>();
-                    for point in &points { coordinates.extend([f64::from(point.x), f64::from(point.y)]); }
+                for (index, ring) in std::iter::once(polygon.exterior())
+                    .chain(polygon.interiors())
+                    .enumerate()
+                {
+                    if index > 0 {
+                        holes.push(coordinates.len() / 2);
+                    }
+                    let points = ring
+                        .0
+                        .iter()
+                        .take(ring.0.len().saturating_sub(1))
+                        .map(|point| Vec2::new(point.x as f32, point.y as f32))
+                        .collect::<Vec<_>>();
+                    for point in &points {
+                        coordinates.extend([f64::from(point.x), f64::from(point.y)]);
+                    }
                     contours.push(points);
                 }
                 if let Ok(indices) = earcutr::earcut(&coordinates, &holes, 2) {
                     for triangle in indices.chunks_exact(3) {
                         self.push(DrawPrimitive {
-                            layer: PlanLayer::OtherLevels, source: None,
-                            style: DrawStyle::shape(role, Some(Color(alpha | if role == StyleRole::Room { 0x808080 } else { 0xF0F0F0 })), None),
-                            geometry: PrimitiveGeometry::Polygon { points_cm: triangle.iter().map(|index| Vec2::new(coordinates[index * 2] as f32, coordinates[index * 2 + 1] as f32)).collect() },
+                            layer: PlanLayer::OtherLevels,
+                            source: None,
+                            style: DrawStyle::shape(
+                                role,
+                                Some(Color(
+                                    alpha
+                                        | if role == StyleRole::Room {
+                                            0x808080
+                                        } else {
+                                            0xF0F0F0
+                                        },
+                                )),
+                                None,
+                            ),
+                            geometry: PrimitiveGeometry::Polygon {
+                                points_cm: triangle
+                                    .iter()
+                                    .map(|index| {
+                                        Vec2::new(
+                                            coordinates[index * 2] as f32,
+                                            coordinates[index * 2 + 1] as f32,
+                                        )
+                                    })
+                                    .collect(),
+                            },
                         });
                     }
                 }
@@ -1243,11 +1568,23 @@ impl PlanDisplayList {
                     for points_cm in contours {
                         // Boolean unions can leave almost coincident vertices.
                         // Separate edges avoid unbounded miters at those joins.
-                        for (from_cm, to_cm) in points_cm.iter().zip(points_cm.iter().cycle().skip(1)).take(points_cm.len()) {
+                        for (from_cm, to_cm) in points_cm
+                            .iter()
+                            .zip(points_cm.iter().cycle().skip(1))
+                            .take(points_cm.len())
+                        {
                             self.push(DrawPrimitive {
-                                layer: PlanLayer::OtherLevels, source: None,
-                                style: DrawStyle::shape(role, None, Some(StrokeStyle::solid(Color(alpha), pixel_cm))),
-                                geometry: PrimitiveGeometry::Line { from_cm: *from_cm, to_cm: *to_cm },
+                                layer: PlanLayer::OtherLevels,
+                                source: None,
+                                style: DrawStyle::shape(
+                                    role,
+                                    None,
+                                    Some(StrokeStyle::solid(Color(alpha), pixel_cm)),
+                                ),
+                                geometry: PrimitiveGeometry::Line {
+                                    from_cm: *from_cm,
+                                    to_cm: *to_cm,
+                                },
                             });
                         }
                     }
@@ -1256,20 +1593,75 @@ impl PlanDisplayList {
         }
     }
 
-    fn push_wall(&mut self, home: &Home, wall: &Wall, pixel_cm: f32) {
-        let points = wall_polygon(home, wall);
-        if points.len() >= 3 {
+    /// `PlanComponent.paintWalls`: walls sharing a pattern are merged into
+    /// one `Area`, filled with that pattern and outlined once, so joined
+    /// walls show no seam. Each wall still owns a filled polygon primitive for
+    /// hit testing and selection; only the outline comes from the union.
+    fn push_walls<'a>(
+        &mut self,
+        home: &Home,
+        walls: impl IntoIterator<Item = &'a Wall>,
+        pixel_cm: f32,
+        default_pattern: &str,
+    ) {
+        // Java's `LinkedHashMap` keeps first-seen pattern order.
+        let mut groups: Vec<(&str, Vec<Vec<Vec2>>)> = Vec::new();
+        for wall in walls {
+            let points = wall_polygon(home, wall);
+            if points.len() < 3 {
+                continue;
+            }
+            let pattern = effective_wall_pattern(wall.pattern.as_deref(), default_pattern);
+            let mut style = DrawStyle::shape(StyleRole::Wall, Some(Color::WALL), None);
+            style.raster_fill =
+                wall_pattern_image(pattern).map(|image| wall_pattern_fill(image, pixel_cm));
             self.push(DrawPrimitive {
                 layer: PlanLayer::Walls,
                 source: Some(source(PlanItemKind::Wall, &wall.id)),
-                style: DrawStyle::shape(
-                    StyleRole::Wall,
-                    Some(Color::WALL),
-                    Some(StrokeStyle::solid(Color::BLACK, pixel_cm)),
-                ),
-                geometry: PrimitiveGeometry::Polygon { points_cm: points },
+                style,
+                geometry: PrimitiveGeometry::Polygon {
+                    points_cm: points.clone(),
+                },
             });
+            match groups.iter_mut().find(|(name, _)| *name == pattern) {
+                Some((_, polygons)) => polygons.push(points),
+                None => groups.push((pattern, vec![points])),
+            }
         }
+        for (_, polygons) in groups {
+            for ring in union_polygon_rings(polygons) {
+                self.push(DrawPrimitive {
+                    layer: PlanLayer::Walls,
+                    source: None,
+                    style: DrawStyle::shape(
+                        StyleRole::Wall,
+                        None,
+                        Some(StrokeStyle::solid(Color::BLACK, pixel_cm)),
+                    ),
+                    geometry: PrimitiveGeometry::Polyline {
+                        points_cm: ring,
+                        closed: true,
+                    },
+                });
+            }
+        }
+    }
+
+    /// Paints only `walls`, joined among themselves, the way Java shows the
+    /// walls it has already added to the home while a wall gesture is still
+    /// in progress. Grid, compass and other home content are left out.
+    pub fn from_walls(
+        walls: &[Wall],
+        viewport: PlanViewport,
+        options: &PlanDisplayOptions,
+    ) -> Self {
+        let mut list = Self::default();
+        let mut home = Home::default();
+        home.walls = walls.to_vec();
+        let pixel_cm = 1.0 / viewport.pixels_per_centimeter;
+        list.push_walls(&home, &home.walls, pixel_cm, &options.wall_pattern);
+        debug_assert!(list.is_layer_ordered());
+        list
     }
 
     fn push_furniture_tree(
@@ -1279,6 +1671,9 @@ impl PlanDisplayList {
         pixel_cm: f32,
         assets: Option<&ResolvedPlanAssets>,
     ) {
+        if !piece.plan_visible() {
+            return;
+        }
         if matches!(piece.kind, sh3d_core::FurnitureKind::Group) || !piece.children.is_empty() {
             for child in &piece.children {
                 if child.visible {
@@ -1629,6 +2024,7 @@ impl PlanDisplayList {
             let mut text_style = DrawStyle::text(
                 StyleRole::DimensionText,
                 line.length_style.as_ref(),
+                self.default_font_name.as_deref(),
                 18.0,
                 color,
                 None,
@@ -1793,7 +2189,7 @@ impl PlanDisplayList {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn push_text(
+    pub(crate) fn push_text(
         &mut self,
         layer: PlanLayer,
         source: PrimitiveSource,
@@ -1814,6 +2210,7 @@ impl PlanDisplayList {
             style: DrawStyle::text(
                 role,
                 model_style,
+                self.default_font_name.as_deref(),
                 default_size_cm,
                 color,
                 outline_color,
@@ -1879,6 +2276,23 @@ fn room_texture_fill(
         repeat: RasterRepeat::Repeat,
         opacity: 0.75,
         interpolation: ImageInterpolation::Bilinear,
+        tint: None,
+    }
+}
+
+/// `PlanComponent.getWallPaint`: a `TexturePaint` anchored at the model origin
+/// whose tile is always `10 / planScale` centimetres, i.e. 10 screen pixels.
+fn wall_pattern_fill(image: Arc<PlanRasterImage>, pixel_cm: f32) -> PlanRasterFill {
+    let tile_cm = WALL_PATTERN_TILE_PX as f32 * pixel_cm;
+    PlanRasterFill {
+        image,
+        origin_cm: Vec2::ZERO,
+        x_axis_cm: Vec2::new(tile_cm, 0.0),
+        y_axis_cm: Vec2::new(0.0, tile_cm),
+        repeat: RasterRepeat::Repeat,
+        opacity: 1.0,
+        interpolation: ImageInterpolation::Nearest,
+        tint: Some(Color::BLACK),
     }
 }
 
@@ -1907,6 +2321,7 @@ fn furniture_raster_fill(
         repeat: RasterRepeat::Clamp,
         opacity: 1.0,
         interpolation: ImageInterpolation::Bilinear,
+        tint: None,
     }
 }
 
@@ -1942,6 +2357,7 @@ fn catalog_icon_fill(
         repeat: RasterRepeat::Clamp,
         opacity: 1.0,
         interpolation: ImageInterpolation::Bilinear,
+        tint: None,
     }
 }
 
@@ -2309,6 +2725,9 @@ pub(crate) fn furniture_is_viewable(
     piece: &HomePieceOfFurniture,
     selected: Option<&Level>,
 ) -> bool {
+    if !piece.plan_visible() {
+        return false;
+    }
     let Some(id) = piece.level_id.as_ref() else {
         return true;
     };
@@ -2321,9 +2740,11 @@ pub(crate) fn furniture_is_viewable(
                 && item.elevation_index < selected.elevation_index)
             || (item.elevation < selected.elevation
                 && (if piece.staircase_cut_out_shape.is_some() {
-                    ground_elevation(home, piece) + piece.height_in_plan.unwrap_or(piece.height) >= selected.elevation
+                    ground_elevation(home, piece) + piece.height_in_plan.unwrap_or(piece.height)
+                        >= selected.elevation
                 } else {
-                    ground_elevation(home, piece) + piece.height_in_plan.unwrap_or(piece.height) > selected.elevation
+                    ground_elevation(home, piece) + piece.height_in_plan.unwrap_or(piece.height)
+                        > selected.elevation
                 })))
 }
 
@@ -2387,6 +2808,37 @@ pub(crate) fn furniture_points(piece: &HomePieceOfFurniture) -> [Vec2; 4] {
         Vec2::new(-half_width, half_depth),
     ]
     .map(|point| Vec2::new(piece.x, piece.y) + rotate(point, piece.angle))
+}
+
+/// `java.awt.geom.Area` union of wall polygons, returned as its boundary
+/// rings (outer and hole contours alike) without the closing duplicate point.
+pub(crate) fn union_polygon_rings(polygons: Vec<Vec<Vec2>>) -> Vec<Vec<Vec2>> {
+    use geo::{BooleanOps, LineString, MultiPolygon, Polygon};
+    let mut area = MultiPolygon::<f64>::new(Vec::new());
+    for points in polygons.into_iter().filter(|points| points.len() >= 3) {
+        let ring = LineString::from(
+            points
+                .iter()
+                .map(|point| (f64::from(point.x), f64::from(point.y)))
+                .collect::<Vec<_>>(),
+        );
+        area = area.union(&MultiPolygon::new(vec![Polygon::new(ring, Vec::new())]));
+    }
+    let mut rings = Vec::new();
+    for polygon in area.0 {
+        for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
+            let points = ring
+                .0
+                .iter()
+                .take(ring.0.len().saturating_sub(1))
+                .map(|point| Vec2::new(point.x as f32, point.y as f32))
+                .collect::<Vec<_>>();
+            if points.len() >= 3 {
+                rings.push(points);
+            }
+        }
+    }
+    rings
 }
 
 pub(crate) fn wall_polygon(home: &Home, wall: &Wall) -> Vec<Vec2> {
@@ -2784,6 +3236,7 @@ impl CanonicalWriter {
         self.vec2(draw.image.bounds_cm.max);
         self.f32(draw.image.opacity);
         self.u8(match draw.image.interpolation {
+            ImageInterpolation::Nearest => 0,
             ImageInterpolation::Bilinear => 1,
         });
     }
@@ -2856,8 +3309,16 @@ impl CanonicalWriter {
                 self.u8(fill.repeat as u8);
                 self.f32(fill.opacity);
                 self.u8(match fill.interpolation {
+                    ImageInterpolation::Nearest => 0,
                     ImageInterpolation::Bilinear => 1,
                 });
+                match fill.tint {
+                    Some(tint) => {
+                        self.u8(1);
+                        self.u32(tint.0);
+                    }
+                    None => self.u8(0),
+                }
             }
             None => self.u8(0),
         }

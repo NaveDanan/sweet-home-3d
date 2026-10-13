@@ -3,7 +3,9 @@
 #include "CoreMinimal.h"
 #include "Containers/Queue.h"
 #include "HAL/Runnable.h"
+#include "Sh3dSkySystem.h"
 
+class FJsonObject;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UMeshComponent;
@@ -121,6 +123,7 @@ struct FSh3dCameraStateUpdate
     FVector Forward = FVector::ForwardVector;
     FVector Up = FVector::UpVector;
     float HorizontalFieldOfViewDegrees = 75.0f;
+    FVector2D ProjectionOffset = FVector2D::ZeroVector;
     int64 TimeEpochMillis = 0;
     TOptional<FSh3dCameraSunState> Sun;
 
@@ -150,6 +153,8 @@ enum class ESh3dViewportQuality : uint8
 
 struct FSh3dViewportStateUpdate
 {
+    TArray<FString> CutWalls;
+    TArray<FString> HiddenObjects;
     uint64 ModelGeneration = 0;
     uint64 ViewportSequence = 0;
     uint64 MessageSequence = 0;
@@ -238,13 +243,33 @@ enum class ESh3dEnvironmentResource : uint8
     DrawingMode,
 };
 
+struct FSh3dSurroundingsVegetationInstance
+{
+    FString Id;
+    FString ResourceKey;
+    FVector PositionCm = FVector::ZeroVector;
+    float YawRadians = 0.0f;
+    float Scale = 1.0f;
+
+    bool operator==(const FSh3dSurroundingsVegetationInstance& Other) const
+    {
+        return Id == Other.Id && ResourceKey == Other.ResourceKey
+            && PositionCm == Other.PositionCm
+            && YawRadians == Other.YawRadians && Scale == Other.Scale;
+    }
+};
+
 struct FSh3dEnvironmentState
 {
+    TOptional<FSh3dSkySettings> RealisticSky;
     FLinearColor GroundColorLinear = FLinearColor::Black;
     FLinearColor SkyColorLinear = FLinearColor::Black;
     FLinearColor LightColorLinear = FLinearColor::White;
     FString DrawingMode = TEXT("fill");
     float WallsAlpha = 0.0f;
+    bool bTerrainPresented = false;
+    bool bHideSurroundings = false;
+    TArray<FSh3dSurroundingsVegetationInstance> SurroundingsVegetationInstances;
 
     bool operator==(const FSh3dEnvironmentState& Other) const;
 };
@@ -304,23 +329,45 @@ enum class ESh3dMaterialAlphaMode : uint8
     Translucent,
 };
 
+enum class ESh3dOpticalSurface : uint8
+{
+    None,
+    Thin,
+    Solid,
+};
+
 struct FSh3dMaterialShaderFamily
 {
     ESh3dMaterialAlphaMode AlphaMode = ESh3dMaterialAlphaMode::Opaque;
     bool bTwoSided = false;
     bool bCastsShadow = true;
 
+    // Optical glass uses a distinct precompiled shader family; older offers omit it.
+    bool bThinTranslucent = false;
+
+    // Explicit scene-format4 intent. None preserves the legacy classifier.
+    ESh3dOpticalSurface OpticalSurface = ESh3dOpticalSurface::None;
+
     bool operator==(const FSh3dMaterialShaderFamily& Other) const;
 };
 
 struct FSh3dMaterialState
 {
+    TMap<FString, FString> TechnicalTextureAssetIds;
+    bool bMetallicRoughnessPacked = false;
     FLinearColor BaseColorLinear = FLinearColor::White;
+    // Authored OBJ Ke is optional linear HDR radiance. Missing intent keeps
+    // emission-map unit gain; explicit black disables mapped emission.
+    bool bHasEmissiveColorLinear = false;
+    FLinearColor EmissiveColorLinear = FLinearColor::Black;
     float Roughness = 0.5f;
     float Specular = 0.5f;
     float Metallic = 0.0f;
     float Opacity = 1.0f;
     FString TextureAssetId;
+
+    bool bHasIndexOfRefraction = false;
+    float IndexOfRefraction = 1.0f;
 
     bool operator==(const FSh3dMaterialState& Other) const;
 };
@@ -345,9 +392,21 @@ struct FSh3dMaterialBindingDescriptor
 
 namespace Sh3dMaterialRuntime
 {
+    SWEETHOME3DUNREAL_API bool TexturesAvailable(const FSh3dMaterialState& State, const TSet<FString>& Available);
     SWEETHOME3DUNREAL_API FString PrecompiledFamilyAssetPath(
         const FSh3dMaterialShaderFamily& Family);
     SWEETHOME3DUNREAL_API bool IsValidState(const FSh3dMaterialState& State);
+    SWEETHOME3DUNREAL_API bool IsValidBinding(const FSh3dMaterialBindingDescriptor& Binding);
+    SWEETHOME3DUNREAL_API bool ParseOpticalFamily(const FJsonObject& Object, FSh3dMaterialShaderFamily& Family);
+    SWEETHOME3DUNREAL_API bool ParseOpticalState(const FJsonObject& Object, FSh3dMaterialState& State);
+    SWEETHOME3DUNREAL_API bool ParseOpticalCompatibility(
+        const FJsonObject& Object,
+        FSh3dMaterialShaderFamily& Family,
+        FSh3dMaterialState& State);
+    // Compatibility and typed descriptors share optional, unclamped linear Ke.
+    SWEETHOME3DUNREAL_API bool ParseEmissionIntent(
+        const FJsonObject& Object,
+        FSh3dMaterialState& State);
     SWEETHOME3DUNREAL_API void ApplyState(
         UMaterialInstanceDynamic& Material,
         const FSh3dMaterialState& State,
@@ -370,7 +429,9 @@ namespace Sh3dEnvironmentRuntime
     SWEETHOME3DUNREAL_API void ApplySunParameters(
         UDirectionalLightComponent& SunLight,
         USkyLightComponent* SkyLight,
-        const FSh3dCameraSunState& Sun);
+        const FSh3dCameraSunState& Sun,
+        bool bPhysicalDaylight = false,
+        bool bLinearSunColorTrial = false);
     SWEETHOME3DUNREAL_API void ApplyDrawingMode(
         UMeshComponent& Component,
         int32 MaterialSlot,
@@ -458,6 +519,7 @@ struct FSh3dEnvironmentStateUpdate
 
 struct FSh3dMaterialStateUpdate
 {
+    uint32 SceneFormatVersion = 3;
     uint64 MessageSequence = 0;
     uint64 MaterialSequence = 0;
     FSh3dPublicationIdentity Publication;
@@ -497,6 +559,7 @@ struct FSh3dSceneObjectGeometryReplacement
 
 struct FSh3dGeometryUpdate
 {
+    uint32 SceneFormatVersion = 3;
     TOptional<TArray<FSh3dSceneObjectGroupDescriptor>> ReplacementSceneObjectGroups;
     TOptional<FSh3dSceneInteractionState> Interaction;
     uint64 MessageSequence = 0;
@@ -513,6 +576,7 @@ struct FSh3dGeometryUpdate
 
 struct FSh3dLiveSceneOffer
 {
+    uint32 SceneFormatVersion = 3;
     uint64 ModelGeneration = 0;
     uint64 MessageSequence = 0;
     FString PublicationSha256;
@@ -596,6 +660,11 @@ namespace Sh3dLiveBridgeProtocol
     inline constexpr uint16 PayloadFormatVersion = 1;
     inline constexpr uint16 SnapshotFormatVersion = 1;
     inline constexpr uint32 SceneFormatVersion = 3;
+    inline constexpr uint32 OpticalSceneFormatVersion = 4;
+    inline bool IsSupportedSceneFormat(uint32 Version)
+    {
+        return Version == SceneFormatVersion || Version == OpticalSceneFormatVersion;
+    }
     inline constexpr int32 MappedHeaderSize = 128;
     // Geometry updates for grouped homes may contain thousands of sections.
     // Mesh/texture bytes still use mappings. Matches Rust's control-frame bound.
@@ -629,6 +698,9 @@ namespace Sh3dLiveBridgeProtocol
 /// already passed header, identity, length and SHA-256 checks.
 class SWEETHOME3DUNREAL_API FSh3dLiveBridge final : public FRunnable
 {
+    friend class FSh3dEmissionMapProtocolTest;
+    friend class FSh3dEmissionRadianceProtocolTest;
+    friend class FSh3dCameraProjectionProtocolTest;
 public:
     FSh3dLiveBridge(FString InPipeName, FString InSessionId, FString InSessionDirectory);
     virtual ~FSh3dLiveBridge() override;

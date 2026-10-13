@@ -59,6 +59,7 @@ public:
 
     bool IsInfoPanelVisible() const { return bInfoPanelVisible; }
     void ToggleInfoPanel() { bInfoPanelVisible = !bInfoPanelVisible; }
+    void SetInfoPanelVisible(bool bVisible) { bInfoPanelVisible = bVisible; }
     bool IsInfoButtonAt(const FVector2D& Point) const;
     ESh3dNavigationAction NavigationActionAt(const FVector2D& Point) const;
     /// Resolves the drawn control under `Point`, which the pad needs so it can
@@ -83,6 +84,12 @@ private:
     bool bNavigationGeometryDirty = true;
     float NavigationHover[10] = {};
     float NavigationPress[10] = {};
+    /// Progress of the ripple each control emits when pressed; 1 is spent.
+    float NavigationRipple[10] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    bool bNavigationHeld[10] = {};
+    /// Overall opacity of the pad: it fades in when first shown, then rests a
+    /// little dimmed until the pointer engages a control.
+    float NavigationPresence = 0.0f;
     TUniquePtr<FCanvasTriangleItem> CachedNavigationItem;
     TWeakObjectPtr<class ASh3dSceneActor> CachedSceneActor;
 
@@ -96,7 +103,7 @@ private:
         ESh3dNavigationGlyph Glyph,
         const FVector2D& Origin,
         float ArtScale,
-        ESh3dNavigationGlyphState State) const;
+        float Fade) const;
     ESh3dNavigationGlyphState NavigationGlyphState(ESh3dNavigationGlyph Glyph) const;
     FVector2D LayoutViewportSize() const;
     float NavigationScale() const;

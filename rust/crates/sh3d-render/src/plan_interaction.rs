@@ -22,6 +22,8 @@ use crate::{
 
 pub const JAVA_SELECTION_MARGIN_PX: f32 = 4.0;
 pub const JAVA_INDICATOR_MARGIN_PX: f32 = 5.0;
+/// Java `PlanComponent.INDICATOR_STROKE` width.
+pub const JAVA_INDICATOR_STROKE_PX: f32 = 1.5;
 pub const JAVA_ALIGNMENT_LINE_OFFSET_PX: f32 = 25.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -161,10 +163,60 @@ impl PlanFeedback {
         location_cm: Vec2,
         show_point: bool,
     ) -> Self {
-        let guides = java_alignment_guides(home, viewport, kind, aligned_id, location_cm);
+        let excluded_points = if kind == AlignmentObjectKind::Wall {
+            aligned_id
+                .and_then(|id| home.walls.iter().find(|wall| &wall.id == id))
+                .map(|wall| {
+                    vec![
+                        Vec2::new(wall.x_start, wall.y_start),
+                        Vec2::new(wall.x_end, wall.y_end),
+                    ]
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let guides = java_alignment_guides(
+            home,
+            viewport,
+            kind,
+            aligned_id,
+            location_cm,
+            &[],
+            &excluded_points,
+        );
         Self {
             alignment_guides: guides,
             snap_point_cm: show_point.then_some(location_cm),
+            angle: None,
+            selection_rectangle_cm: None,
+        }
+    }
+
+    /// Computes wall-creation guides including already committed points from
+    /// the current gesture. The final committed point is the current wall's
+    /// origin and is excluded, matching Java's `alignedWall` filtering.
+    pub fn java_wall_creation_alignment(
+        home: &Home,
+        viewport: PlanViewport,
+        committed_points_cm: &[Vec2],
+        location_cm: Vec2,
+    ) -> Self {
+        let prior_points = &committed_points_cm[..committed_points_cm.len().saturating_sub(1)];
+        let excluded_origin = committed_points_cm
+            .last()
+            .map_or(&[][..], std::slice::from_ref);
+        Self {
+            alignment_guides: java_alignment_guides(
+                home,
+                viewport,
+                AlignmentObjectKind::Wall,
+                None,
+                location_cm,
+                prior_points,
+                excluded_origin,
+            ),
+            snap_point_cm: None,
             angle: None,
             selection_rectangle_cm: None,
         }
@@ -389,6 +441,18 @@ impl PlanOverlayDisplayList {
                 foreground.layer = layer;
                 foreground.style.fill = None;
                 foreground.style.raster_fill = None;
+                // Java `paintWallsOutline` redraws the selected walls' outline
+                // in the foreground colour; the base wall fill has no stroke.
+                if source.kind == PlanItemKind::Wall && foreground.style.stroke.is_none() {
+                    foreground.style.stroke = Some(StrokeStyle {
+                        color: Color::BLACK,
+                        width_cm: pixel_cm,
+                        cap: LineCap::Butt,
+                        join: LineJoin::Miter,
+                        dash_pattern_cm: Vec::new(),
+                        dash_offset_cm: 0.0,
+                    });
+                }
                 self.primitives.push(foreground);
             }
         }
@@ -657,12 +721,13 @@ impl PlanOverlayDisplayList {
         let start = Vec2::new(wall.x_start, wall.y_start);
         let end = Vec2::new(wall.x_end, wall.y_end);
         let angle = (end - start).to_angle();
+        let (start_resize_angle, end_resize_angle) = wall_resize_indicator_angles(wall, angle);
         self.push_handle(
             source.clone(),
             PlanHandleKind::Resize,
             Some(0),
             start,
-            angle + std::f32::consts::PI,
+            start_resize_angle,
             PlanLayer::WallSelection,
             viewport,
             interaction,
@@ -673,7 +738,7 @@ impl PlanOverlayDisplayList {
             PlanHandleKind::Resize,
             Some(1),
             end,
-            angle,
+            end_resize_angle,
             PlanLayer::WallSelection,
             viewport,
             interaction,
@@ -1008,6 +1073,43 @@ impl PlanOverlayDisplayList {
     }
 
     fn push_handle_visual(&mut self, handle: &PlanHandle, color: Color, pixel_cm: f32) {
+        if handle.source.kind == PlanItemKind::Wall
+            && let Some(shapes) = wall_indicator_shapes(handle, pixel_cm)
+        {
+            let style = shape_style(
+                handle_role(handle.kind),
+                None,
+                Some(round_stroke(color, JAVA_INDICATOR_STROKE_PX * pixel_cm)),
+            );
+            for shape in shapes {
+                self.primitives.push(DrawPrimitive {
+                    layer: handle.layer,
+                    source: Some(handle.source.clone()),
+                    style: style.clone(),
+                    geometry: shape,
+                });
+            }
+            return;
+        }
+        if handle.source.kind == PlanItemKind::Furniture
+            && handle.point_index.is_some()
+            && let Some(shapes) = furniture_indicator_shapes(handle, pixel_cm)
+        {
+            let style = shape_style(
+                handle_role(handle.kind),
+                None,
+                Some(round_stroke(color, JAVA_INDICATOR_STROKE_PX * pixel_cm)),
+            );
+            for shape in shapes {
+                self.primitives.push(DrawPrimitive {
+                    layer: handle.layer,
+                    source: Some(handle.source.clone()),
+                    style: style.clone(),
+                    geometry: shape,
+                });
+            }
+            return;
+        }
         let role = handle_role(handle.kind);
         self.primitives.push(DrawPrimitive {
             layer: handle.layer,
@@ -1073,18 +1175,26 @@ impl PlanOverlayDisplayList {
                     None,
                     Some(feedback_stroke.clone()),
                 ),
-                geometry: PrimitiveGeometry::Line {
-                    from_cm: guide.from_cm,
-                    to_cm: guide.to_cm,
+                geometry: PrimitiveGeometry::Polyline {
+                    points_cm: vec![guide.from_cm, guide.to_cm],
+                    closed: false,
                 },
             });
         }
         if let Some(point) = interaction.feedback.snap_point_cm {
-            let radius = 10.0 * pixel_cm;
+            let radius = 12.0 * pixel_cm;
+            let selection_rgb = interaction.selection_color.0 & 0x00FF_FFFF;
+            let darken = |component: u32| component * 13 / 20;
+            let outline_color = Color(
+                0xFF00_0000
+                    | (darken((selection_rgb >> 16) & 0xFF) << 16)
+                    | (darken((selection_rgb >> 8) & 0xFF) << 8)
+                    | darken(selection_rgb & 0xFF),
+            );
             let style = shape_style(
                 StyleRole::SnapPointFeedback,
-                None,
-                Some(round_stroke(interaction.selection_color, pixel_cm)),
+                Some(Color(0xFF00_0000 | selection_rgb)),
+                Some(round_stroke(outline_color, 1.5 * pixel_cm)),
             );
             self.primitives.push(DrawPrimitive {
                 layer: PlanLayer::AlignmentFeedback,
@@ -1395,6 +1505,76 @@ impl PlanHitTestIndex {
             }
         }
 
+        // Terrain and section linework is deliberately indexed after ordinary
+        // Home items so rooms, walls and furniture win when they overlap it.
+        let mut terrain_indices = HashMap::<(PlanItemKind, ObjectId), usize>::new();
+        for primitive in base.primitives() {
+            let Some(source) = primitive.source.as_ref().filter(|source| {
+                matches!(
+                    source.kind,
+                    PlanItemKind::TerrainControl
+                        | PlanItemKind::TerrainSurveyPoint
+                        | PlanItemKind::TerrainSurveyContour
+                        | PlanItemKind::TerrainSurveyBreakline
+                        | PlanItemKind::TerrainSurveyRegion
+                        | PlanItemKind::TerrainSurveyStep
+                        | PlanItemKind::TerrainReferenceLine
+                        | PlanItemKind::TerrainSketchPoint
+                        | PlanItemKind::TerrainSketchLink
+                        | PlanItemKind::SectionMarker
+                )
+            }) else {
+                continue;
+            };
+            let geometry = match &primitive.geometry {
+                PrimitiveGeometry::Line { from_cm, to_cm } => {
+                    Some(HitGeometry::Segments(vec![(*from_cm, *to_cm)]))
+                }
+                PrimitiveGeometry::Polyline { points_cm, closed } => Some(HitGeometry::Path {
+                    points: points_cm.clone(),
+                    closed: *closed,
+                    width_cm: primitive
+                        .style
+                        .stroke
+                        .as_ref()
+                        .map_or(0.0, |stroke| stroke.width_cm),
+                }),
+                PrimitiveGeometry::Polygon { points_cm } => Some(HitGeometry::Path {
+                    points: points_cm.clone(),
+                    closed: true,
+                    width_cm: primitive
+                        .style
+                        .stroke
+                        .as_ref()
+                        .map_or(0.0, |stroke| stroke.width_cm),
+                }),
+                PrimitiveGeometry::Circle { center_cm, .. }
+                    if matches!(
+                        source.kind,
+                        PlanItemKind::TerrainSurveyPoint | PlanItemKind::TerrainSketchPoint
+                    ) =>
+                {
+                    Some(HitGeometry::Point(*center_cm))
+                }
+                PrimitiveGeometry::Circle { .. } | PrimitiveGeometry::Text { .. } => None,
+            };
+            let Some(geometry) = geometry else {
+                continue;
+            };
+            let key = (source.kind, source.id.clone());
+            if let Some(index) = terrain_indices.get(&key).copied() {
+                items[index].geometry.push(geometry);
+            } else {
+                terrain_indices.insert(key, items.len());
+                items.push(HitItem {
+                    source: source.clone(),
+                    geometry: vec![geometry],
+                    ground_elevation: f32::NEG_INFINITY,
+                    ceiling_visible: false,
+                });
+            }
+        }
+
         // Ensure every indexed source actually exists in the projected plan,
         // except compass which may be modeled directly by callers' options.
         let projected_sources = base
@@ -1407,7 +1587,27 @@ impl PlanHitTestIndex {
             item.source.kind == PlanItemKind::Compass
                 || projected_sources.contains(&(item.source.kind, &item.source.id))
         });
-        let rectangle_order = java_rectangle_order(home, &items);
+        let mut rectangle_order = java_rectangle_order(home, &items);
+        rectangle_order.extend(
+            items
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item.source.kind,
+                        PlanItemKind::TerrainControl
+                            | PlanItemKind::TerrainSurveyPoint
+                            | PlanItemKind::TerrainSurveyContour
+                            | PlanItemKind::TerrainSurveyBreakline
+                            | PlanItemKind::TerrainSurveyRegion
+                            | PlanItemKind::TerrainSurveyStep
+                            | PlanItemKind::TerrainReferenceLine
+                            | PlanItemKind::TerrainSketchPoint
+                            | PlanItemKind::TerrainSketchLink
+                            | PlanItemKind::SectionMarker
+                    )
+                })
+                .map(|item| item.source.clone()),
+        );
         let item_indices = items
             .iter()
             .enumerate()
@@ -1614,6 +1814,16 @@ fn selection_layer(kind: PlanItemKind) -> Option<PlanLayer> {
         PlanItemKind::Room => PlanLayer::RoomSelection,
         PlanItemKind::Wall => PlanLayer::WallSelection,
         PlanItemKind::Furniture => PlanLayer::FurnitureSelection,
+        PlanItemKind::TerrainControl
+        | PlanItemKind::TerrainSurveyPoint
+        | PlanItemKind::TerrainSurveyContour
+        | PlanItemKind::TerrainSurveyBreakline
+        | PlanItemKind::TerrainSurveyRegion
+        | PlanItemKind::TerrainSurveyStep
+        | PlanItemKind::TerrainReferenceLine
+        | PlanItemKind::TerrainSketchPoint
+        | PlanItemKind::TerrainSketchLink
+        | PlanItemKind::SectionMarker => PlanLayer::TerrainSelection,
     })
 }
 
@@ -1638,6 +1848,273 @@ pub fn toggle_item_selection(
         selected.push(item);
     }
     selected
+}
+
+/// A Java indicator sub-path in screen pixels relative to its anchor.
+#[derive(Debug, Clone, PartialEq)]
+enum IndicatorShape {
+    Path { points: Vec<Vec2>, closed: bool },
+    Circle { center: Vec2, radius: f32 },
+}
+
+fn indicator_path(points: &[(f32, f32)]) -> IndicatorShape {
+    IndicatorShape::Path {
+        points: points.iter().map(|&(x, y)| Vec2::new(x, y)).collect(),
+        closed: false,
+    }
+}
+
+fn indicator_closed_path(points: &[(f32, f32)]) -> IndicatorShape {
+    IndicatorShape::Path {
+        points: points.iter().map(|&(x, y)| Vec2::new(x, y)).collect(),
+        closed: true,
+    }
+}
+
+/// Java `Arc2D.Float(x, y, width, height, start, extent, OPEN)` flattened to
+/// a polyline. Java arc angles run counterclockwise on screen (y down).
+fn indicator_arc(
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    start: f32,
+    extent: f32,
+) -> IndicatorShape {
+    let center = Vec2::new(x + width / 2.0, y + height / 2.0);
+    let radii = Vec2::new(width / 2.0, height / 2.0);
+    let steps = ((extent.abs() / 15.0).ceil() as usize).max(4);
+    IndicatorShape::Path {
+        points: (0..=steps)
+            .map(|index| {
+                let theta = (start + extent * index as f32 / steps as f32).to_radians();
+                center + Vec2::new(radii.x * theta.cos(), -radii.y * theta.sin())
+            })
+            .collect(),
+        closed: false,
+    }
+}
+
+/// Java `POINT_INDICATOR`.
+fn point_indicator() -> IndicatorShape {
+    IndicatorShape::Circle {
+        center: Vec2::ZERO,
+        radius: 1.5,
+    }
+}
+
+/// Java `ELEVATION_POINT_INDICATOR`, `HEIGHT_POINT_INDICATOR` and
+/// `LIGHT_POWER_POINT_INDICATOR`.
+fn square_point_indicator() -> IndicatorShape {
+    indicator_closed_path(&[(-1.5, -1.5), (1.5, -1.5), (1.5, 1.5), (-1.5, 1.5)])
+}
+
+/// Java `FURNITURE_ROTATION_INDICATOR`.
+fn furniture_rotation_indicator() -> Vec<IndicatorShape> {
+    vec![
+        point_indicator(),
+        indicator_arc(-8.0, -8.0, 16.0, 16.0, 45.0, 180.0),
+        indicator_path(&[(2.66, -5.66), (5.66, -5.66), (4.0, -8.3)]),
+    ]
+}
+
+/// Java `FURNITURE_PITCH_ROTATION_INDICATOR`.
+fn furniture_pitch_rotation_indicator() -> Vec<IndicatorShape> {
+    vec![
+        point_indicator(),
+        indicator_path(&[(-4.5, 0.0), (-5.2, 0.0)]),
+        indicator_path(&[(-9.0, 0.0), (-10.0, 0.0)]),
+        indicator_arc(-12.0, -8.0, 5.0, 16.0, 200.0, 320.0),
+        indicator_path(&[(-10.0, -4.5), (-12.3, -2.0), (-12.8, -5.8)]),
+    ]
+}
+
+/// Java `FURNITURE_ROLL_ROTATION_INDICATOR`: the pitch indicator transformed
+/// by `rotate(-PI / 2)` concatenated with `scale(1, -1)`.
+fn furniture_roll_rotation_indicator() -> Vec<IndicatorShape> {
+    map_indicator_shapes(furniture_pitch_rotation_indicator(), |point| {
+        Vec2::new(-point.y, -point.x)
+    })
+}
+
+/// Java `ELEVATION_INDICATOR`.
+fn elevation_indicator() -> Vec<IndicatorShape> {
+    vec![
+        indicator_path(&[(0.0, -5.0), (0.0, 5.0)]),
+        indicator_path(&[(-2.5, 5.0), (2.5, 5.0)]),
+        indicator_path(&[(-1.2, 1.5), (0.0, 4.5), (1.2, 1.5)]),
+    ]
+}
+
+/// Java `FURNITURE_HEIGHT_INDICATOR`.
+fn furniture_height_indicator() -> Vec<IndicatorShape> {
+    vec![
+        indicator_path(&[(0.0, -6.0), (0.0, 6.0)]),
+        indicator_path(&[(-2.5, -6.0), (2.5, -6.0)]),
+        indicator_path(&[(-2.5, 6.0), (2.5, 6.0)]),
+        indicator_path(&[(-1.2, -2.5), (0.0, -5.5), (1.2, -2.5)]),
+        indicator_path(&[(-1.2, 2.5), (0.0, 5.5), (1.2, 2.5)]),
+    ]
+}
+
+/// Java `LIGHT_POWER_INDICATOR`.
+fn light_power_indicator() -> Vec<IndicatorShape> {
+    vec![
+        indicator_closed_path(&[(-8.0, 0.0), (-6.0, 0.0), (-6.0, -1.0)]),
+        indicator_closed_path(&[(-3.0, 0.0), (-1.0, 0.0), (-1.0, -2.5), (-3.0, -1.8)]),
+        indicator_closed_path(&[(2.0, 0.0), (4.0, 0.0), (4.0, -3.5), (2.0, -2.8)]),
+    ]
+}
+
+/// Java `FURNITURE_RESIZE_INDICATOR`.
+fn furniture_resize_indicator() -> Vec<IndicatorShape> {
+    vec![
+        square_point_indicator(),
+        indicator_path(&[
+            (5.0, -4.0),
+            (7.0, -4.0),
+            (7.0, 7.0),
+            (-4.0, 7.0),
+            (-4.0, 5.0),
+        ]),
+        indicator_path(&[(3.5, 3.5), (9.0, 9.0)]),
+        indicator_path(&[(7.0, 9.5), (10.0, 10.0), (9.5, 7.0)]),
+    ]
+}
+
+/// Java `WALL_AND_LINE_RESIZE_INDICATOR`.
+fn wall_resize_indicator() -> Vec<IndicatorShape> {
+    vec![
+        indicator_path(&[(5.0, -2.0), (5.0, 2.0)]),
+        indicator_path(&[(6.0, 0.0), (11.0, 0.0)]),
+        indicator_path(&[(8.7, -1.8), (12.0, 0.0), (8.7, 1.8)]),
+    ]
+}
+
+/// Java `WALL_ARC_EXTENT_INDICATOR`.
+fn wall_arc_extent_indicator() -> Vec<IndicatorShape> {
+    vec![
+        indicator_arc(-4.0, 1.0, 8.0, 5.0, 210.0, 120.0),
+        indicator_path(&[(0.0, 6.0), (0.0, 11.0)]),
+        indicator_path(&[(-1.8, 8.7), (0.0, 12.0), (1.8, 8.7)]),
+    ]
+}
+
+fn map_indicator_shapes(
+    shapes: Vec<IndicatorShape>,
+    map: impl Fn(Vec2) -> Vec2,
+) -> Vec<IndicatorShape> {
+    shapes
+        .into_iter()
+        .map(|shape| match shape {
+            IndicatorShape::Path { points, closed } => IndicatorShape::Path {
+                points: points.into_iter().map(&map).collect(),
+                closed,
+            },
+            IndicatorShape::Circle { center, radius } => IndicatorShape::Circle {
+                center: map(center),
+                radius,
+            },
+        })
+        .collect()
+}
+
+/// Geometry of the indicator Java `PlanComponent.paintPieceOFFurnitureIndicators`
+/// draws at a furniture corner handle, in model centimeters.
+fn furniture_indicator_shapes(
+    handle: &PlanHandle,
+    pixel_cm: f32,
+) -> Option<Vec<PrimitiveGeometry>> {
+    let anchor = handle.position_cm;
+    let rotation = Vec2::from_angle(handle.angle_radians);
+    let rotated = |point: Vec2| rotation.rotate(point);
+    // Some indicators are drawn farther from the corner along the rotated
+    // piece axes, but without rotating the indicator itself.
+    let with_upright_indicator = |offset: Vec2, indicator: Vec<IndicatorShape>| {
+        let base = rotated(offset);
+        let mut shapes = map_indicator_shapes(vec![square_point_indicator()], rotated);
+        shapes.extend(map_indicator_shapes(indicator, |point| base + point));
+        shapes
+    };
+    let shapes = match handle.kind {
+        PlanHandleKind::Rotate => map_indicator_shapes(furniture_rotation_indicator(), rotated),
+        PlanHandleKind::Elevate => {
+            with_upright_indicator(Vec2::new(6.5, -6.5), elevation_indicator())
+        }
+        PlanHandleKind::RotatePitch => {
+            map_indicator_shapes(furniture_pitch_rotation_indicator(), rotated)
+        }
+        PlanHandleKind::RotateRoll => {
+            map_indicator_shapes(furniture_roll_rotation_indicator(), rotated)
+        }
+        PlanHandleKind::ChangePower => {
+            with_upright_indicator(Vec2::new(-7.5, 7.5), light_power_indicator())
+        }
+        PlanHandleKind::ResizeHeight => {
+            with_upright_indicator(Vec2::new(-7.5, 7.5), furniture_height_indicator())
+        }
+        PlanHandleKind::Resize => map_indicator_shapes(furniture_resize_indicator(), rotated),
+        PlanHandleKind::ArcExtent | PlanHandleKind::MoveText | PlanHandleKind::RotateText => {
+            return None;
+        }
+    };
+    let to_model = |point: Vec2| anchor + point * pixel_cm;
+    Some(
+        shapes
+            .into_iter()
+            .map(|shape| match shape {
+                IndicatorShape::Path { points, closed } => PrimitiveGeometry::Polyline {
+                    points_cm: points.into_iter().map(to_model).collect(),
+                    closed,
+                },
+                IndicatorShape::Circle { center, radius } => PrimitiveGeometry::Circle {
+                    center_cm: to_model(center),
+                    radius_cm: radius * pixel_cm,
+                },
+            })
+            .collect(),
+    )
+}
+
+fn wall_resize_indicator_angles(wall: &Wall, wall_angle: f32) -> (f32, f32) {
+    let Some(arc_extent) = wall.arc_extent.filter(|extent| extent.abs() > f32::EPSILON) else {
+        return (wall_angle + std::f32::consts::PI, wall_angle);
+    };
+    let center = wall.arc_circle_center();
+    let end = Vec2::new(wall.x_end, wall.y_end);
+    let end_angle = (center - end).to_angle()
+        + if arc_extent > 0.0 {
+            -std::f32::consts::FRAC_PI_2
+        } else {
+            std::f32::consts::FRAC_PI_2
+        };
+    (end_angle + std::f32::consts::PI - arc_extent, end_angle)
+}
+
+/// Geometry painted by Java `PlanComponent.paintWallResizeIndicators`.
+fn wall_indicator_shapes(handle: &PlanHandle, pixel_cm: f32) -> Option<Vec<PrimitiveGeometry>> {
+    let shapes = match handle.kind {
+        PlanHandleKind::Resize => wall_resize_indicator(),
+        PlanHandleKind::ArcExtent => wall_arc_extent_indicator(),
+        _ => return None,
+    };
+    let rotation = Vec2::from_angle(handle.angle_radians);
+    let to_model = |point: Vec2| handle.position_cm + rotation.rotate(point) * pixel_cm;
+    Some(
+        shapes
+            .into_iter()
+            .map(|shape| match shape {
+                IndicatorShape::Path { points, closed } => PrimitiveGeometry::Polyline {
+                    points_cm: points.into_iter().map(to_model).collect(),
+                    closed,
+                },
+                IndicatorShape::Circle { center, radius } => PrimitiveGeometry::Circle {
+                    center_cm: to_model(center),
+                    radius_cm: radius * pixel_cm,
+                },
+            })
+            .collect(),
+    )
 }
 
 fn handle_role(kind: PlanHandleKind) -> StyleRole {
@@ -1864,6 +2341,8 @@ fn java_alignment_guides(
     kind: AlignmentObjectKind,
     aligned_id: Option<&ObjectId>,
     location: Vec2,
+    extra_candidates: &[Vec2],
+    excluded_points: &[Vec2],
 ) -> Vec<AlignmentGuide> {
     if kind == AlignmentObjectKind::Polyline {
         return Vec::new();
@@ -1927,6 +2406,10 @@ fn java_alignment_guides(
             }
         }
     }
+    candidates.extend_from_slice(extra_candidates);
+    if kind == AlignmentObjectKind::Wall {
+        candidates.retain(|point| !excluded_points.contains(point));
+    }
     let closest_x = candidates
         .iter()
         .filter(|point| (location.x - point.x).abs() < tolerance)
@@ -1948,14 +2431,22 @@ fn java_alignment_guides(
     let offset = JAVA_ALIGNMENT_LINE_OFFSET_PX / viewport.pixels_per_centimeter;
     let mut guides = Vec::new();
     if let Some(point) = closest_x {
-        let direction = (location.y - point.y).signum();
+        let direction = if location.y - point.y > 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
         guides.push(AlignmentGuide {
             from_cm: location + Vec2::Y * direction * offset,
             to_cm: point - Vec2::Y * direction * offset,
         });
     }
     if let Some(point) = closest_y {
-        let direction = (location.x - point.x).signum();
+        let direction = if location.x - point.x > 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
         guides.push(AlignmentGuide {
             from_cm: location + Vec2::X * direction * offset,
             to_cm: point - Vec2::X * direction * offset,

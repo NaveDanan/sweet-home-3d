@@ -110,7 +110,7 @@ pub fn export_plan_svg(
     Ok(output.into_bytes())
 }
 
-fn write_primitive(output: &mut String, primitive: &DrawPrimitive) {
+pub(crate) fn write_primitive(output: &mut String, primitive: &DrawPrimitive) {
     let tag = match &primitive.geometry {
         PrimitiveGeometry::Line { from_cm, to_cm } => format!(
             "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"",

@@ -51,11 +51,13 @@ pub fn render_preview(asset: &WorkshopAsset, options: &PreviewOptions) -> RgbaIm
 
     let center = bounds.center();
     let radius = (bounds.size().length() * 0.5).max(f32::EPSILON);
-    let distance = radius * 2.6 / options.zoom.clamp(0.2, 5.0);
+    let aspect = width as f32 / height as f32;
+    let half_fov = std::f32::consts::PI / 12.0;
+    let limiting_fov = half_fov.min((half_fov.tan() * aspect).atan());
+    let distance = radius / limiting_fov.sin() * 1.06 / options.zoom.clamp(0.2, 5.0);
     let rotation = Mat3::from_rotation_y(options.yaw) * Mat3::from_rotation_x(options.pitch);
     let eye = center + rotation * Vec3::new(0.0, 0.0, distance);
     let view = glam::camera::rh::view::look_at_mat4(eye, center, Vec3::Y);
-    let aspect = width as f32 / height as f32;
     // The rasterizer maps NDC z straight into the depth buffer, so the
     // zero-to-one projection matches its comparison order.
     let projection = glam::camera::rh::proj::directx::perspective(
@@ -71,7 +73,23 @@ pub fn render_preview(asset: &WorkshopAsset, options: &PreviewOptions) -> RgbaIm
     let textures = options.textured.then(|| decode_textures(asset));
     let mut depth = vec![f32::INFINITY; (width * height) as usize];
 
-    for mesh in &asset.meshes {
+    // Draw back to front so texture alpha reveals shelves behind glass.
+    let mut triangles = Vec::with_capacity(asset.triangle_count());
+    for (mesh_index, mesh) in asset.meshes.iter().enumerate() {
+        for (face, indices) in mesh.indices.chunks_exact(3).enumerate() {
+            if let (Some(a), Some(b), Some(c)) = (
+                mesh.positions.get(indices[0] as usize),
+                mesh.positions.get(indices[1] as usize),
+                mesh.positions.get(indices[2] as usize),
+            ) {
+                let distance = -(view * ((*a + *b + *c) / 3.0).extend(1.0)).z;
+                triangles.push((mesh_index, face, distance));
+            }
+        }
+    }
+    triangles.sort_by(|a, b| b.2.total_cmp(&a.2));
+    for (mesh_index, face, _) in triangles {
+        let mesh = &asset.meshes[mesh_index];
         let material = mesh.material.and_then(|index| asset.materials.get(index));
         let base = material.map_or([0.8, 0.8, 0.8], |material| material.diffuse);
         let specular = material.map_or([0.0; 3], |material| material.specular);
@@ -87,7 +105,8 @@ pub fn render_preview(asset: &WorkshopAsset, options: &PreviewOptions) -> RgbaIm
         let has_uv = mesh.has_texture_coordinates();
         let has_normals = mesh.has_normals();
 
-        for triangle in mesh.indices.chunks_exact(3) {
+        {
+            let triangle = &mesh.indices[face * 3..face * 3 + 3];
             let indices = [
                 triangle[0] as usize,
                 triangle[1] as usize,
@@ -179,6 +198,11 @@ pub fn render_preview(asset: &WorkshopAsset, options: &PreviewOptions) -> RgbaIm
                         continue;
                     }
 
+                    // Match perspective-correct texture interpolation in the
+                    // home renderers; screen-space weights stretch UV charts.
+                    weights /= Vec3::new(clip[0].w, clip[1].w, clip[2].w);
+                    weights /= weights.element_sum();
+
                     let normal = if has_normals {
                         let interpolated = weights.x * mesh.normals[indices[0]]
                             + weights.y * mesh.normals[indices[1]]
@@ -189,11 +213,15 @@ pub fn render_preview(asset: &WorkshopAsset, options: &PreviewOptions) -> RgbaIm
                     };
                     let facing = normal.dot(light).abs();
                     let mut color = base;
+                    let mut alpha = opacity;
                     if let (Some(texture), true) = (texture, has_uv) {
                         let uv = weights.x * mesh.texture_coordinates[indices[0]]
                             + weights.y * mesh.texture_coordinates[indices[1]]
                             + weights.z * mesh.texture_coordinates[indices[2]];
                         let sampled = sample(texture, uv);
+                        if material.is_some_and(|m| m.texture_alpha) {
+                            alpha *= sampled[3];
+                        }
                         color = [
                             color[0] * sampled[0],
                             color[1] * sampled[1],
@@ -209,16 +237,30 @@ pub fn render_preview(asset: &WorkshopAsset, options: &PreviewOptions) -> RgbaIm
                         color[2].mul_add(shade, specular[2] * highlight),
                     ];
 
+                    if let Some(cutoff) = material.and_then(|m| m.alpha_cutoff) {
+                        if alpha < cutoff {
+                            continue;
+                        }
+                        alpha = 1.0;
+                    }
+                    if alpha <= 0.001 {
+                        continue;
+                    }
                     depth[offset] = z;
+                    let behind = image.get_pixel(x, y).0;
+                    let behind_alpha = f32::from(behind[3]) / 255.0;
+                    let combined_alpha = alpha + behind_alpha * (1.0 - alpha);
+                    let rgb = [0, 1, 2].map(|i| {
+                        channel(
+                            (lit[i] * alpha
+                                + f32::from(behind[i]) / 255.0 * behind_alpha * (1.0 - alpha))
+                                / combined_alpha,
+                        )
+                    });
                     image.put_pixel(
                         x,
                         y,
-                        Rgba([
-                            channel(lit[0]),
-                            channel(lit[1]),
-                            channel(lit[2]),
-                            channel(opacity),
-                        ]),
+                        Rgba([rgb[0], rgb[1], rgb[2], channel(combined_alpha)]),
                     );
                 }
             }
@@ -242,13 +284,14 @@ fn decode_textures(asset: &WorkshopAsset) -> BTreeMap<usize, RgbaImage> {
         .filter_map(|index| {
             let texture = asset.textures.get(index)?;
             let decoded = image::load_from_memory(&texture.bytes).ok()?;
-            // Previews are small, so a downscaled copy keeps sampling cheap.
-            Some((index, decoded.thumbnail(256, 256).to_rgba8()))
+            // Atlas charts may be only a few texels wide. Downsampling the
+            // entire atlas blends unrelated surfaces across chart boundaries.
+            Some((index, decoded.to_rgba8()))
         })
         .collect()
 }
 
-fn sample(texture: &RgbaImage, uv: Vec2) -> [f32; 3] {
+fn sample(texture: &RgbaImage, uv: Vec2) -> [f32; 4] {
     let width = texture.width().max(1);
     let height = texture.height().max(1);
     let x = ((uv.x.rem_euclid(1.0)) * width as f32) as u32 % width;
@@ -258,12 +301,36 @@ fn sample(texture: &RgbaImage, uv: Vec2) -> [f32; 3] {
         f32::from(pixel[0]) / 255.0,
         f32::from(pixel[1]) / 255.0,
         f32::from(pixel[2]) / 255.0,
+        f32::from(pixel[3]) / 255.0,
     ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_camera_fits_tall_furniture_without_clipping() {
+        let mut asset = red_asset();
+        for point in &mut asset.meshes[0].positions {
+            point.y *= 5.0;
+        }
+        let preview = render_preview(
+            &asset,
+            &PreviewOptions {
+                width: 120,
+                height: 100,
+                yaw: 0.0,
+                pitch: 0.0,
+                ..PreviewOptions::default()
+            },
+        );
+        assert!(preview.pixels().any(|p| p[3] > 0));
+        assert!(
+            (0..preview.width())
+                .all(|x| preview.get_pixel(x, 0)[3] == 0 && preview.get_pixel(x, 99)[3] == 0)
+        );
+    }
     use crate::asset::{WorkshopMaterial, WorkshopMesh, WorkshopTexture};
     use crate::testing::solid_png;
 
@@ -384,6 +451,41 @@ mod tests {
             },
         );
         assert_eq!(center_pixel(&image)[3], 128);
+    }
+
+    #[test]
+    fn texture_alpha_reveals_geometry_behind_it_in_either_mesh_order() {
+        let mut asset = red_asset();
+        let mut glass = quad(Some(1));
+        for position in &mut glass.positions {
+            position.z += 0.5;
+        }
+        asset.meshes.insert(0, glass);
+        asset.materials.push(WorkshopMaterial {
+            diffuse: [1.0; 3],
+            diffuse_texture: Some(0),
+            ..WorkshopMaterial::default()
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        RgbaImage::from_pixel(2, 2, Rgba([0, 0, 255, 64]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        asset
+            .textures
+            .push(WorkshopTexture::new("glass.png", bytes.into_inner()));
+        let options = PreviewOptions {
+            yaw: 0.0,
+            pitch: 0.0,
+            ..PreviewOptions::default()
+        };
+        let first = center_pixel(&render_preview(&asset, &options));
+        assert!(
+            first[0] > 150 && (45..85).contains(&first[2]),
+            "glass must blend with the red surface: {first:?}"
+        );
+        assert_eq!(first[3], 255);
+        asset.meshes.reverse();
+        assert_eq!(first, center_pixel(&render_preview(&asset, &options)));
     }
 
     #[test]

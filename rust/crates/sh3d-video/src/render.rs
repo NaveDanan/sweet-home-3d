@@ -155,6 +155,8 @@ pub enum VideoError {
     Jpeg(String),
     #[error("GPU rendering failed: {0}")]
     Gpu(String),
+    #[error("Unreal Engine rendering failed: {0}")]
+    Unreal(String),
     #[error(transparent)]
     JavaJpeg(#[from] JdkImageIoError),
     #[error("video dimensions or JPEG quality are invalid")]

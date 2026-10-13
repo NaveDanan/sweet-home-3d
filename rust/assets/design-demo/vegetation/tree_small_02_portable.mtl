@@ -1,0 +1,26 @@
+newmtl tree_small_02_branches
+Kd 1 1 1
+Ks 0.04 0.04 0.04
+d 1
+illum 2
+map_Kd textures/tree_small_02_branch_diff_1k.png
+map_Bump textures/tree_small_02_branch_nor_gl_1k.png
+map_Pr textures/tree_small_02_branch_rough_1k.png
+
+newmtl tree_small_02_leaves
+Kd 1 1 1
+Ks 0.04 0.04 0.04
+d 1
+illum 2
+map_Kd textures/tree_small_02_leaves_diff_masked_1k.png
+map_Bump textures/tree_small_02_leaves_nor_gl_1k.png
+map_Pr textures/tree_small_02_leaves_rough_1k.png
+
+newmtl tree_small_02_trunk
+Kd 1 1 1
+Ks 0.04 0.04 0.04
+d 1
+illum 2
+map_Kd textures/tree_small_02_diff_1k.jpg
+map_Bump textures/tree_small_02_nor_gl_1k.png
+map_Pr textures/tree_small_02_rough_1k.png

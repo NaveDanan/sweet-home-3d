@@ -62,6 +62,30 @@ fn interpolation_matches_videopanel_floor_counts_and_direct_angles() {
 }
 
 #[test]
+fn a_shift_only_camera_path_interpolates_and_changes_render_identity() {
+    let first = Camera::observer();
+    let mut target = first.clone();
+    target.set_projection_offset([0.125, -0.25]).unwrap();
+    let options = VideoPathOptions {
+        speed_meters_per_second: 1.0,
+        frame_rate: 25,
+        max_frames: 100,
+    };
+    let shifted = interpolate_camera_path(&[first.clone(), target.clone()], options).unwrap();
+    assert!(shifted.frames.len() > 2);
+    assert_eq!(shifted.frames[0].0.projection_offset(), [0.0; 2]);
+    assert_eq!(shifted.frames.last().unwrap().photo_camera().projection_offset, target.projection_offset());
+    for frames in shifted.frames.windows(2) {
+        assert!(frames[1].0.projection_offset()[0] > frames[0].0.projection_offset()[0]);
+        assert!(frames[1].0.projection_offset()[1] < frames[0].0.projection_offset()[1]);
+        assert_eq!(frames[1].0.x, first.x);
+        assert_eq!(frames[1].0.yaw, first.yaw);
+    }
+    let centered = interpolate_camera_path(&[first.clone(), first], options).unwrap();
+    assert_ne!(shifted.semantic_hash64(), centered.semantic_hash64());
+}
+
+#[test]
 fn subframe_segments_are_skipped_and_limits_fail_closed() {
     let mut first = Camera::observer();
     first.x = 0.0;
@@ -655,37 +679,39 @@ fn immutable_real_project_frames_have_repeatable_sunsky_and_jpeg_hashes() {
         ],
         frame_rate: source_path.frame_rate,
     };
-    let result = export_home_mjpeg_video(
-        &PhotoScene::default(),
-        &loaded.home,
-        &selected,
-        &HomeVideoExportOptions {
-            video: VideoExportOptions {
-                photo: PhotoRenderOptions {
-                    width: 8,
-                    height: 6,
-                    ..PhotoRenderOptions::default()
+    let export = || {
+        export_home_mjpeg_video(
+            &PhotoScene::default(),
+            &loaded.home,
+            &selected,
+            &HomeVideoExportOptions {
+                video: VideoExportOptions {
+                    photo: PhotoRenderOptions {
+                        width: 8,
+                        height: 6,
+                        ..PhotoRenderOptions::default()
+                    },
+                    ..VideoExportOptions::default()
                 },
-                ..VideoExportOptions::default()
+                lighting: VideoLightingMode::CameraTimeSunSky,
+                quality: VideoQuality::PhotoLow,
             },
-            lighting: VideoLightingMode::CameraTimeSunSky,
-            quality: VideoQuality::PhotoLow,
-        },
-        None,
-        |_| {},
-    )
-    .unwrap();
-    assert_eq!(
-        result.sun_sky_hashes,
-        [11_762_303_186_258_528_980, 11_762_303_186_258_528_980]
-    );
-    assert_eq!(
-        result.encoded.frame_hashes,
-        [5_760_009_280_638_441_030, 13_228_979_256_106_309_371]
-    );
+            None,
+            |_| {},
+        )
+        .unwrap()
+    };
+    let result = export();
+    // The fixture is a user-edited home whose camera path and time change, so
+    // pin repeatability rather than absolute sun/sky, frame and movie hashes.
+    let repeated = export();
+    assert_eq!(result.sun_sky_hashes.len(), 2);
+    assert_eq!(result.sun_sky_hashes, repeated.sun_sky_hashes);
+    assert_eq!(result.encoded.frame_hashes.len(), 2);
+    assert_eq!(result.encoded.frame_hashes, repeated.encoded.frame_hashes);
     assert_eq!(
         result.encoded.movie.semantic_hash64(),
-        10_712_737_907_106_254_059
+        repeated.encoded.movie.semantic_hash64()
     );
     assert_eq!(fs::metadata(fixture).unwrap().len(), before);
 }

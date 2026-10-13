@@ -24,7 +24,7 @@ pub(crate) const LWS_COMPATIBILITY_GAPS: &[&str] = &[
     "object sequences and bones aren't represented",
     "LWS lights, cameras, fog, and backdrop are scene-only nodes and aren't projected into a furniture model",
     "point polygons are retained as one-vertex line strips because the shared geometry schema has no point primitive",
-    "surface luminosity and LWS ObjDissolve are parsed but the shared material schema can't represent emissive or per-instance dissolve",
+    "surface luminosity and LWS ObjDissolve are parsed but aren't mapped to shared emission radiance or per-instance dissolve",
     "CTEX decal and DTEX modulate modes share the downstream diffuse-map material slot",
     "only CTEX/DTEX image layers and TFLG axis, TIMG, TCTR, and TSIZ are retained; procedural, wrapping, and texture-color fields are ignored",
     "Java3D NormalGenerator crease clustering is approximated deterministically from incident triangle normals",
@@ -1109,7 +1109,7 @@ fn make_material(
         warnings.push(ImportWarning {
             line: None,
             message: format!(
-                "surface {:?} luminosity {} has no shared emissive material field",
+                "surface {:?} luminosity {} is not mapped to shared emission radiance",
                 surface.name, surface.luminosity
             ),
         });
@@ -1141,6 +1141,7 @@ fn make_material(
         roughness: (1.0 - (surface.gloss as f32 / 1024.0).sqrt()).clamp(0.0, 1.0),
         metallic: 0.0,
         optical_density: None,
+        optical_surface_mode: None,
         sharpness: None,
         illumination_model: Some(2),
         lighting_enabled: true,
@@ -1150,6 +1151,7 @@ fn make_material(
         roughness_map: None,
         metallic_map: None,
         occlusion_map: None,
+        emissive_color_linear: None,
         emissive_map: None,
         opacity_map: None,
     }

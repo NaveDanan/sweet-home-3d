@@ -442,6 +442,8 @@ impl Benchmark {
                         physical_size: [640, 360],
                         internal_size: [1280, 720],
                         convergence_gate: ModelGeneration(self.generation),
+                        cut_walls: Vec::new(),
+                        hidden_objects: Vec::new(),
                     },
                 )
                 .map_err(stringify)?;
@@ -582,6 +584,7 @@ impl Benchmark {
                         forward: [1.0, 0.0, 0.0],
                         up: [0.0, 0.0, 1.0],
                         horizontal_field_of_view_degrees: 60.0,
+                        projection_offset: [0.0; 2],
                         time_epoch_millis: sample as i64,
                         sun: None,
                     },
@@ -683,8 +686,8 @@ impl Benchmark {
                         next_objects.retain(|object| object.scene_object_id != target_id);
                         next_bindings.retain(|binding| binding.scene_object_id != target_id);
                         FurnitureGeometryProjection {
-                    replacement_scene_object_groups: None,
-                    interaction: None,
+                            replacement_scene_object_groups: None,
+                            interaction: None,
                             visual_assets: Vec::new(),
                             texture_assets: Vec::new(),
                             scene_objects: Vec::new(),
@@ -696,8 +699,8 @@ impl Benchmark {
                         next_objects.push(template_object.clone());
                         next_bindings.extend(template_bindings.clone());
                         FurnitureGeometryProjection {
-                    replacement_scene_object_groups: None,
-                    interaction: None,
+                            replacement_scene_object_groups: None,
+                            interaction: None,
                             visual_assets: vec![self.primary_asset.clone()],
                             texture_assets: Vec::new(),
                             scene_objects: vec![template_object.clone()],
@@ -809,8 +812,8 @@ impl Benchmark {
                         generation,
                         GeometrySequence(self.geometry_sequence),
                         FurnitureGeometryProjection {
-                    replacement_scene_object_groups: None,
-                    interaction: None,
+                            replacement_scene_object_groups: None,
+                            interaction: None,
                             visual_assets: vec![asset],
                             texture_assets,
                             scene_objects: vec![next_objects[target_index].clone()],
@@ -852,6 +855,7 @@ impl Benchmark {
                         forward: [1.0, 0.0, 0.0],
                         up: [0.0, 0.0, 1.0],
                         horizontal_field_of_view_degrees: 60.0,
+                        projection_offset: [0.0; 2],
                         time_epoch_millis: self.camera_sequence as i64,
                         sun: None,
                     },
@@ -943,7 +947,10 @@ fn benchmark_publication() -> Result<
         .collect::<Vec<_>>();
     let environment = UnrealEnvironment {
         surroundings_preset: "default".to_owned(),
+        surroundings_vegetation_instances: Vec::new(),
         site_boundary: None,
+        terrain_presented: false,
+        hide_surroundings: false,
         ground_color_linear: [0.18, 0.2, 0.16],
         sky_color_linear: [0.42, 0.62, 0.84],
         light_color_linear: [0.8, 0.78, 0.72],
@@ -1067,8 +1074,10 @@ fn geometry_payload(name: &str, offset: f32) -> ImmutablePayload {
 
 fn benchmark_material() -> UnrealMaterial {
     UnrealMaterial {
+        optical_surface: None,
         base_color_linear: [0.65, 0.68, 0.72, 1.0],
         alpha_mode: UnrealAlphaMode::Opaque,
+        thin_translucent: false,
         roughness: 0.55,
         specular: 0.5,
         metallic: 0.0,
@@ -1082,7 +1091,9 @@ fn benchmark_material() -> UnrealMaterial {
         metallic_roughness_packed: false,
         occlusion_texture_file: None,
         emissive_texture_file: None,
+        emissive_color_linear: None,
         opacity_texture_file: None,
+        height_texture_file: None,
     }
 }
 

@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "preserved_west_instances": [
+    {
+      "id": "design-demo-west-tree-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -420.0,
+        1040.0,
+        0.0
+      ],
+      "yaw_radians": 0.28,
+      "scale": 1.7114882
+    },
+    {
+      "id": "design-demo-west-tree-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -470.0,
+        1510.0,
+        0.0
+      ],
+      "yaw_radians": -0.46,
+      "scale": 1.882637
+    },
+    {
+      "id": "design-demo-west-tree-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -930.0,
+        1280.0,
+        0.0
+      ],
+      "yaw_radians": 1.2,
+      "scale": 2.2249348
+    },
+    {
+      "id": "design-demo-west-understory-0",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -260.0,
+        950.0,
+        0.0
+      ],
+      "yaw_radians": 0.35,
+      "scale": 0.46011892
+    },
+    {
+      "id": "design-demo-west-understory-1",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -220.0,
+        1240.0,
+        0.0
+      ],
+      "yaw_radians": -0.8,
+      "scale": 0.41629806
+    },
+    {
+      "id": "design-demo-west-understory-2",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -260.0,
+        1540.0,
+        0.0
+      ],
+      "yaw_radians": 0.9,
+      "scale": 0.50393975
+    },
+    {
+      "id": "design-demo-west-understory-3",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -420.0,
+        860.0,
+        0.0
+      ],
+      "yaw_radians": -0.2,
+      "scale": 0.65731275
+    },
+    {
+      "id": "design-demo-west-understory-4",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -390.0,
+        1130.0,
+        0.0
+      ],
+      "yaw_radians": 1.6,
+      "scale": 0.72304404
+    },
+    {
+      "id": "design-demo-west-understory-5",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -390.0,
+        1400.0,
+        0.0
+      ],
+      "yaw_radians": -1.1,
+      "scale": 0.6354023
+    },
+    {
+      "id": "design-demo-west-understory-6",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -470.0,
+        1740.0,
+        0.0
+      ],
+      "yaw_radians": 2.0,
+      "scale": 0.78877527
+    },
+    {
+      "id": "design-demo-west-understory-7",
+      "resource_key": "broadleaf-tree-small-02",
+      "position_cm": [
+        -650.0,
+        1280.0,
+        0.0
+      ],
+      "yaw_radians": 0.65,
+      "scale": 0.876417
+    }
+  ],
+  "note": "Fixed explicit authoring inputs, independent of captured output archives"
+}

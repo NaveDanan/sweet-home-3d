@@ -85,6 +85,20 @@ impl PlanRasterImage {
         }
     }
 
+    /// Builds an image from already decoded, non-premultiplied RGBA8 pixels.
+    ///
+    /// # Panics
+    /// Panics when `rgba8` doesn't hold exactly `width_px * height_px` pixels.
+    #[must_use]
+    pub fn from_rgba8(content_key: String, width_px: u32, height_px: u32, rgba8: Vec<u8>) -> Self {
+        assert_eq!(
+            rgba8.len(),
+            width_px as usize * height_px as usize * 4,
+            "rgba8 length must match {width_px}x{height_px}"
+        );
+        Self::new(content_key, width_px, height_px, rgba8)
+    }
+
     #[must_use]
     pub fn decoded_bytes(&self) -> u64 {
         self.rgba8.len() as u64

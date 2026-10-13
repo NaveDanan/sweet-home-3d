@@ -6,13 +6,19 @@
 
 use std::time::{Duration, Instant};
 
-use chrono::{Datelike, NaiveDate, Timelike, Utc};
 use sh3d_core::{AspectRatio, Camera, CameraKind, CameraLens, Home, HomeObject};
 use sh3d_photo::PhotoSunSky;
 use sh3d_video::{VideoPathOptions, interpolate_camera_path};
 
+use crate::render_dialogs::{
+    camera_date_parts, camera_time_parts, camera_time_with_date, camera_time_with_time,
+};
+
 pub const VIDEO_QUALITY_LEVEL_COUNT: u32 = 4;
-pub const VIDEO_RENDERERS: [&str; 2] = ["GPU", "SunFlow"];
+/// Renderer names stored on the first camera of a path, as Java stores
+/// `SunFlow`/`YafaRay`. `Unreal` renders every frame through the Live 3D
+/// Viewport's cinematic capture and falls back to `GPU` when it isn't up.
+pub const VIDEO_RENDERERS: [&str; 3] = ["Unreal", "GPU", "SunFlow"];
 pub const VIDEO_STOP_CONFIRM_DELAY: Duration = Duration::from_secs(30);
 pub const VIDEO_PLAYBACK_FRAME_RATE: u32 = 12;
 pub const VIDEO_PLAYBACK_FRAME_INTERVAL: Duration =
@@ -161,9 +167,11 @@ impl VideoDialogState {
                 .first()
                 .map_or(camera.time, |camera| camera.time),
             // Java projects generally persist "SunFlow" here. The Rust app
-            // deliberately defaults existing projects to its hardware renderer;
-            // users may still select the CPU compatibility renderer explicitly.
-            renderer: "GPU".to_owned(),
+            // deliberately defaults existing projects to Unreal Engine's
+            // cinematic capture, which hands over to the hardware renderer
+            // when the Live 3D Viewport isn't up; users may still select the
+            // CPU compatibility renderer explicitly.
+            renderer: "Unreal".to_owned(),
             ceiling_light_enabled: environment.ceiling_light_color != 0,
             camera_path: environment.camera_path.clone(),
             playback_index: 0,
@@ -196,46 +204,20 @@ impl VideoDialogState {
 
     #[must_use]
     pub fn date_parts(&self) -> (i32, u32, u32) {
-        let date_time = self.wall_time();
-        (date_time.year(), date_time.month(), date_time.day())
+        camera_date_parts(self.time_millis)
     }
 
     #[must_use]
     pub fn time_parts(&self) -> (u32, u32) {
-        let date_time = self.wall_time();
-        (date_time.hour(), date_time.minute())
+        camera_time_parts(self.time_millis)
     }
 
     pub fn set_date_parts(&mut self, year: i32, month: u32, day: u32) {
-        let date_time = self.wall_time();
-        let month = month.clamp(1, 12);
-        let mut day = day.clamp(1, 31);
-        let date = loop {
-            if let Some(date) = NaiveDate::from_ymd_opt(year, month, day) {
-                break date;
-            }
-            day -= 1;
-        };
-        if let Some(date_time) = date.and_hms_milli_opt(
-            date_time.hour(),
-            date_time.minute(),
-            date_time.second(),
-            date_time.timestamp_subsec_millis(),
-        ) {
-            self.time_millis = date_time.and_utc().timestamp_millis();
-        }
+        self.time_millis = camera_time_with_date(self.time_millis, year, month, day);
     }
 
     pub fn set_time_parts(&mut self, hour: u32, minute: u32) {
-        let date_time = self.wall_time();
-        if let Some(date_time) = date_time.date_naive().and_hms_milli_opt(
-            hour.min(23),
-            minute.min(59),
-            date_time.second(),
-            date_time.timestamp_subsec_millis(),
-        ) {
-            self.time_millis = date_time.and_utc().timestamp_millis();
-        }
+        self.time_millis = camera_time_with_time(self.time_millis, hour, minute);
     }
 
     #[must_use]
@@ -473,11 +455,6 @@ impl VideoDialogState {
             CameraKind::Observer => home.observer_camera.time = self.time_millis,
         }
     }
-
-    fn wall_time(&self) -> chrono::DateTime<Utc> {
-        chrono::DateTime::from_timestamp_millis(self.time_millis)
-            .unwrap_or(chrono::DateTime::UNIX_EPOCH)
-    }
 }
 
 fn same_camera_location(recorded: &Camera, camera: &Camera, time: i64) -> bool {
@@ -558,7 +535,7 @@ fn format_duration_millis(duration_millis: u128) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
+    use chrono::{TimeZone, Utc};
     use sh3d_video::VideoPath;
 
     use super::*;

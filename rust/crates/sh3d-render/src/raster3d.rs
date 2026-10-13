@@ -140,6 +140,52 @@ pub fn raster_group_id(id: &ObjectId) -> u64 {
     if hash == 0 { 1 } else { hash }
 }
 
+/// Apply complete PBR finishes to the existing geometry and physical UVs.
+pub fn apply_finishes(
+    scene: &mut RasterScene,
+    surfaces: &SceneSurfaceTextures,
+    texture_offset: usize,
+) {
+    let slots = scene
+        .appearance_slot_bindings
+        .iter()
+        .map(|s| (s.triangle_key, s.appearance_slot))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut parameters = std::collections::BTreeMap::new();
+    for finish in &surfaces.finishes {
+        let group = raster_group_id(&finish.source_id);
+        for range in scene.triangle_groups.iter().filter(|r| r.group == group) {
+            for index in range.first_triangle..range.first_triangle + range.triangle_count {
+                let triangle = &mut scene.triangles[index];
+                if finish
+                    .slot
+                    .is_some_and(|slot| slots.get(&triangle.key) != Some(&(slot as u64)))
+                {
+                    continue;
+                }
+                triangle.color.x = finish.finish.tint[0].powf(2.2);
+                triangle.color.y = finish.finish.tint[1].powf(2.2);
+                triangle.color.z = finish.finish.tint[2].powf(2.2);
+                parameters.insert(triangle.key, finish);
+            }
+        }
+    }
+    for material in &mut scene.material_bindings {
+        if let Some(f) = parameters.get(&material.triangle_key) {
+            material.base_color_encoding = RasterColorEncoding::Linear;
+            material.roughness = (1.0 - f.finish.glossiness).clamp(0.04, 1.0);
+            material.metallic = f.finish.metallic;
+            material.normal_texture_index = f.normal.map(|i| texture_offset + i);
+            material.roughness_texture_index = f.roughness.map(|i| texture_offset + i);
+            material.metallic_texture_index = f.metallic.map(|i| texture_offset + i);
+            material.occlusion_texture_index = f.ao.map(|i| texture_offset + i);
+            material.height_texture_index = f.height.map(|i| texture_offset + i);
+        }
+    }
+    crate::finish_tile_joints::apply(scene, surfaces);
+    crate::finish_displacement::apply(scene, surfaces, texture_offset);
+}
+
 impl RasterScene {
     /// Resolves one furniture instance into normalized local coordinates.
     ///
@@ -177,6 +223,31 @@ impl RasterScene {
             instance.normalization,
             &mut key,
         );
+        apply_finishes(
+            &mut scene,
+            &SceneSurfaceTextures {
+                finishes: furniture.finishes.clone(),
+                ..Default::default()
+            },
+            0,
+        );
+        Some(scene)
+    }
+
+    /// Rebuild only one object's appearance/UV data against already uploaded
+    /// furniture textures. Texture indices retain their original meaning.
+    #[must_use]
+    pub fn furniture_instance_geometry(
+        furniture: &SceneFurnitureModels,
+        source_id: &ObjectId,
+    ) -> Option<Self> {
+        let instance = furniture
+            .instances
+            .iter()
+            .find(|instance| &instance.source_id == source_id)?;
+        let asset = furniture.assets.get(instance.asset_index)?;
+        let mut scene = Self::default();
+        append_furniture_instance(&mut scene, instance, asset, instance.model_to_world, &mut 0);
         Some(scene)
     }
 
@@ -218,9 +289,38 @@ pub struct RasterTextureBinding {
     pub texture_coordinates: [Vec2; 3],
 }
 
+/// Encoding of the resolved diffuse multiplier. Legacy raster previews retain
+/// its numeric values; linear-light adapters decode packed Home paint once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RasterColorEncoding {
+    #[default]
+    Linear,
+    Srgb,
+}
+
+impl RasterColorEncoding {
+    pub fn to_linear(self, color: Vec4) -> Vec4 {
+        if self == Self::Linear {
+            return color;
+        }
+        let decode = |value: f32| {
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        Vec4::new(decode(color.x), decode(color.y), decode(color.z), color.w)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RasterMaterialBinding {
+    pub base_color_encoding: RasterColorEncoding,
+    pub optical_surface: Option<sh3d_scene::OpticalSurface>,
     pub triangle_key: u64,
+    /// Clear optical transmission, distinct from generic fractional alpha.
+    pub thin_translucent: bool,
     pub ambient_rgb: Vec3,
     pub specular_rgb: Vec3,
     /// Java3D `Material` exponent in `0..=128`.
@@ -232,7 +332,11 @@ pub struct RasterMaterialBinding {
     pub metallic_texture_index: Option<usize>,
     pub occlusion_texture_index: Option<usize>,
     pub emissive_texture_index: Option<usize>,
+    /// Authored linear HDR radiance, multiplied by the emission map if present.
+    pub emissive_color_linear: Option<Vec3>,
     pub opacity_texture_index: Option<usize>,
+    /// Grayscale height map used for parallax by renderers that support it.
+    pub height_texture_index: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,9 +422,16 @@ fn append_furniture_instance(
                     break;
                 };
                 destination.position_world_cm = model_to_output.transform_point3(vertex.position);
-                destination.normal_world = vertex.normal.map_or(Vec3::Y, |normal| {
+                let normal_world = vertex.normal.map_or(Vec3::Y, |normal| {
                     (normal_transform * normal).normalize_or_zero()
                 });
+                // Java selects both the visible and lit side for authored back
+                // faces. Mirroring already belongs to the normal transform.
+                destination.normal_world = if instance.back_face_shown {
+                    -normal_world
+                } else {
+                    normal_world
+                };
                 *texture_coordinate = furniture_texture_coordinate(
                     appearance.texture,
                     vertex.position,
@@ -341,6 +452,8 @@ fn append_furniture_instance(
                     },
                 });
                 scene.material_bindings.push(RasterMaterialBinding {
+                    base_color_encoding: appearance.color_encoding,
+                    optical_surface: appearance.optical_surface,
                     triangle_key: *key,
                     ambient_rgb: appearance.ambient,
                     specular_rgb: appearance.specular,
@@ -352,7 +465,10 @@ fn append_furniture_instance(
                     metallic_texture_index: appearance.metallic_texture_index,
                     occlusion_texture_index: appearance.occlusion_texture_index,
                     emissive_texture_index: appearance.emissive_texture_index,
+                    emissive_color_linear: appearance.emissive_color_linear,
                     opacity_texture_index: appearance.opacity_texture_index,
+                    height_texture_index: None,
+                    thin_translucent: appearance.thin_translucent,
                 });
                 scene
                     .appearance_slot_bindings
@@ -497,8 +613,14 @@ impl RasterScene {
             } else {
                 packed_rgb(mesh.material.color.unwrap_or(0xB0_B0_B0))
             };
-            let material =
-                java_surface_material(rgb, mesh.material.shininess, surface_binding.is_some());
+            let material = RasterMaterialBinding {
+                base_color_encoding: if surface_binding.is_some() {
+                    RasterColorEncoding::Linear
+                } else {
+                    RasterColorEncoding::Srgb
+                },
+                ..java_surface_material(rgb, mesh.material.shininess, surface_binding.is_some())
+            };
             for triangle in mesh.indices.chunks_exact(3) {
                 let Some(vertices) = indexed_vertices(
                     triangle,
@@ -556,8 +678,14 @@ impl RasterScene {
             } else {
                 packed_rgb(mesh.material.color.unwrap_or(0xB0_B0_B0))
             };
-            let material =
-                java_surface_material(rgb, mesh.material.shininess, surface_binding.is_some());
+            let material = RasterMaterialBinding {
+                base_color_encoding: if surface_binding.is_some() {
+                    RasterColorEncoding::Linear
+                } else {
+                    RasterColorEncoding::Srgb
+                },
+                ..java_surface_material(rgb, mesh.material.shininess, surface_binding.is_some())
+            };
             for triangle in mesh.indices.chunks_exact(3) {
                 let Some(vertices) = indexed_vertices(
                     triangle,
@@ -624,6 +752,9 @@ impl RasterScene {
             );
         }
         crate::label3d::append_labels(&mut scene, graph, &mut key);
+        if let Some(surfaces) = surfaces {
+            apply_finishes(&mut scene, surfaces, surface_texture_offset);
+        }
         scene
     }
 
@@ -967,6 +1098,8 @@ fn indexed_environment_vertices(
 
 #[derive(Clone, Copy)]
 struct FurnitureAppearance {
+    color_encoding: RasterColorEncoding,
+    optical_surface: Option<sh3d_scene::OpticalSurface>,
     color: Vec3,
     ambient: Vec3,
     specular: Vec3,
@@ -978,8 +1111,10 @@ struct FurnitureAppearance {
     metallic_texture_index: Option<usize>,
     occlusion_texture_index: Option<usize>,
     emissive_texture_index: Option<usize>,
+    emissive_color_linear: Option<Vec3>,
     opacity_texture_index: Option<usize>,
     opacity: f32,
+    thin_translucent: bool,
     texture: Option<FurnitureTextureAppearance>,
 }
 
@@ -998,6 +1133,8 @@ fn furniture_appearance(
 ) -> FurnitureAppearance {
     let material = asset.materials.get(part.material_slot);
     let mut fallback = FurnitureAppearance {
+        color_encoding: RasterColorEncoding::Linear,
+        optical_surface: material.and_then(|material| material.optical_surface),
         color: material
             .map(|material| Vec3::from_array(material.diffuse))
             .unwrap_or(Vec3::splat(0.7)),
@@ -1015,8 +1152,12 @@ fn furniture_appearance(
         metallic_texture_index: material.and_then(|material| material.metallic_texture_index),
         occlusion_texture_index: material.and_then(|material| material.occlusion_texture_index),
         emissive_texture_index: material.and_then(|material| material.emissive_texture_index),
+        emissive_color_linear: material
+            .and_then(|material| material.emissive_color_linear)
+            .map(Vec3::from_array),
         opacity_texture_index: material.and_then(|material| material.opacity_texture_index),
         opacity: material.map_or(1.0, |material| material.opacity),
+        thin_translucent: material.is_some_and(|material| material.thin_translucent),
         texture: material
             .and_then(|material| material.diffuse_texture_index)
             .map(|texture_index| FurnitureTextureAppearance {
@@ -1027,7 +1168,7 @@ fn furniture_appearance(
             }),
     };
     let window_pane = part.shape_name.starts_with("sweethome3d_window_pane");
-    if window_pane {
+    if window_pane && fallback.optical_surface.is_none() {
         // ModelManager.updateShapeNamesAndWindowPanesTransparency installs
         // Java's shared 50% transparency attributes on named panes whenever
         // the imported appearance didn't already provide transparency. Our
@@ -1037,6 +1178,9 @@ fn furniture_appearance(
         if fallback.opacity >= 0.999 {
             fallback.opacity = 0.5;
         }
+        // The named pane convention is explicit glass intent, including the
+        // legacy importer-default opaque material that receives Java's50% alpha.
+        fallback.thin_translucent = fallback.opacity > 0.0 && fallback.opacity < 0.999;
     }
     if let Some(color) = instance.color_override {
         if window_pane {
@@ -1046,6 +1190,7 @@ fn furniture_appearance(
         let shininess = instance.shininess_override.unwrap_or(0.0).clamp(0.0, 1.0);
         return FurnitureAppearance {
             color: rgb,
+            color_encoding: RasterColorEncoding::Srgb,
             ambient: rgb,
             specular: Vec3::splat(shininess),
             shininess: (shininess * 128.0).max(1.0),
@@ -1093,6 +1238,7 @@ fn furniture_appearance(
             .clamp(0.0, 1.0);
         FurnitureAppearance {
             color: rgb,
+            color_encoding: RasterColorEncoding::Srgb,
             ambient: rgb,
             specular: Vec3::splat(shininess),
             shininess: (shininess * 128.0).max(1.0),
@@ -1220,6 +1366,8 @@ fn java_surface_material(
 ) -> RasterMaterialBinding {
     let shininess = shininess.clamp(0.0, 1.0);
     RasterMaterialBinding {
+        base_color_encoding: RasterColorEncoding::Linear,
+        optical_surface: None,
         triangle_key: 0,
         ambient_rgb: if textured {
             Vec3::splat(0.2)
@@ -1235,7 +1383,10 @@ fn java_surface_material(
         metallic_texture_index: None,
         occlusion_texture_index: None,
         emissive_texture_index: None,
+        emissive_color_linear: None,
         opacity_texture_index: None,
+        height_texture_index: None,
+        thin_translucent: false,
     }
 }
 
@@ -1260,6 +1411,7 @@ pub struct RasterCamera {
     pub world_to_view: Mat4,
     /// Horizontal Java 3D field of view.
     pub horizontal_field_of_view_radians: f32,
+    pub projection_offset: [f32; 2],
     pub near_clip_cm: f32,
     pub far_clip_cm: f32,
 }
@@ -1270,6 +1422,7 @@ impl RasterCamera {
         Self {
             world_to_view,
             horizontal_field_of_view_radians,
+            projection_offset: [0.0; 2],
             near_clip_cm: JAVA_NEAR_CLIP_CM,
             far_clip_cm: JAVA_NEAR_CLIP_CM * JAVA_FRONT_BACK_RATIO,
         }
@@ -1277,10 +1430,12 @@ impl RasterCamera {
 
     #[must_use]
     pub fn from_scene_camera(camera: &SceneCamera) -> Self {
-        Self::new(
+        let mut projected = Self::new(
             camera.transform.matrix().inverse(),
             camera.field_of_view_radians,
-        )
+        );
+        projected.projection_offset = camera.projection_offset;
+        projected
     }
 
     #[must_use]
@@ -1293,7 +1448,9 @@ impl RasterCamera {
         } else {
             camera.field_of_view
         };
-        Self::new(camera_to_world.inverse(), field_of_view)
+        let mut projected = Self::new(camera_to_world.inverse(), field_of_view);
+        projected.projection_offset = camera.projection_offset();
+        projected
     }
 }
 
@@ -2061,6 +2218,16 @@ pub fn rasterize(
     camera: &RasterCamera,
     options: &RasterOptions,
 ) -> Result<RasterImage, RasterError> {
+    rasterize_with_shadow_scene(scene, scene, camera, options)
+}
+
+/// View-only geometry changes retain the original light-blocking scene.
+pub fn rasterize_with_shadow_scene(
+    scene: &RasterScene,
+    shadow_scene: &RasterScene,
+    camera: &RasterCamera,
+    options: &RasterOptions,
+) -> Result<RasterImage, RasterError> {
     validate(scene, camera, options)?;
     let pixel_count = usize::try_from(options.width)
         .ok()
@@ -2120,7 +2287,7 @@ pub fn rasterize(
     let shadow_bvh = options
         .java_preview_features
         .visibility_shadows
-        .then(|| ShadowBvh::build(scene, camera.world_to_view));
+        .then(|| ShadowBvh::build(shadow_scene, camera.world_to_view));
     if shadow_bvh
         .as_ref()
         .is_some_and(|bvh| bvh.node_count > options.limits.max_shadow_bvh_nodes)
@@ -2611,7 +2778,7 @@ fn project_line(
         let ndc = Vec2::new(
             vertex.position.x / (depth * tangent),
             vertex.position.y * aspect / (depth * tangent),
-        );
+        ) - Vec2::from_array(camera.projection_offset);
         ScreenVertex {
             point: Vec2::new(
                 (ndc.x * 0.5 + 0.5) * width as f32,
@@ -3096,6 +3263,10 @@ fn validate(
         }
     }
     if !camera.world_to_view.is_finite()
+        || !camera
+            .projection_offset
+            .iter()
+            .all(|value| value.is_finite())
         || !camera.horizontal_field_of_view_radians.is_finite()
         || camera.horizontal_field_of_view_radians <= 0.0
         || camera.horizontal_field_of_view_radians >= std::f32::consts::PI
@@ -3221,7 +3392,7 @@ fn project_triangle(
         let ndc = Vec2::new(
             vertex.position.x / (depth * horizontal_tangent),
             vertex.position.y * aspect / (depth * horizontal_tangent),
-        );
+        ) - Vec2::from_array(camera.projection_offset);
         ScreenVertex {
             point: Vec2::new(
                 (ndc.x * 0.5 + 0.5) * width as f32,
@@ -3356,8 +3527,33 @@ fn indexed_texture_coordinates<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::{SparseTransparentFragments, TransparentFragment};
+    use super::{RasterColorEncoding, SparseTransparentFragments, TransparentFragment};
     use glam::Vec4;
+
+    #[test]
+    fn authored_paint_decodes_srgb_without_decoding_opacity() {
+        let paint = Vec4::new(39.0 / 255.0, 104.0 / 255.0, 105.0 / 255.0, 0.24);
+        let linear = RasterColorEncoding::Srgb.to_linear(paint);
+        for (actual, expected) in linear.to_array()[..3]
+            .iter()
+            .zip([0.020288563, 0.13843162, 0.14126329])
+        {
+            assert!((actual - expected).abs() < 1e-7);
+        }
+        assert_eq!(linear.w.to_bits(), paint.w.to_bits());
+        let boundary = RasterColorEncoding::Srgb.to_linear(Vec4::new(0.0, 0.04045, 1.0, 0.7));
+        assert_eq!(boundary.x, 0.0);
+        assert!((boundary.y - 0.04045 / 12.92).abs() < 1e-8);
+        assert_eq!(boundary.z, 1.0);
+        assert_eq!(boundary.w, 0.7);
+    }
+
+    #[test]
+    fn imported_linear_material_and_emissive_values_are_byte_exact() {
+        let authored = Vec4::new(0.020288563, 0.5, 4.0, 0.24);
+        assert_eq!(RasterColorEncoding::Linear.to_linear(authored), authored);
+        assert_eq!(RasterColorEncoding::default(), RasterColorEncoding::Linear);
+    }
 
     #[test]
     fn transparent_fragment_storage_only_materializes_touched_pixels() {

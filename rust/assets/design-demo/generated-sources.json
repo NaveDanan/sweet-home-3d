@@ -1,0 +1,60 @@
+[
+  {
+    "file": "models\\textures\\viola-base.png",
+    "source": "Built-in image generation, Calacatta Viola albedo",
+    "license": "Project asset",
+    "sha256": "8592a5575b0842c4b07fa3b61854ef92dee3717e431b95a7ab012b8dbe87b75b"
+  },
+  {
+    "file": "models\\textures\\viola-normal.png",
+    "source": "Original constant smooth polished technical map",
+    "license": "Project asset",
+    "sha256": "3d41646de11179347cba387d740809ba54bfe4bd35bc65fd6c1bbc606eb05aff"
+  },
+  {
+    "file": "models\\textures\\viola-roughness.png",
+    "source": "Original constant smooth polished technical map",
+    "license": "Project asset",
+    "sha256": "c5a1a0a489b2d890186ca9365e51175e41b8960762ed0a3b2565ccd60888cbcb"
+  },
+  {
+    "file": "models/textures/ivory-stone-base.png",
+    "source": "Built-in image generation",
+    "license": "Project asset",
+    "sha256": "bcd2ccabc85e1d9b20afe0895b1d2948bda45eb874bb859a7a40a016acd4560f",
+    "prompt": "Seamless orthographic straight-down warm ivory polished limestone albedo. Pale neutral warm greige, approximately sRGB 211,207,197. Very faint cloudy calcite grains and occasional hairline wisps. Uniform diffuse illumination, no highlights, shadows, lighting gradients, perspective, vignette, objects, border, tile joints, text or watermark. Subdued natural mineral detail.",
+    "reference_status": "Reconstructed floor material; exact reference slab unknown"
+  },
+  {
+    "file": "models/textures/ivory-stone-normal.png",
+    "source": "Original analytic technical map",
+    "license": "Project asset",
+    "sha256": "3d41646de11179347cba387d740809ba54bfe4bd35bc65fd6c1bbc606eb05aff"
+  },
+  {
+    "file": "models/textures/ivory-stone-roughness.png",
+    "source": "Original analytic technical map",
+    "license": "Project asset",
+    "sha256": "0b967ebf3108d6f10ced41d99ae49a80d7308d09776a1b877ecafe522dccc605"
+  },
+  {
+    "file": "models/textures/neutral-oak-base.png",
+    "source": "Built-in image generation",
+    "license": "Project asset",
+    "sha256": "2a667ea5a280873c5281471d29fb58f778a02ab7f39f52db7ac2906e24ed0aae",
+    "reference_status": "Neutral washed oak reconstructed from PDF dining cabinetry; exact source grain unknown",
+    "grain_axis": "vertical"
+  },
+  {
+    "file": "models/textures/neutral-oak-normal.png",
+    "source": "Original analytic smooth veneer technical map",
+    "license": "Project asset",
+    "sha256": "3d41646de11179347cba387d740809ba54bfe4bd35bc65fd6c1bbc606eb05aff"
+  },
+  {
+    "file": "models/textures/neutral-oak-roughness.png",
+    "source": "Original analytic smooth veneer technical map",
+    "license": "Project asset",
+    "sha256": "5a989afeb9a1af5ad044b5ccb3603f9ca1f59cfa31f9108a564518cce2586641"
+  }
+]

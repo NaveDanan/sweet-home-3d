@@ -4,6 +4,7 @@
 //! deltas and clamps so every desktop backend can share the same behavior.
 
 use crate::{ActionId, ActionStates};
+use sh3d_core::terrain::TerrainTarget;
 use sh3d_core::{
     Camera, CameraKind, Home, HomeObject, HomePieceOfFurniture, Label, Level, ObjectId, Polyline,
     Wall,
@@ -145,7 +146,8 @@ impl Home3DCameraController {
 
     /// Recalls one stored point of view and moves it to the front of the stored
     /// list. Position, angles, field of view, time, lens, and renderer are
-    /// copied; identity, name, custom properties, and observer fixed-size state
+    /// copied, including the reserved projection offset; identity, name, other
+    /// custom properties, and observer fixed-size state
     /// remain owned by the live camera, matching `Camera#setCamera` plus the
     /// three explicit Java setters.
     pub fn go_to_stored_camera(
@@ -342,6 +344,7 @@ fn same_camera_location(left: &Camera, right: &Camera) -> bool {
         && left.time == right.time
         && left.lens == right.lens
         && left.renderer == right.renderer
+        && left.projection_offset() == right.projection_offset()
 }
 
 fn same_recalled_attributes(left: &Camera, right: &Camera) -> bool {
@@ -358,6 +361,9 @@ fn copy_recalled_attributes(target: &mut Camera, source: &Camera) {
     target.time = source.time;
     target.lens = source.lens;
     target.renderer.clone_from(&source.renderer);
+    target
+        .set_projection_offset(source.projection_offset())
+        .expect("projected camera metadata is finite");
 }
 
 fn selected_level_elevation(home: &Home) -> Option<f32> {
@@ -512,6 +518,14 @@ impl ObserverCameraController {
 const AERIAL_VIEW_MIN_WIDTH_CM: f32 = 100.0;
 const AERIAL_VIEW_MIN_DEPTH_CM: f32 = AERIAL_VIEW_MIN_WIDTH_CM;
 const AERIAL_VIEW_MIN_HEIGHT_CM: f32 = 20.0;
+// Allow close inspection inside the home bounds while keeping a positive
+// orbit radius beyond the live renderers' near clipping planes.
+const AERIAL_VIEW_MIN_DISTANCE_CM: f32 = 20.0;
+/// Lowest elevation of the aerial camera's look-at center. The camera never
+/// sits below that center because its pitch stays within `0..=PI/2`, so this
+/// keeps it above the ground (elevation 0) with the same 10 cm clearance the
+/// observer camera keeps, and panning can't sink the view under the ground.
+const AERIAL_VIEW_MIN_CENTER_ELEVATION_CM: f32 = 10.0;
 
 /// Explicit translation of the aerial camera's look-at center away from the
 /// Java-computed home or selection bounds center.
@@ -534,6 +548,10 @@ impl TopCameraPan {
         self.offset_cm
     }
 
+    /// Clamps the offset to the bounds' maximum camera distance, then lifts it
+    /// so panning never lowers the center below
+    /// [`AERIAL_VIEW_MIN_CENTER_ELEVATION_CM`]. A home whose own center sits
+    /// lower than that keeps it, so an unpanned view never jumps.
     fn clamped_to(self, bounds: &AerialViewBounds) -> Self {
         let (_, maximum) = camera_interval_to_aerial_view_center(bounds);
         let length_squared = self
@@ -541,14 +559,15 @@ impl TopCameraPan {
             .iter()
             .map(|component| component * component)
             .sum::<f32>();
-        if length_squared <= maximum * maximum {
-            self
+        let mut offset_cm = if length_squared <= maximum * maximum {
+            self.offset_cm
         } else {
             let scale = maximum / length_squared.sqrt();
-            Self {
-                offset_cm: self.offset_cm.map(|component| component * scale),
-            }
-        }
+            self.offset_cm.map(|component| component * scale)
+        };
+        let lowest_offset = (AERIAL_VIEW_MIN_CENTER_ELEVATION_CM - bounds.center()[2]).min(0.0);
+        offset_cm[2] = offset_cm[2].max(lowest_offset);
+        Self { offset_cm }
     }
 }
 
@@ -813,6 +832,77 @@ fn compute_aerial_view_bounds(home: &Home, centered_on_selection: bool) -> Aeria
         extend_aerial_view_bounds(&mut bounds, label.x, label.y, min_z, max_z);
     }
 
+    if selection_empty && let Some(terrain) = home.presented_terrain() {
+        let current = sh3d_terrain::evaluate_cached(terrain);
+        let (evaluation, surface) = match terrain.display.active_target {
+            TerrainTarget::Existing => current
+                .existing
+                .as_ref()
+                .map(|surface| (current.clone(), surface.clone())),
+            TerrainTarget::Proposed => current
+                .proposed
+                .as_ref()
+                .map(|surface| (current.clone(), surface.clone()))
+                .or_else(|| {
+                    let evaluation = sh3d_terrain::last_valid_evaluation(terrain)?;
+                    let surface = evaluation.proposed.clone()?;
+                    Some((evaluation, surface))
+                })
+                .or_else(|| {
+                    current
+                        .existing
+                        .as_ref()
+                        .map(|surface| (current.clone(), surface.clone()))
+                }),
+        }
+        .unzip();
+        if let Some(surface) = surface {
+            for point in &surface.mesh().vertices {
+                extend_aerial_view_bounds(
+                    &mut bounds,
+                    point.x as f32,
+                    point.y as f32,
+                    point.z as f32,
+                    point.z as f32,
+                );
+            }
+            if terrain.display.edge_skirt
+                && let Some(base) = terrain.display.skirt_base_cm.or_else(|| {
+                    surface
+                        .elevation_range()
+                        .map(|(minimum, _)| minimum - 100.0)
+                })
+            {
+                for point in &surface.mesh().vertices {
+                    extend_aerial_view_bounds(
+                        &mut bounds,
+                        point.x as f32,
+                        point.y as f32,
+                        base as f32,
+                        point.z as f32,
+                    );
+                }
+            }
+        }
+        if terrain.display.show_retaining_walls
+            && let Some(evaluation) = evaluation
+        {
+            for wall in &evaluation.retaining_walls {
+                for triangle in &wall.body {
+                    for point in triangle {
+                        extend_aerial_view_bounds(
+                            &mut bounds,
+                            point.x as f32,
+                            point.y as f32,
+                            point.z as f32,
+                            point.z as f32,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     let Some(mut bounds) = bounds else {
         return AerialViewBounds {
             lower: [0.0, 0.0, 0.0],
@@ -877,8 +967,8 @@ fn camera_interval_to_aerial_view_center(bounds: &AerialViewBounds) -> (f32, f32
 /// override `moveCameraSideways`, `elevateCamera` or `modifyFieldOfView`, so
 /// those three Java actions have no effect while the aerial (top) camera is
 /// active. [`TopCameraController::pan_from_drag`] is an explicit Rust UI
-/// extension which translates the look-at center while retaining Java's
-/// orbit and distance behavior around that translated center.
+/// extension which translates the look-at center. Zoom extends Java's range
+/// to a fixed 20 cm minimum orbit distance, independent of the home bounds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TopCameraController {
     aerial_view_centered_on_selection_enabled: bool,
@@ -911,15 +1001,15 @@ impl TopCameraController {
     }
 
     /// Re-centers the top camera on the current aerial view bounds, at its
-    /// current distance to that center re-clamped to the bounds' distance
-    /// interval. Mirrors the non-selection-change branch of
+    /// current distance to that center re-clamped to the extended zoom
+    /// interval. Follows the non-selection-change branch of
     /// `TopCameraState.updateCameraFromHomeBounds`, which is what Java replays
     /// from `enter()` and from every wall/furniture/room/polyline/dimension
     /// line/label/level property or collection listener.
     /// `first_piece_of_furniture_added_to_empty_home` mirrors the flag Java's
     /// furniture-collection listener passes when a single piece has just been
     /// added to a home with no walls or rooms yet, further capping the
-    /// distance to 3x the minimum so the view zooms in close on it.
+    /// distance to 3x Java's framing distance so the whole piece remains visible.
     pub fn update_camera_from_home_bounds(
         self,
         home: &mut Home,
@@ -961,8 +1051,8 @@ impl TopCameraController {
         camera.y = center[1] - new_yaw.cos() * distance_to_center_at_ground_level;
     }
 
-    /// Tilts the camera between looking straight down (pitch 0) and
-    /// horizontally (pitch PI/2), keeping the same 3D distance to the aerial
+    /// Tilts the camera between a horizontal view (pitch 0) and looking
+    /// straight down (pitch PI/2), keeping the same 3D distance to the aerial
     /// view center and the current yaw. Mirrors
     /// `TopCameraState.rotateCameraPitch`.
     pub fn rotate_pitch(self, home: &mut Home, delta_radians: f32) {
@@ -987,7 +1077,9 @@ impl TopCameraController {
     ///
     /// The returned offset is clamped to the aerial bounds' Java maximum
     /// camera distance, keeping the translated center within a finite radius
-    /// of the home. Callers should retain it and construct subsequent
+    /// of the home, and never lowers the center below
+    /// [`AERIAL_VIEW_MIN_CENTER_ELEVATION_CM`], so the camera stays above the
+    /// ground. Callers should retain it and construct subsequent
     /// controllers with [`TopCameraController::with_pan`].
     pub fn pan_from_drag(
         self,
@@ -1054,22 +1146,19 @@ impl TopCameraController {
     }
 
     fn camera_to_view_center_distance(self, camera: &Camera, bounds: &AerialViewBounds) -> f32 {
-        if self.pan == TopCameraPan::ZERO {
+        let center = self.view_center(bounds);
+        if center == bounds.center() {
             return camera_to_aerial_view_center_distance(camera, bounds);
         }
-        let center = self.view_center(bounds);
         let dx = center[0] - camera.x;
         let dy = center[1] - camera.y;
         let dz = center[2] - camera.z;
         (dx * dx + dy * dy + dz * dz).sqrt()
     }
 
-    /// Mirrors `TopCameraState.placeCameraAt`: clamps the distance into
-    /// `[minDistanceToAerialViewCenter, maxDistanceToAerialViewCenter]`
-    /// (further capped to 3x the minimum when
-    /// `first_piece_of_furniture_added_to_empty_home` is set), then places the
-    /// camera on the sphere of that radius around the aerial view center at
-    /// the current yaw/pitch.
+    /// Places the camera at the current yaw/pitch with an extended zoom range.
+    /// Java's bounds-based distance still controls initial furniture framing
+    /// and the maximum zoom-out distance, but no longer prevents close zoom.
     fn place_camera_at(
         self,
         home: &mut Home,
@@ -1077,13 +1166,19 @@ impl TopCameraController {
         distance_to_center: f32,
         first_piece_of_furniture_added_to_empty_home: bool,
     ) {
-        let (min_distance, max_distance) = camera_interval_to_aerial_view_center(bounds);
-        let mut distance_to_center = distance_to_center.clamp(min_distance, max_distance);
+        let (framing_distance, max_distance) = camera_interval_to_aerial_view_center(bounds);
+        let mut distance_to_center =
+            distance_to_center.clamp(AERIAL_VIEW_MIN_DISTANCE_CM, max_distance);
         if first_piece_of_furniture_added_to_empty_home {
-            distance_to_center = distance_to_center.min(3.0 * min_distance);
+            distance_to_center =
+                distance_to_center.min((3.0 * framing_distance).max(AERIAL_VIEW_MIN_DISTANCE_CM));
         }
         let center = self.view_center(bounds);
         let camera = &mut home.top_camera;
+        // A recalled or stored camera may look up; the aerial camera stays
+        // between horizontal and straight down, so it can't dip below the
+        // look-at center and therefore below the ground.
+        camera.pitch = camera.pitch.clamp(0.0, std::f32::consts::FRAC_PI_2);
         let distance_to_center_at_ground_level = distance_to_center * camera.pitch.cos();
         camera.x = center[0] + camera.yaw.sin() * distance_to_center_at_ground_level;
         camera.y = center[1] - camera.yaw.cos() * distance_to_center_at_ground_level;
@@ -1196,7 +1291,11 @@ mod tests {
     use super::*;
     use crate::PlanEditController;
     use glam::Vec2;
-    use sh3d_core::{CameraLens, DimensionLine, Level, PropertyValue, Room};
+    use sh3d_core::terrain::{
+        ElevatedPoint, ElevationRegion, GradeSurface, GradingControl, GradingKind, PlanPath,
+        PlanPoint, PlaneGrade, Profile, RetainingWall, Side, Terrain,
+    };
+    use sh3d_core::{CameraLens, DimensionLine, Level, PropertyValue, Room, Site};
     use sh3d_io::{read_home, read_home_xml};
     use sh3d_undo::ContextUndoHistory;
     use std::collections::BTreeMap;
@@ -1401,6 +1500,26 @@ mod tests {
                 .unwrap()
         );
         assert!(!home.modified);
+    }
+
+    #[test]
+    fn stored_camera_shift_is_distinct_and_recall_preserves_unrelated_live_properties() {
+        let controller = Home3DCameraController::default();
+        let mut home = Home::default();
+        home.active_camera = CameraKind::Observer;
+        home.observer_camera.properties.insert("owner".into(), "live".into());
+        let centered_id = controller.store_current_camera(&mut home, "Centered");
+        home.observer_camera.set_projection_offset([0.125, -0.25]).unwrap();
+        let shifted_id = controller.store_current_camera(&mut home, "Shifted");
+        assert_eq!(home.stored_cameras.len(), 2);
+        home.stored_cameras[0].properties.insert("owner".into(), "stored".into());
+        home.observer_camera.set_projection_offset([0.0; 2]).unwrap();
+        assert!(controller.go_to_stored_camera(&mut home, &shifted_id).unwrap());
+        assert_eq!(home.observer_camera.projection_offset(), [0.125, -0.25]);
+        assert_eq!(home.observer_camera.properties["owner"], PropertyValue::String("live".into()));
+        assert!(controller.go_to_stored_camera(&mut home, &centered_id).unwrap());
+        assert_eq!(home.observer_camera.projection_offset(), [0.0; 2]);
+        assert!(!home.observer_camera.properties.contains_key("sh3d.camera.projection-offset-x"));
     }
 
     #[test]
@@ -1949,6 +2068,97 @@ mod tests {
     }
 
     #[test]
+    fn aerial_view_bounds_include_presented_terrain_relief_and_skirt() {
+        let mut home = Home::default();
+        home.site = Some(Site {
+            x: 1500.0,
+            y: 2000.0,
+            width: 3000.0,
+            depth: 4000.0,
+            ..Site::default()
+        });
+        let mut terrain = Terrain::default();
+        let plane = PlaneGrade::from_points(
+            ElevatedPoint::new(0.0, 0.0, 0.0),
+            ElevatedPoint::new(0.0, 4000.0, -600.0),
+        )
+        .unwrap();
+        terrain.existing.regions.push(ElevationRegion {
+            id: "slope".into(),
+            boundary: vec![
+                PlanPoint::new(0.0, 0.0),
+                PlanPoint::new(3000.0, 0.0),
+                PlanPoint::new(3000.0, 4000.0),
+                PlanPoint::new(0.0, 4000.0),
+            ],
+            surface: GradeSurface::Plane(plane),
+            enabled: true,
+        });
+        home.terrain = Some(terrain);
+
+        let bounds = compute_aerial_view_bounds(&home, false);
+        assert_eq!(bounds.lower, [0.0, 0.0, -700.0]);
+        assert_eq!(bounds.upper, [3000.0, 4000.0, 0.0]);
+    }
+
+    #[test]
+    fn aerial_view_bounds_include_retaining_wall_body() {
+        let mut home = Home::default();
+        home.site = Some(Site {
+            x: 500.0,
+            y: 500.0,
+            width: 1000.0,
+            depth: 1000.0,
+            ..Site::default()
+        });
+        let rectangle = vec![
+            PlanPoint::new(0.0, 0.0),
+            PlanPoint::new(1000.0, 0.0),
+            PlanPoint::new(1000.0, 1000.0),
+            PlanPoint::new(0.0, 1000.0),
+        ];
+        let mut terrain = Terrain::default();
+        terrain.existing.regions.push(ElevationRegion {
+            id: "flat".into(),
+            boundary: rectangle.clone(),
+            surface: GradeSurface::Flat { elevation: 0.0 },
+            enabled: true,
+        });
+        terrain.grading.push(GradingControl {
+            id: "limit".into(),
+            name: String::new(),
+            enabled: true,
+            kind: GradingKind::GradeLimit {
+                boundary: rectangle,
+            },
+        });
+        terrain.grading.push(GradingControl {
+            id: "wall".into(),
+            name: String::new(),
+            enabled: true,
+            kind: GradingKind::RetainingWall(RetainingWall {
+                path: PlanPath::polyline(vec![
+                    PlanPoint::new(200.0, 500.0),
+                    PlanPoint::new(800.0, 500.0),
+                ]),
+                thickness: 20.0,
+                retained_side: Side::Left,
+                top: Profile::constant(800.0),
+                base: Profile::constant(-900.0),
+                high_ground: Profile::constant(0.0),
+                low_ground: Profile::constant(-100.0),
+                color: None,
+                cap: None,
+            }),
+        });
+        home.terrain = Some(terrain);
+
+        let bounds = compute_aerial_view_bounds(&home, false);
+        assert_eq!(bounds.lower[2], -900.0);
+        assert_eq!(bounds.upper[2], 800.0);
+    }
+
+    #[test]
     fn aerial_view_bounds_single_wall_uses_home_wall_height_and_min_depth_floor() {
         let mut home = Home::default();
         assert_eq!(home.wall_height, 250.0);
@@ -2264,8 +2474,8 @@ mod tests {
 
     #[test]
     fn top_camera_move_camera_clamps_to_the_minimum_distance() {
-        // Default empty-home bounds (100x100x20) have a minimum distance of
-        // roughly 74.985 cm; starting closer than that must clamp outward.
+        // Zoom may enter the home bounds, but must stop before crossing the
+        // orbit center, even with an oversized wheel or drag delta.
         let mut home = Home::default();
         home.top_camera.yaw = 0.0;
         home.top_camera.pitch = 0.0;
@@ -2273,9 +2483,64 @@ mod tests {
         home.top_camera.y = 0.0; // 50 cm north of the (50, 50, 10) center
         home.top_camera.z = 10.0;
 
-        TopCameraController::default().move_camera(&mut home, 0.0);
+        TopCameraController::default().move_camera(&mut home, 1_000.0);
 
-        assert!((home.top_camera.y - (50.0 - 74.985)).abs() < 0.01);
+        assert!((home.top_camera.y - (50.0 - 20.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn top_camera_close_zoom_is_independent_of_home_size_and_can_zoom_back_out() {
+        for width in [100.0, 4_000.0] {
+            let mut home = Home::default();
+            home.furniture.push(HomePieceOfFurniture::new(
+                "p",
+                "P",
+                width,
+                width * 0.75,
+                250.0,
+            ));
+            let controller = TopCameraController::default();
+            controller.update_camera_from_home_bounds(&mut home, false);
+
+            for _ in 0..1_000 {
+                controller.move_camera(&mut home, wheel_zoom_delta(-1.0, false));
+            }
+
+            assert!(
+                (controller.distance_to_view_center(&home) - 20.0).abs() < 0.01,
+                "home width {width}: zoom stopped at {} cm",
+                controller.distance_to_view_center(&home),
+            );
+            controller.move_camera(&mut home, wheel_zoom_delta(1.0, false));
+            assert!((controller.distance_to_view_center(&home) - 32.5).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn top_camera_close_zoom_survives_pan_rotation_recenter_and_camera_recall() {
+        for centered_on_selection in [false, true] {
+            let mut home = Home::default();
+            home.furniture
+                .push(HomePieceOfFurniture::new("p", "P", 200.0, 100.0, 50.0));
+            home.furniture
+                .push(HomePieceOfFurniture::new("q", "Q", 4_000.0, 3_000.0, 250.0));
+            home.set_selected_items(vec!["p".into()]);
+            let controller = TopCameraController::new(centered_on_selection);
+            controller.move_camera(&mut home, 10_000.0);
+            let pan = controller.pan_from_drag(&mut home, 100.0, -50.0);
+            let controller = TopCameraController::with_pan(centered_on_selection, pan);
+            controller.rotate_yaw(&mut home, 0.3);
+            controller.rotate_pitch(&mut home, -0.2);
+            controller.update_camera_from_home_bounds(&mut home, false);
+            let stored = home.top_camera.clone();
+            controller.move_camera(&mut home, -100.0);
+            controller.go_to_camera(&mut home, &stored);
+
+            assert!((controller.distance_to_view_center(&home) - 20.0).abs() < 0.01);
+            assert!((home.top_camera.x - stored.x).abs() < 0.01);
+            assert!((home.top_camera.y - stored.y).abs() < 0.01);
+            assert!((home.top_camera.z - stored.z).abs() < 0.01);
+        }
     }
 
     #[test]
@@ -2388,6 +2653,77 @@ mod tests {
                 .abs()
                 < 0.01
         );
+    }
+
+    #[test]
+    fn top_camera_pan_never_sinks_the_camera_below_the_ground() {
+        for pitch in [0.0, 0.3, std::f32::consts::FRAC_PI_4] {
+            let mut home = Home::default();
+            home.furniture
+                .push(HomePieceOfFurniture::new("p", "P", 200.0, 100.0, 250.0));
+            home.top_camera.pitch = pitch;
+            let controller = TopCameraController::default();
+            controller.update_camera_from_home_bounds(&mut home, false);
+            let mut pan = TopCameraPan::ZERO;
+            for _ in 0..50 {
+                pan =
+                    TopCameraController::with_pan(false, pan).pan_from_drag(&mut home, 0.0, -200.0);
+                assert!(
+                    home.top_camera.z >= AERIAL_VIEW_MIN_CENTER_ELEVATION_CM - 0.01,
+                    "pitch {pitch}: camera sank to {}",
+                    home.top_camera.z
+                );
+            }
+            let bounds = compute_aerial_view_bounds(&home, false);
+            let controller = TopCameraController::with_pan(false, pan);
+            let center = controller.view_center(&bounds);
+            assert!((center[2] - AERIAL_VIEW_MIN_CENTER_ELEVATION_CM).abs() < 0.01);
+
+            // Orbiting around the lowered center keeps the camera above ground.
+            for _ in 0..40 {
+                controller.rotate_pitch(&mut home, -0.1);
+                controller.rotate_yaw(&mut home, 0.2);
+                assert!(home.top_camera.z >= AERIAL_VIEW_MIN_CENTER_ELEVATION_CM - 0.01);
+            }
+            // Raising the view again is not blocked by the floor.
+            let raised = controller.pan_from_drag(&mut home, 0.0, 100.0);
+            assert!(raised.offset_cm()[2] > pan.offset_cm()[2]);
+        }
+    }
+
+    #[test]
+    fn top_camera_pan_keeps_a_flat_home_center_without_lifting_it() {
+        let mut home = Home::default();
+        home.furniture
+            .push(HomePieceOfFurniture::new("rug", "Rug", 200.0, 150.0, 1.0));
+        home.top_camera.pitch = 0.0;
+        let controller = TopCameraController::default();
+        controller.update_camera_from_home_bounds(&mut home, false);
+        let bounds = compute_aerial_view_bounds(&home, false);
+        assert!(bounds.center()[2] < AERIAL_VIEW_MIN_CENTER_ELEVATION_CM);
+        let unpanned_z = home.top_camera.z;
+
+        // Sideways pans leave the unpanned height alone ...
+        let pan = controller.pan_from_drag(&mut home, 50.0, 0.0);
+        assert_eq!(pan.offset_cm()[2], 0.0);
+        assert!((home.top_camera.z - unpanned_z).abs() < 0.01);
+        // ... and downward pans can't take it any lower.
+        let pan = TopCameraController::with_pan(false, pan).pan_from_drag(&mut home, 0.0, -500.0);
+        assert_eq!(pan.offset_cm()[2], 0.0);
+        assert!(home.top_camera.z >= 0.0);
+    }
+
+    #[test]
+    fn top_camera_recalled_upward_pitch_is_clamped_to_a_horizontal_view() {
+        let mut home = Home::default();
+        let mut stored = home.top_camera.clone();
+        stored.pitch = -0.6;
+        let controller = TopCameraController::default();
+        controller.go_to_camera(&mut home, &stored);
+
+        assert_eq!(home.top_camera.pitch, 0.0);
+        let bounds = compute_aerial_view_bounds(&home, false);
+        assert!((home.top_camera.z - bounds.center()[2]).abs() < 0.01);
     }
 
     #[test]

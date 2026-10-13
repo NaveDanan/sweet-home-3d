@@ -1,11 +1,12 @@
 //! Desktop adapter for the renderer-neutral PDF backend.
 
-use std::path::Path;
+use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
-use sh3d_core::Home;
+use sh3d_catalog::PreferenceLengthUnit;
+use sh3d_core::{Home, ObjectId};
 use sh3d_export::{
-    PdfError, PdfOptions, PdfRasterPage, PdfReport, export_home_pdf, export_home_pdf_pages,
-    write_home_pdf,
+    CsvLengthFormat, PdfError, PdfOptions, PdfPlanLevel, PdfRasterPage, PdfReport,
+    export_home_pdf_plan_levels_pages, write_home_pdf,
 };
 use sh3d_render::{
     CompassDisplay, LengthUnitSystem, ModelRect, PlanDisplayList, PlanDisplayOptions,
@@ -18,8 +19,109 @@ pub(crate) struct PdfClockText<'a> {
 }
 
 pub(crate) struct PdfPlanResources<'a> {
-    pub(crate) background: Option<ResolvedPlanBackgroundImage>,
+    /// Background image of each printed level, keyed like [`printed_plan_levels`].
+    pub(crate) backgrounds: BTreeMap<Option<ObjectId>, ResolvedPlanBackgroundImage>,
+    /// Furniture plan icons and room floor textures, shared by every level.
     pub(crate) assets: Option<&'a ResolvedPlanAssets>,
+    pub(crate) preferences: Option<&'a sh3d_catalog::SweetHomePreferenceState>,
+}
+
+/// One printed level and its own plan, like Java's `PlanComponent.print`
+/// painting each of `HomePrint.getPrintedLevels()` with that level's content.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PdfPlanLevelDisplay {
+    pub(crate) level_id: Option<ObjectId>,
+    pub(crate) display: PlanDisplayList,
+}
+
+/// Levels whose plan is printed: the page setup choice when it names viewable
+/// levels, otherwise the selected level (or the level-less home).
+pub(crate) fn printed_plan_levels(home: &Home) -> Vec<Option<ObjectId>> {
+    let chosen = home
+        .print
+        .as_ref()
+        .and_then(|print| print.printed_level_ids.as_ref())
+        .map(|ids| {
+            ids.iter()
+                .filter(|id| {
+                    home.levels
+                        .iter()
+                        .any(|level| &level.id == *id && level.viewable)
+                })
+                .cloned()
+                .map(Some)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if chosen.is_empty() {
+        vec![home.selected_level_id.clone()]
+    } else {
+        chosen
+    }
+}
+
+/// The home as the plan shows it when `level_id` is the selected level.
+pub(crate) fn home_at_printed_level<'a>(
+    home: &'a Home,
+    level_id: &Option<ObjectId>,
+) -> Cow<'a, Home> {
+    if &home.selected_level_id == level_id {
+        Cow::Borrowed(home)
+    } else {
+        let mut level_home = home.clone();
+        level_home.selected_level_id = level_id.clone();
+        Cow::Owned(level_home)
+    }
+}
+
+/// The home's length unit as printed: plan dimensions/areas and furniture
+/// table lengths follow the same preference as the desktop views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PdfUnits {
+    pub(crate) plan: LengthUnitSystem,
+    pub(crate) furniture_lengths: CsvLengthFormat,
+}
+
+impl PdfUnits {
+    pub(crate) const fn measurement_format(self) -> PlanMeasurementFormat {
+        match self.furniture_lengths {
+            CsvLengthFormat::Millimeters => PlanMeasurementFormat::Millimeters,
+            CsvLengthFormat::Centimeters => PlanMeasurementFormat::Centimeters,
+            CsvLengthFormat::Meters => PlanMeasurementFormat::Meters,
+            CsvLengthFormat::FeetAndInches => PlanMeasurementFormat::FeetAndInches,
+            CsvLengthFormat::InchFractions => PlanMeasurementFormat::InchFractions,
+            CsvLengthFormat::DecimalInches => PlanMeasurementFormat::DecimalInches,
+            CsvLengthFormat::DecimalFeet => PlanMeasurementFormat::DecimalFeet,
+        }
+    }
+
+    pub(crate) const fn for_preference(unit: PreferenceLengthUnit) -> Self {
+        let (plan, furniture_lengths) = match unit {
+            PreferenceLengthUnit::Millimeter => {
+                (LengthUnitSystem::Metric, CsvLengthFormat::Millimeters)
+            }
+            PreferenceLengthUnit::Centimeter => {
+                (LengthUnitSystem::Metric, CsvLengthFormat::Centimeters)
+            }
+            PreferenceLengthUnit::Meter => (LengthUnitSystem::Metric, CsvLengthFormat::Meters),
+            PreferenceLengthUnit::Inch => {
+                (LengthUnitSystem::Imperial, CsvLengthFormat::FeetAndInches)
+            }
+            PreferenceLengthUnit::InchFraction => {
+                (LengthUnitSystem::Imperial, CsvLengthFormat::InchFractions)
+            }
+            PreferenceLengthUnit::InchDecimals => {
+                (LengthUnitSystem::Imperial, CsvLengthFormat::DecimalInches)
+            }
+            PreferenceLengthUnit::FootDecimals => {
+                (LengthUnitSystem::Imperial, CsvLengthFormat::DecimalFeet)
+            }
+        };
+        Self {
+            plan,
+            furniture_lengths,
+        }
+    }
 }
 
 pub(crate) fn suggested_pdf_name(home: &Home, source_path: Option<&Path>) -> String {
@@ -34,6 +136,7 @@ pub(crate) fn suggested_pdf_name(home: &Home, source_path: Option<&Path>) -> Str
     format!("{stem}.pdf")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn export_pdf_to_path(
     path: &Path,
     home: &Home,
@@ -42,41 +145,73 @@ pub(crate) fn export_pdf_to_path(
     resources: PdfPlanResources<'_>,
     view_3d: Option<&PdfRasterPage>,
     clock: PdfClockText<'_>,
+    units: PdfUnits,
 ) -> Result<PdfReport, PdfError> {
     validate_pdf_destination(path, source_path)?;
-    let display = build_pdf_plan_display(home, bounds, resources);
+    let levels = build_pdf_plan_levels(home, bounds, &resources, units);
     let report = build_pdf_report(
         home,
         source_path,
-        &display,
+        &levels,
         bounds,
         view_3d,
         clock,
         path.file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| suggested_pdf_name(home, source_path)),
+        units,
     )?;
     write_home_pdf(path, &report)?;
     Ok(report)
 }
 
+/// Builds the plan of every printed level with its own walls, rooms,
+/// furniture and background, sharing the resolved icons and floor textures.
+pub(crate) fn build_pdf_plan_levels(
+    home: &Home,
+    bounds: ModelRect,
+    resources: &PdfPlanResources<'_>,
+    units: PdfUnits,
+) -> Vec<PdfPlanLevelDisplay> {
+    printed_plan_levels(home)
+        .into_iter()
+        .map(|level_id| {
+            let display = build_pdf_plan_display(
+                &home_at_printed_level(home, &level_id),
+                bounds,
+                resources.backgrounds.get(&level_id).cloned(),
+                resources.assets,
+                units,
+                resources.preferences,
+            );
+            PdfPlanLevelDisplay { level_id, display }
+        })
+        .collect()
+}
+
 pub(crate) fn build_pdf_plan_display(
     home: &Home,
     bounds: ModelRect,
-    resources: PdfPlanResources<'_>,
+    background: Option<ResolvedPlanBackgroundImage>,
+    assets: Option<&ResolvedPlanAssets>,
+    units: PdfUnits,
+    preferences: Option<&sh3d_catalog::SweetHomePreferenceState>,
 ) -> PlanDisplayList {
     PlanDisplayList::from_home_with_background_and_assets(
         home,
         PlanViewport::new(bounds, 1.0),
         &PlanDisplayOptions {
             grid_visible: false,
-            length_unit: LengthUnitSystem::Imperial,
-            measurement_format: Some(PlanMeasurementFormat::FeetAndInches),
+            length_unit: units.plan,
+            measurement_format: Some(units.measurement_format()),
+            default_font_name: preferences.and_then(|state| state.default_font_name.clone()),
+            room_floor_colored_or_textured: preferences
+                .is_none_or(|state| state.room_floor_colored_or_textured),
             compass: CompassDisplay::from(&home.compass),
             ..PlanDisplayOptions::default()
         },
-        resources.background,
-        resources.assets,
+        background,
+        assets,
     )
 }
 
@@ -84,21 +219,23 @@ pub(crate) fn build_pdf_plan_display(
 pub(crate) fn build_pdf_report(
     home: &Home,
     source_path: Option<&Path>,
-    display: &PlanDisplayList,
+    levels: &[PdfPlanLevelDisplay],
     bounds: ModelRect,
     view_3d: Option<&PdfRasterPage>,
     clock: PdfClockText<'_>,
     title: String,
+    units: PdfUnits,
 ) -> Result<PdfReport, PdfError> {
     build_pdf_report_pages(
         home,
         source_path,
-        display,
+        levels,
         bounds,
         view_3d,
         clock,
         title,
         None,
+        units,
     )
 }
 
@@ -106,12 +243,13 @@ pub(crate) fn build_pdf_report(
 pub(crate) fn build_pdf_report_pages(
     home: &Home,
     source_path: Option<&Path>,
-    display: &PlanDisplayList,
+    levels: &[PdfPlanLevelDisplay],
     bounds: ModelRect,
     view_3d: Option<&PdfRasterPage>,
     clock: PdfClockText<'_>,
     title: String,
     selected_pages: Option<&[usize]>,
+    units: PdfUnits,
 ) -> Result<PdfReport, PdfError> {
     let home_file_name = source_path
         .and_then(Path::file_name)
@@ -133,13 +271,18 @@ pub(crate) fn build_pdf_report_pages(
         home_file_name,
         date_text: clock.date.to_owned(),
         time_text: clock.time.to_owned(),
+        furniture_length_format: units.furniture_lengths,
         ..PdfOptions::default()
     };
-    if selected_pages.is_some() {
-        export_home_pdf_pages(home, display, bounds, view_3d, &options, selected_pages)
-    } else {
-        export_home_pdf(home, display, bounds, view_3d, &options)
-    }
+    let plan_levels = levels
+        .iter()
+        .map(|level| PdfPlanLevel {
+            level_id: level.level_id.as_ref(),
+            display: &level.display,
+            bounds_cm: bounds,
+        })
+        .collect::<Vec<_>>();
+    export_home_pdf_plan_levels_pages(home, &plan_levels, view_3d, &options, selected_pages)
 }
 
 fn validate_pdf_destination(path: &Path, source_path: Option<&Path>) -> Result<(), PdfError> {
@@ -254,15 +397,171 @@ mod tests {
         let display = build_pdf_plan_display(
             &Home::default(),
             bounds,
-            PdfPlanResources {
-                background: None,
-                assets: None,
-            },
+            None,
+            None,
+            PdfUnits::for_preference(PreferenceLengthUnit::Centimeter),
+            None,
         );
         assert!(display.primitives().iter().all(|primitive| {
             primitive.style.role != sh3d_render::StyleRole::GridMinor
                 && primitive.style.role != sh3d_render::StyleRole::GridMajor
         }));
+    }
+
+    #[test]
+    fn pdf_units_follow_the_home_length_preference() {
+        assert_eq!(
+            PdfUnits::for_preference(PreferenceLengthUnit::Meter),
+            PdfUnits {
+                plan: LengthUnitSystem::Metric,
+                furniture_lengths: CsvLengthFormat::Meters,
+            }
+        );
+        assert_eq!(
+            PdfUnits::for_preference(PreferenceLengthUnit::Inch),
+            PdfUnits {
+                plan: LengthUnitSystem::Imperial,
+                furniture_lengths: CsvLengthFormat::FeetAndInches,
+            }
+        );
+        let mut home = Home::default();
+        home.rooms
+            .push(rectangular_room("room", None, 400.0, 300.0));
+        let texts = |unit| {
+            plan_texts(&build_pdf_plan_display(
+                &home,
+                ModelRect::new(glam::Vec2::splat(-100.0), glam::Vec2::splat(500.0)),
+                None,
+                None,
+                PdfUnits::for_preference(unit),
+                None,
+            ))
+        };
+        assert!(texts(PreferenceLengthUnit::Centimeter).contains(&"12 m²".to_owned()));
+        assert!(texts(PreferenceLengthUnit::Inch).contains(&"129 sq ft".to_owned()));
+    }
+
+    fn rectangular_room(
+        id: &str,
+        level_id: Option<&str>,
+        width: f32,
+        depth: f32,
+    ) -> sh3d_core::Room {
+        sh3d_core::Room {
+            id: id.into(),
+            properties: Default::default(),
+            points: vec![
+                glam::Vec2::new(0.0, 0.0),
+                glam::Vec2::new(width, 0.0),
+                glam::Vec2::new(width, depth),
+                glam::Vec2::new(0.0, depth),
+            ],
+            name: None,
+            name_x_offset: 0.0,
+            name_y_offset: 0.0,
+            name_style: None,
+            name_angle: 0.0,
+            area_visible: true,
+            area_x_offset: 0.0,
+            area_y_offset: 0.0,
+            area_style: None,
+            area_angle: 0.0,
+            floor_visible: true,
+            floor_color: None,
+            floor_texture: None,
+            floor_shininess: 0.0,
+            ceiling_visible: true,
+            ceiling_color: None,
+            ceiling_texture: None,
+            ceiling_shininess: 0.0,
+            ceiling_flat: true,
+            level_id: level_id.map(Into::into),
+        }
+    }
+
+    fn plan_texts(display: &PlanDisplayList) -> Vec<String> {
+        display
+            .primitives()
+            .iter()
+            .filter_map(|primitive| match &primitive.geometry {
+                sh3d_render::PrimitiveGeometry::Text { value, .. } => Some(value.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_printed_level_prints_its_own_floor_plan() {
+        let mut home = Home::default();
+        for (index, id) in ["ground", "first"].into_iter().enumerate() {
+            home.levels.push(sh3d_core::Level {
+                id: id.into(),
+                properties: Default::default(),
+                name: id.to_owned(),
+                elevation: index as f32 * 260.0,
+                floor_thickness: 12.0,
+                height: 250.0,
+                elevation_index: 0,
+                background_image: None,
+                visible: true,
+                viewable: true,
+            });
+        }
+        home.selected_level_id = Some("ground".into());
+        home.rooms
+            .push(rectangular_room("kitchen", Some("ground"), 400.0, 300.0));
+        home.rooms
+            .push(rectangular_room("bedroom", Some("first"), 500.0, 400.0));
+        let mut print = test_print();
+        print.view_3d_printed = false;
+        print.printed_level_ids = Some(vec!["ground".into(), "first".into()]);
+        home.print = Some(print);
+        let bounds = ModelRect::new(glam::Vec2::splat(-100.0), glam::Vec2::splat(600.0));
+        let resources = PdfPlanResources {
+            preferences: None,
+            backgrounds: BTreeMap::new(),
+            assets: None,
+        };
+        let units = PdfUnits::for_preference(PreferenceLengthUnit::Centimeter);
+        let levels = build_pdf_plan_levels(&home, bounds, &resources, units);
+        assert_eq!(
+            levels
+                .iter()
+                .map(|level| level.level_id.as_ref().map(ObjectId::as_str))
+                .collect::<Vec<_>>(),
+            [Some("ground"), Some("first")]
+        );
+        assert!(plan_texts(&levels[0].display).contains(&"12 m²".to_owned()));
+        assert!(!plan_texts(&levels[0].display).contains(&"20 m²".to_owned()));
+        assert!(plan_texts(&levels[1].display).contains(&"20 m²".to_owned()));
+        assert!(!plan_texts(&levels[1].display).contains(&"12 m²".to_owned()));
+        let report = build_pdf_report(
+            &home,
+            None,
+            &levels,
+            bounds,
+            None,
+            PdfClockText {
+                date: "2026-08-15",
+                time: "12:34",
+            },
+            "Levels".to_owned(),
+            units,
+        )
+        .unwrap();
+        assert_eq!(report.plan_pages, 2);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .all(|warning| !warning.contains("same supplied display"))
+        );
+
+        home.print.as_mut().unwrap().printed_level_ids = None;
+        home.selected_level_id = Some("first".into());
+        let levels = build_pdf_plan_levels(&home, bounds, &resources, units);
+        assert_eq!(levels.len(), 1);
+        assert!(plan_texts(&levels[0].display).contains(&"20 m²".to_owned()));
     }
 
     #[test]
@@ -279,7 +578,8 @@ mod tests {
             Some(Path::new("C:/homes/House.sh3d")),
             ModelRect::new(glam::Vec2::splat(-100.0), glam::Vec2::splat(100.0)),
             PdfPlanResources {
-                background: None,
+                preferences: None,
+                backgrounds: BTreeMap::new(),
                 assets: None,
             },
             Some(&raster),
@@ -287,6 +587,7 @@ mod tests {
                 date: "2026-08-15",
                 time: "12:34",
             },
+            PdfUnits::for_preference(PreferenceLengthUnit::Centimeter),
         )
         .unwrap();
         assert_eq!(report.page_count, 2);
@@ -355,7 +656,8 @@ mod tests {
             Some(source),
             ModelRect::new(glam::Vec2::splat(-20_000.0), glam::Vec2::splat(20_000.0)),
             PdfPlanResources {
-                background: None,
+                preferences: None,
+                backgrounds: BTreeMap::new(),
                 assets: None,
             },
             None,
@@ -363,6 +665,7 @@ mod tests {
                 date: "2026-08-15",
                 time: "12:34",
             },
+            PdfUnits::for_preference(PreferenceLengthUnit::Centimeter),
         )
         .unwrap();
         assert_eq!(report.plan_pages, 1);

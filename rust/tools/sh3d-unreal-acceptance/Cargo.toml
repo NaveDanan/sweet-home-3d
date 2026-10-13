@@ -6,8 +6,13 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sh3d-core = { path = "../../crates/sh3d-core" }
+sh3d-io = { path = "../../crates/sh3d-io" }
+sh3d-photo = { path = "../../crates/sh3d-photo" }
+sh3d-scene = { path = "../../crates/sh3d-scene" }
 sh3d-viewport-fixture = { path = "../../crates/sh3d-viewport-fixture" }
 sh3d-unreal = { path = "../../crates/sh3d-unreal" }
 

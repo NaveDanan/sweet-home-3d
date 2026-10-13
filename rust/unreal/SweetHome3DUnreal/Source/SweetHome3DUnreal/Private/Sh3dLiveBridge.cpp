@@ -1,4 +1,5 @@
 #include "Sh3dLiveBridge.h"
+#include "Sh3dSurroundingsVegetation.h"
 
 #include "Dom/JsonObject.h"
 #include "Components/SkyLightComponent.h"
@@ -142,6 +143,39 @@ bool JsonVector3(const TSharedPtr<FJsonObject>& Object, const TCHAR* Name, FVect
         }
     }
     Out = FVector(Components[0], Components[1], Components[2]);
+    return true;
+}
+
+bool IsFiniteCameraProjectionOffset(const FVector2D& Offset)
+{
+    // The wire values and projection matrix use float32, even though
+    // FVector2D stores doubles in this engine configuration.
+    return FMath::IsFinite(Offset.X) && FMath::IsFinite(Offset.Y)
+        && FMath::IsFinite(static_cast<float>(Offset.X))
+        && FMath::IsFinite(static_cast<float>(Offset.Y));
+}
+
+bool JsonCameraProjectionOffset(const TSharedPtr<FJsonObject>& Object, FVector2D& Out)
+{
+    Out = FVector2D::ZeroVector;
+    if (!Object.IsValid()) return false;
+    const TSharedPtr<FJsonValue>* Value = Object->Values.Find(TEXT("projection_offset"));
+    if (!Value) return true;
+    if (!Value->IsValid() || (*Value)->Type != EJson::Array) return false;
+    const TArray<TSharedPtr<FJsonValue>>& Components = (*Value)->AsArray();
+    if (Components.Num() != 2) return false;
+    double Numbers[2] = {};
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        if (!Components[Index].IsValid() || Components[Index]->Type != EJson::Number
+            || !Components[Index]->TryGetNumber(Numbers[Index]))
+        {
+            return false;
+        }
+    }
+    const FVector2D Offset(Numbers[0], Numbers[1]);
+    if (!IsFiniteCameraProjectionOffset(Offset)) return false;
+    Out = FVector2D(static_cast<float>(Offset.X), static_cast<float>(Offset.Y));
     return true;
 }
 
@@ -315,7 +349,8 @@ bool ParseSceneObject(
 
 bool ParseVisualAsset(
     const TSharedPtr<FJsonObject>& Object,
-    FSh3dVisualAssetDescriptor& Out)
+    FSh3dVisualAssetDescriptor& Out,
+    uint32 SceneFormatVersion = Sh3dLiveBridgeProtocol::SceneFormatVersion)
 {
     const TArray<TSharedPtr<FJsonValue>>* Sections = nullptr;
     if (!Object.IsValid()
@@ -330,6 +365,17 @@ bool ParseVisualAsset(
         return false;
     }
     Out.Sections = *Sections;
+    for (const auto& Value : Out.Sections)
+    {
+        const TSharedPtr<FJsonObject> Section = Value.IsValid() ? Value->AsObject() : nullptr;
+        const TSharedPtr<FJsonObject> Family = ObjectField(Section, TEXT("family"));
+        if (Family.IsValid())
+        {
+            const TSharedPtr<FJsonValue>* Optical = Family->Values.Find(TEXT("optical_surface"));
+            if (Optical && Optical->IsValid() && (*Optical)->Type != EJson::Null
+                && SceneFormatVersion != Sh3dLiveBridgeProtocol::OpticalSceneFormatVersion) return false;
+        }
+    }
     return true;
 }
 
@@ -338,10 +384,16 @@ bool ParseMaterialFamily(
     FSh3dMaterialShaderFamily& Out)
 {
     FString AlphaMode;
+    Out.bThinTranslucent = false;
     if (!Object.IsValid()
         || !Object->TryGetStringField(TEXT("alpha_mode"), AlphaMode)
         || !Object->TryGetBoolField(TEXT("two_sided"), Out.bTwoSided)
         || !Object->TryGetBoolField(TEXT("casts_shadow"), Out.bCastsShadow))
+    {
+        return false;
+    }
+    if (Object->HasField(TEXT("thin_translucent"))
+        && !Object->TryGetBoolField(TEXT("thin_translucent"), Out.bThinTranslucent))
     {
         return false;
     }
@@ -361,7 +413,8 @@ bool ParseMaterialFamily(
     {
         return false;
     }
-    return true;
+    return (!Out.bThinTranslucent || Out.AlphaMode == ESh3dMaterialAlphaMode::Translucent)
+        && Sh3dMaterialRuntime::ParseOpticalFamily(*Object, Out);
 }
 
 bool ParseMaterialState(
@@ -397,6 +450,25 @@ bool ParseMaterialState(
     Out.Specular = static_cast<float>(Specular);
     Out.Metallic = static_cast<float>(Metallic);
     Out.Opacity = static_cast<float>(Opacity);
+    Out.TechnicalTextureAssetIds.Reset();
+    Out.bMetallicRoughnessPacked = false;
+    Object->TryGetBoolField(TEXT("metallic_roughness_packed"), Out.bMetallicRoughnessPacked);
+    const TSharedPtr<FJsonObject>* Technical = nullptr;
+    if (Object->TryGetObjectField(TEXT("technical_texture_asset_ids"), Technical) && Technical)
+    {
+        for (const auto& Entry : (*Technical)->Values)
+        {
+            FString Id;
+            if ((Entry.Key != TEXT("normal") && Entry.Key != TEXT("roughness")
+                && Entry.Key != TEXT("metallic") && Entry.Key != TEXT("ao")
+                && Entry.Key != TEXT("height") && Entry.Key != TEXT("emissive"))
+                || !Entry.Value->TryGetString(Id) || !Sh3dLiveBridgeProtocol::IsLowerHex(Id, 64))
+            {
+                return false;
+            }
+            Out.TechnicalTextureAssetIds.Add(FString(*Entry.Key), Id);
+        }
+    }
     const TSharedPtr<FJsonValue>* Texture = Object->Values.Find(TEXT("texture_asset_id"));
     if (!Texture || !Texture->IsValid())
     {
@@ -411,7 +483,9 @@ bool ParseMaterialState(
     {
         return false;
     }
-    return Sh3dMaterialRuntime::IsValidState(Out);
+    return Sh3dMaterialRuntime::ParseEmissionIntent(*Object, Out)
+        && Sh3dMaterialRuntime::ParseOpticalState(*Object, Out)
+        && Sh3dMaterialRuntime::IsValidState(Out);
 }
 
 bool ParseTextureVisualAsset(
@@ -455,14 +529,22 @@ bool ExpectedMaterialBindingId(
 
 bool IsValidMaterialBindingState(const FSh3dMaterialBindingDescriptor& Binding)
 {
-    return Sh3dMaterialRuntime::IsValidState(Binding.State)
-        && (Binding.Family.AlphaMode == ESh3dMaterialAlphaMode::Translucent
-            || Binding.State.Opacity >= 0.999f);
+    return Sh3dMaterialRuntime::IsValidBinding(Binding);
+}
+
+bool ParseOptionalSceneFormat(const TSharedPtr<FJsonObject>& Object, uint32& Out)
+{
+    Out = Sh3dLiveBridgeProtocol::SceneFormatVersion;
+    return Object.IsValid()
+        && (!Object->HasField(TEXT("scene_format_version"))
+            || JsonUInt32(Object, TEXT("scene_format_version"), Out))
+        && Sh3dLiveBridgeProtocol::IsSupportedSceneFormat(Out);
 }
 
 bool ParseMaterialBinding(
     const TSharedPtr<FJsonObject>& Object,
-    FSh3dMaterialBindingDescriptor& Out)
+    FSh3dMaterialBindingDescriptor& Out,
+    uint32 SceneFormatVersion = Sh3dLiveBridgeProtocol::SceneFormatVersion)
 {
     if (!(Object.IsValid()
         && Object->TryGetStringField(TEXT("material_binding_id"), Out.MaterialBindingId)
@@ -478,6 +560,8 @@ bool ParseMaterialBinding(
     FString ExpectedId;
     return ExpectedMaterialBindingId(Out.SceneObjectId, Out.SectionIndex, ExpectedId)
         && Out.MaterialBindingId == ExpectedId
+        && (Out.Family.OpticalSurface == ESh3dOpticalSurface::None
+            || SceneFormatVersion == Sh3dLiveBridgeProtocol::OpticalSceneFormatVersion)
         && IsValidMaterialBindingState(Out);
 }
 
@@ -632,6 +716,14 @@ bool ParseEnvironment(
     Out.SkyColorLinear = FLinearColor(Sky.X, Sky.Y, Sky.Z, 1.0f);
     Out.LightColorLinear = FLinearColor(Ambient.X, Ambient.Y, Ambient.Z, 1.0f);
     Out.WallsAlpha = static_cast<float>(WallsAlpha);
+    if (!FSh3dSkySettings::Parse(*Object, Out.RealisticSky)) return false;
+    Object->TryGetBoolField(TEXT("terrain_presented"), Out.bTerrainPresented);
+    Object->TryGetBoolField(TEXT("hide_surroundings"), Out.bHideSurroundings);
+    FString VegetationError;
+    if (!Sh3dSurroundingsVegetation::Parse(*Object, Out.SurroundingsVegetationInstances, VegetationError))
+    {
+        return false;
+    }
     return IsValidEnvironment(Out);
 }
 
@@ -896,6 +988,7 @@ bool FSh3dCameraStateUpdate::operator==(const FSh3dCameraStateUpdate& Other) con
         && Forward == Other.Forward
         && Up == Other.Up
         && HorizontalFieldOfViewDegrees == Other.HorizontalFieldOfViewDegrees
+        && ProjectionOffset == Other.ProjectionOffset
         && TimeEpochMillis == Other.TimeEpochMillis
         && Sun == Other.Sun;
 }
@@ -906,6 +999,11 @@ bool FSh3dCameraStateInbox::Submit(const FSh3dCameraStateUpdate& Update, FString
     if (Update.ModelGeneration == 0 || Update.CameraSequence == 0)
     {
         OutError = TEXT("camera Model Generation and sequence must be non-zero");
+        return false;
+    }
+    if (!IsFiniteCameraProjectionOffset(Update.ProjectionOffset))
+    {
+        OutError = TEXT("camera projection offset must contain finite float32 clip units");
         return false;
     }
     if (LatestAccepted.IsSet())
@@ -959,6 +1057,8 @@ bool FSh3dViewportStateUpdate::operator==(const FSh3dViewportStateUpdate& Other)
         && bVisible == Other.bVisible
         && bRenderSuspended == Other.bRenderSuspended
         && PhysicalSize == Other.PhysicalSize
+        && CutWalls == Other.CutWalls
+        && HiddenObjects == Other.HiddenObjects
         && InternalSize == Other.InternalSize;
 }
 
@@ -1070,13 +1170,16 @@ bool IsValidLight(const FSh3dLightDescriptor& Light)
 
 bool IsValidEnvironment(const FSh3dEnvironmentState& Environment)
 {
+    FString VegetationError;
     return IsFiniteColor(Environment.GroundColorLinear)
+        && (!Environment.RealisticSky.IsSet() || Environment.RealisticSky->IsValid())
         && IsFiniteColor(Environment.SkyColorLinear)
         && IsFiniteColor(Environment.LightColorLinear)
         && FMath::IsFinite(Environment.WallsAlpha)
         && Environment.WallsAlpha >= 0.0f
         && Environment.WallsAlpha <= 1.0f
-        && !Environment.DrawingMode.IsEmpty();
+        && !Environment.DrawingMode.IsEmpty()
+        && Sh3dSurroundingsVegetation::Validate(Environment.SurroundingsVegetationInstances, VegetationError);
 }
 }
 
@@ -1192,10 +1295,14 @@ void FSh3dLightStateStore::Reset()
 bool FSh3dEnvironmentState::operator==(const FSh3dEnvironmentState& Other) const
 {
     return GroundColorLinear == Other.GroundColorLinear
+        && RealisticSky == Other.RealisticSky
         && SkyColorLinear == Other.SkyColorLinear
         && LightColorLinear == Other.LightColorLinear
         && DrawingMode == Other.DrawingMode
-        && WallsAlpha == Other.WallsAlpha;
+        && WallsAlpha == Other.WallsAlpha
+        && bTerrainPresented == Other.bTerrainPresented
+        && bHideSurroundings == Other.bHideSurroundings
+        && SurroundingsVegetationInstances == Other.SurroundingsVegetationInstances;
 }
 
 bool FSh3dEnvironmentStateStore::Configure(
@@ -1229,6 +1336,13 @@ bool FSh3dEnvironmentStateStore::ApplyUpdate(
         || !IsValidEnvironment(InEnvironment))
     {
         OutError = TEXT("Environment State Update was unavailable, stale, or invalid");
+        return false;
+    }
+    if (Environment.bTerrainPresented != InEnvironment.bTerrainPresented
+        || Environment.bHideSurroundings != InEnvironment.bHideSurroundings
+        || Environment.SurroundingsVegetationInstances != InEnvironment.SurroundingsVegetationInstances)
+    {
+        OutError = TEXT("terrain or surroundings placement requires a complete geometry publication");
         return false;
     }
     TSet<uint8> Changed;
@@ -1265,7 +1379,8 @@ bool FSh3dEnvironmentStateStore::ApplyUpdate(
             Environment.GroundColorLinear != InEnvironment.GroundColorLinear)
         || !ValidateScope(
             ESh3dEnvironmentResource::Sky,
-            Environment.SkyColorLinear != InEnvironment.SkyColorLinear)
+            Environment.SkyColorLinear != InEnvironment.SkyColorLinear
+                || Environment.RealisticSky != InEnvironment.RealisticSky)
         || !ValidateScope(
             ESh3dEnvironmentResource::AmbientLighting,
             Environment.LightColorLinear != InEnvironment.LightColorLinear)
@@ -1335,17 +1450,25 @@ bool FSh3dMaterialShaderFamily::operator==(const FSh3dMaterialShaderFamily& Othe
 {
     return AlphaMode == Other.AlphaMode
         && bTwoSided == Other.bTwoSided
-        && bCastsShadow == Other.bCastsShadow;
+        && bCastsShadow == Other.bCastsShadow
+        && bThinTranslucent == Other.bThinTranslucent
+        && OpticalSurface == Other.OpticalSurface;
 }
 
 bool FSh3dMaterialState::operator==(const FSh3dMaterialState& Other) const
 {
     return BaseColorLinear == Other.BaseColorLinear
+        && bHasEmissiveColorLinear == Other.bHasEmissiveColorLinear
+        && (!bHasEmissiveColorLinear || EmissiveColorLinear == Other.EmissiveColorLinear)
         && Roughness == Other.Roughness
         && Specular == Other.Specular
         && Metallic == Other.Metallic
         && Opacity == Other.Opacity
-        && TextureAssetId == Other.TextureAssetId;
+        && bHasIndexOfRefraction == Other.bHasIndexOfRefraction
+        && (!bHasIndexOfRefraction || IndexOfRefraction == Other.IndexOfRefraction)
+        && TextureAssetId == Other.TextureAssetId
+        && TechnicalTextureAssetIds.OrderIndependentCompareEqual(Other.TechnicalTextureAssetIds)
+        && bMetallicRoughnessPacked == Other.bMetallicRoughnessPacked;
 }
 
 bool FSh3dMaterialBindingDescriptor::operator==(
@@ -1360,8 +1483,29 @@ bool FSh3dMaterialBindingDescriptor::operator==(
 
 namespace Sh3dMaterialRuntime
 {
+bool TexturesAvailable(const FSh3dMaterialState& State, const TSet<FString>& Available)
+{
+    if (!State.TextureAssetId.IsEmpty() && !Available.Contains(State.TextureAssetId)) return false;
+    for (const auto& Entry : State.TechnicalTextureAssetIds)
+    {
+        if (!Available.Contains(Entry.Value)) return false;
+    }
+    return true;
+}
 FString PrecompiledFamilyAssetPath(const FSh3dMaterialShaderFamily& Family)
 {
+    if (Family.OpticalSurface == ESh3dOpticalSurface::Solid)
+    {
+        return Family.bTwoSided
+            ? TEXT("/Game/Materials/M_SH3D_OpticalSolidTranslucentTwoSided.M_SH3D_OpticalSolidTranslucentTwoSided")
+            : TEXT("/Game/Materials/M_SH3D_OpticalSolidTranslucent.M_SH3D_OpticalSolidTranslucent");
+    }
+    if (Family.OpticalSurface == ESh3dOpticalSurface::Thin)
+    {
+        return Family.bTwoSided
+            ? TEXT("/Game/Materials/M_SH3D_OpticalThinTranslucentTwoSided.M_SH3D_OpticalThinTranslucentTwoSided")
+            : TEXT("/Game/Materials/M_SH3D_OpticalThinTranslucent.M_SH3D_OpticalThinTranslucent");
+    }
     switch (Family.AlphaMode)
     {
     case ESh3dMaterialAlphaMode::Masked:
@@ -1369,6 +1513,12 @@ FString PrecompiledFamilyAssetPath(const FSh3dMaterialShaderFamily& Family)
             ? TEXT("/Game/Materials/M_SH3D_MaskedTwoSided.M_SH3D_MaskedTwoSided")
             : TEXT("/Game/Materials/M_SH3D_Masked.M_SH3D_Masked");
     case ESh3dMaterialAlphaMode::Translucent:
+        if (Family.bThinTranslucent)
+        {
+            return Family.bTwoSided
+                ? TEXT("/Game/Materials/M_SH3D_ThinTranslucentTwoSided.M_SH3D_ThinTranslucentTwoSided")
+                : TEXT("/Game/Materials/M_SH3D_ThinTranslucent.M_SH3D_ThinTranslucent");
+        }
         return Family.bTwoSided
             ? TEXT("/Game/Materials/M_SH3D_TranslucentTwoSided.M_SH3D_TranslucentTwoSided")
             : TEXT("/Game/Materials/M_SH3D_Translucent.M_SH3D_Translucent");
@@ -1379,19 +1529,132 @@ FString PrecompiledFamilyAssetPath(const FSh3dMaterialShaderFamily& Family)
     }
 }
 
+bool ParseEmissionIntent(const FJsonObject& Object, FSh3dMaterialState& State)
+{
+    State.bHasEmissiveColorLinear = false;
+    State.EmissiveColorLinear = FLinearColor::Black;
+    const TSharedPtr<FJsonValue>* Value = Object.Values.Find(TEXT("emissive_color_linear"));
+    if (!Value) return true;
+    if (!Value->IsValid()) return false;
+    if ((*Value)->Type == EJson::Null) return true;
+    const TArray<TSharedPtr<FJsonValue>>* Color = nullptr;
+    if (!Object.TryGetArrayField(TEXT("emissive_color_linear"), Color) || !Color || Color->Num() != 3)
+        return false;
+    double Components[3] = {};
+    for (int32 Index = 0; Index < 3; ++Index)
+    {
+        if (!(*Color)[Index].IsValid() || (*Color)[Index]->Type != EJson::Number
+            || !(*Color)[Index]->TryGetNumber(Components[Index])
+            || !FMath::IsFinite(Components[Index]) || Components[Index] < 0.0
+            || !FMath::IsFinite(static_cast<float>(Components[Index])))
+            return false;
+    }
+    State.EmissiveColorLinear = FLinearColor(static_cast<float>(Components[0]),
+        static_cast<float>(Components[1]), static_cast<float>(Components[2]));
+    State.bHasEmissiveColorLinear = true;
+    return true;
+}
+
 bool IsValidState(const FSh3dMaterialState& State)
 {
     return FMath::IsFinite(State.BaseColorLinear.R)
         && FMath::IsFinite(State.BaseColorLinear.G)
         && FMath::IsFinite(State.BaseColorLinear.B)
         && FMath::IsFinite(State.BaseColorLinear.A)
+        && (!State.bHasEmissiveColorLinear
+            || (FMath::IsFinite(State.EmissiveColorLinear.R)
+                && FMath::IsFinite(State.EmissiveColorLinear.G)
+                && FMath::IsFinite(State.EmissiveColorLinear.B)
+                && FMath::IsFinite(State.EmissiveColorLinear.A)
+                && State.EmissiveColorLinear.R >= 0.0f
+                && State.EmissiveColorLinear.G >= 0.0f
+                && State.EmissiveColorLinear.B >= 0.0f))
         && FMath::IsFinite(State.Roughness)
         && FMath::IsFinite(State.Specular)
         && FMath::IsFinite(State.Metallic)
         && FMath::IsFinite(State.Opacity)
         && State.Opacity >= 0.0f && State.Opacity <= 1.0f
+        && (!State.bHasIndexOfRefraction
+            || (FMath::IsFinite(State.IndexOfRefraction)
+                && State.IndexOfRefraction >= 1.0f && State.IndexOfRefraction <= 3.0f))
         && (State.TextureAssetId.IsEmpty()
             || Sh3dLiveBridgeProtocol::IsLowerHex(State.TextureAssetId, 64));
+}
+
+bool ParseOpticalFamily(const FJsonObject& Object, FSh3dMaterialShaderFamily& Family)
+{
+    Family.OpticalSurface = ESh3dOpticalSurface::None;
+    const TSharedPtr<FJsonValue>* Value = Object.Values.Find(TEXT("optical_surface"));
+    if (!Value) return true;
+    if (!Value->IsValid()) return false;
+    if ((*Value)->Type == EJson::Null) return true;
+    FString Mode;
+    if (!Object.TryGetStringField(TEXT("optical_surface"), Mode)) return false;
+    if (Mode == TEXT("thin")) Family.OpticalSurface = ESh3dOpticalSurface::Thin;
+    else if (Mode == TEXT("solid")) Family.OpticalSurface = ESh3dOpticalSurface::Solid;
+    else return false;
+    return Family.AlphaMode == ESh3dMaterialAlphaMode::Translucent
+        && Family.bThinTranslucent == (Family.OpticalSurface == ESh3dOpticalSurface::Thin);
+}
+
+bool ParseOpticalState(const FJsonObject& Object, FSh3dMaterialState& State)
+{
+    State.bHasIndexOfRefraction = false;
+    State.IndexOfRefraction = 1.0f;
+    const TSharedPtr<FJsonValue>* Field = Object.Values.Find(TEXT("index_of_refraction"));
+    if (!Field) return true;
+    if (!Field->IsValid()) return false;
+    if ((*Field)->Type == EJson::Null) return true;
+    double Value = 0.0;
+    if (!Object.TryGetNumberField(TEXT("index_of_refraction"), Value)
+        || !FMath::IsFinite(Value) || Value < 1.0 || Value > 3.0) return false;
+    State.bHasIndexOfRefraction = true;
+    State.IndexOfRefraction = static_cast<float>(Value);
+    return true;
+}
+
+bool ParseOpticalCompatibility(
+    const FJsonObject& Object,
+    FSh3dMaterialShaderFamily& Family,
+    FSh3dMaterialState& State)
+{
+    Family.OpticalSurface = ESh3dOpticalSurface::None;
+    State.bHasIndexOfRefraction = false;
+    State.IndexOfRefraction = 1.0f;
+    const TSharedPtr<FJsonValue>* Value = Object.Values.Find(TEXT("optical_surface"));
+    if (!Value) return true;
+    if (!Value->IsValid()) return false;
+    if ((*Value)->Type == EJson::Null) return true;
+    if ((*Value)->Type != EJson::Object) return false;
+    const TSharedPtr<FJsonObject> Optical = (*Value)->AsObject();
+    FString Mode;
+    double Opacity = 0.0;
+    if (!Optical.IsValid() || !Optical->TryGetStringField(TEXT("mode"), Mode)
+        || !Object.TryGetNumberField(TEXT("opacity"), Opacity)) return false;
+    FJsonObject TypedFamily;
+    TypedFamily.SetStringField(TEXT("optical_surface"), Mode);
+    if (!ParseOpticalFamily(TypedFamily, Family) || !ParseOpticalState(*Optical, State)) return false;
+    State.Opacity = static_cast<float>(Opacity);
+    FSh3dMaterialBindingDescriptor Binding;
+    Binding.Family = Family;
+    Binding.State = State;
+    return IsValidBinding(Binding);
+}
+
+bool IsValidBinding(const FSh3dMaterialBindingDescriptor& Binding)
+{
+    const bool bExplicitOptics = Binding.Family.OpticalSurface != ESh3dOpticalSurface::None;
+    return IsValidState(Binding.State)
+        && (!Binding.Family.bThinTranslucent
+            || Binding.Family.AlphaMode == ESh3dMaterialAlphaMode::Translucent)
+        && (Binding.Family.AlphaMode == ESh3dMaterialAlphaMode::Translucent
+            || Binding.State.Opacity >= 0.999f)
+        && Binding.State.bHasIndexOfRefraction == bExplicitOptics
+        && (!bExplicitOptics
+            || (Binding.Family.AlphaMode == ESh3dMaterialAlphaMode::Translucent
+                && Binding.State.Opacity > 0.0f && Binding.State.Opacity < 0.999f
+                && Binding.Family.bThinTranslucent
+                    == (Binding.Family.OpticalSurface == ESh3dOpticalSurface::Thin)));
 }
 
 void ApplyState(
@@ -1400,10 +1663,18 @@ void ApplyState(
     UTexture* Texture)
 {
     Material.SetVectorParameterValue(TEXT("BaseColor"), State.BaseColorLinear);
+    Material.SetVectorParameterValue(TEXT("EmissiveColor"),
+        State.bHasEmissiveColorLinear ? State.EmissiveColorLinear : FLinearColor::Black);
+    Material.SetVectorParameterValue(TEXT("EmissiveTextureMultiplier"),
+        State.bHasEmissiveColorLinear ? State.EmissiveColorLinear : FLinearColor::White);
     Material.SetScalarParameterValue(TEXT("Roughness"), State.Roughness);
     Material.SetScalarParameterValue(TEXT("Specular"), State.Specular);
     Material.SetScalarParameterValue(TEXT("Metallic"), State.Metallic);
     Material.SetScalarParameterValue(TEXT("Opacity"), State.Opacity);
+    if (State.bHasIndexOfRefraction)
+    {
+        Material.SetScalarParameterValue(TEXT("IndexOfRefraction"), State.IndexOfRefraction);
+    }
     Material.SetTextureParameterValue(TEXT("BaseColorTexture"), Texture);
     Material.SetScalarParameterValue(TEXT("UseBaseColorTexture"), Texture ? 1.0f : 0.0f);
 }
@@ -1453,11 +1724,20 @@ void ApplyGroundParameters(
 void ApplySunParameters(
     UDirectionalLightComponent& SunLight,
     USkyLightComponent* SkyLight,
-    const FSh3dCameraSunState& Sun)
+    const FSh3dCameraSunState& Sun,
+    bool bPhysicalDaylight,
+    bool bLinearSunColorTrial)
 {
     const FVector DirectionToSun = Sun.Direction.GetSafeNormal();
     SunLight.SetWorldRotation((-DirectionToSun).Rotation());
-    SunLight.SetIntensity(Sun.bDaylight ? 8.0f : 0.02f);
+    // Opt-in photometric control: Epic's atmosphere calibration uses 120 klux
+    // normal to the solar direction. Exposure must use the matching EV range.
+    SunLight.SetIntensity(Sun.bDaylight ? (bPhysicalDaylight ? 120000.0f : 8.0f) : 0.02f);
+    if (bPhysicalDaylight || bLinearSunColorTrial)
+    {
+        // CameraSunState already supplies the atmospheric RGB chromaticity.
+        SunLight.SetUseTemperature(false);
+    }
     const float Maximum = FMath::Max3(
         Sun.ColorLinear.R,
         Sun.ColorLinear.G,
@@ -1505,6 +1785,11 @@ bool StageMaterialChanges(
     TSet<FString> ChangedIds;
     for (const FSh3dMaterialBindingDescriptor& Changed : ChangedBindings)
     {
+        if (!Sh3dMaterialRuntime::TexturesAvailable(Changed.State, AvailableTextureAssetIds))
+        {
+            OutError = TEXT("Material update referenced unavailable PBR textures");
+            return false;
+        }
         const FSh3dMaterialBindingDescriptor* Previous = Current.Find(Changed.MaterialBindingId);
         if ((bRequireSameFamily && !Previous)
             || ChangedIds.Contains(Changed.MaterialBindingId)
@@ -2604,9 +2889,10 @@ bool FSh3dLiveBridge::ProcessEnvelope(const FString& Json)
             || Update.Forward.IsNearlyZero() || Update.Up.IsNearlyZero()
             || !Payload->TryGetNumberField(TEXT("horizontal_field_of_view_degrees"), Fov)
             || !FMath::IsFinite(Fov) || Fov <= 1.0 || Fov >= 179.0
+            || !JsonCameraProjectionOffset(Payload, Update.ProjectionOffset)
             || !JsonInt64Exact(Payload, TEXT("time_epoch_millis"), Update.TimeEpochMillis))
         {
-            QueueProtocolError(TEXT("invalid_payload"), TEXT("camera State Update pose, lens, time, or identity was invalid"), ModelGeneration, MessageSequence);
+            QueueProtocolError(TEXT("invalid_payload"), TEXT("camera State Update pose, lens, projection, time, or identity was invalid"), ModelGeneration, MessageSequence);
             return true;
         }
         Update.HorizontalFieldOfViewDegrees = static_cast<float>(Fov);
@@ -2698,6 +2984,24 @@ bool FSh3dLiveBridge::ProcessEnvelope(const FString& Json)
         Update.InternalSize = FIntPoint(
             static_cast<int32>(InternalWidth),
             static_cast<int32>(InternalHeight));
+        const auto ReadIds = [&Payload](const TCHAR* Key, TArray<FString>& Ids) -> bool
+        {
+            if (!Payload->HasField(Key)) { return true; }
+            const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+            if (!Payload->TryGetArrayField(Key, Values) || !Values) { return false; }
+            for (const auto& Value : *Values)
+            {
+                FString Id;
+                if (!Value->TryGetString(Id) || Id.IsEmpty()) { return false; }
+                Ids.Add(MoveTemp(Id));
+            }
+            return true;
+        };
+        if (!ReadIds(TEXT("cut_walls"), Update.CutWalls) || !ReadIds(TEXT("hidden_objects"), Update.HiddenObjects))
+        {
+            QueueProtocolError(TEXT("invalid_payload"), TEXT("wall view identities were invalid"), ModelGeneration, MessageSequence);
+            return true;
+        }
         FString Error;
         if (!ViewportInbox.Submit(Update, Error))
         {
@@ -2806,7 +3110,8 @@ bool FSh3dLiveBridge::ProcessEnvelope(const FString& Json)
         const TArray<TSharedPtr<FJsonValue>>* DeletedValues = nullptr;
         const TArray<TSharedPtr<FJsonValue>>* ChangedMaterialValues = nullptr;
         const TArray<TSharedPtr<FJsonValue>>* PayloadValues = nullptr;
-        if (!Payload->TryGetStringField(TEXT("geometry_sequence"), GeometrySequence)
+        if (!ParseOptionalSceneFormat(Payload, Update.SceneFormatVersion)
+            || !Payload->TryGetStringField(TEXT("geometry_sequence"), GeometrySequence)
             || !Sh3dLiveBridgeProtocol::ParseFixedHex64(GeometrySequence, Update.GeometrySequence)
             || Update.GeometrySequence == 0
             || !ParsePublication(ObjectField(Payload, TEXT("publication")), Update.Publication)
@@ -2840,7 +3145,7 @@ bool FSh3dLiveBridge::ProcessEnvelope(const FString& Json)
         for (const TSharedPtr<FJsonValue>& Value : *VisualAssetValues)
         {
             FSh3dVisualAssetDescriptor Asset;
-            if (!ParseVisualAsset(Value.IsValid() ? Value->AsObject() : nullptr, Asset)
+            if (!ParseVisualAsset(Value.IsValid() ? Value->AsObject() : nullptr, Asset, Update.SceneFormatVersion)
                 || VisualAssetIds.Contains(Asset.VisualAssetId))
             {
                 RequestRecovery(TEXT("Geometry Update contained an invalid or duplicate Visual Asset"), ModelGeneration, MessageSequence);
@@ -2898,7 +3203,7 @@ bool FSh3dLiveBridge::ProcessEnvelope(const FString& Json)
         for (const TSharedPtr<FJsonValue>& Value : *ChangedMaterialValues)
         {
             FSh3dMaterialBindingDescriptor Binding;
-            if (!ParseMaterialBinding(Value.IsValid() ? Value->AsObject() : nullptr, Binding)
+            if (!ParseMaterialBinding(Value.IsValid() ? Value->AsObject() : nullptr, Binding, Update.SceneFormatVersion)
                 || ChangedMaterialIds.Contains(Binding.MaterialBindingId)
                 || !UpsertIds.Contains(Binding.SceneObjectId))
             {
@@ -2998,7 +3303,8 @@ bool FSh3dLiveBridge::ProcessEnvelope(const FString& Json)
         Update.MessageSequence = MessageSequence;
         FString MaterialSequence;
         const TArray<TSharedPtr<FJsonValue>>* ChangedValues = nullptr;
-        if (!Payload->TryGetStringField(TEXT("material_sequence"), MaterialSequence)
+        if (!ParseOptionalSceneFormat(Payload, Update.SceneFormatVersion)
+            || !Payload->TryGetStringField(TEXT("material_sequence"), MaterialSequence)
             || !Sh3dLiveBridgeProtocol::ParseFixedHex64(MaterialSequence, Update.MaterialSequence)
             || Update.MaterialSequence == 0
             || !ParsePublication(ObjectField(Payload, TEXT("publication")), Update.Publication)
@@ -3014,7 +3320,7 @@ bool FSh3dLiveBridge::ProcessEnvelope(const FString& Json)
         for (const TSharedPtr<FJsonValue>& Value : *ChangedValues)
         {
             FSh3dMaterialBindingDescriptor Binding;
-            if (!ParseMaterialBinding(Value.IsValid() ? Value->AsObject() : nullptr, Binding)
+            if (!ParseMaterialBinding(Value.IsValid() ? Value->AsObject() : nullptr, Binding, Update.SceneFormatVersion)
                 || BindingIds.Contains(Binding.MaterialBindingId))
             {
                 RequestRecovery(TEXT("Material State Update contained an invalid or duplicate binding"), ModelGeneration, MessageSequence);
@@ -3289,7 +3595,7 @@ bool FSh3dLiveBridge::ProcessCompleteScene(
     if (!ParsePublication(Publication, PublicationGeneration, PublicationSha)
         || PublicationGeneration != ModelGeneration
         || !JsonUInt32(Payload, TEXT("scene_format_version"), SceneFormatVersion)
-        || SceneFormatVersion != Sh3dLiveBridgeProtocol::SceneFormatVersion
+        || !Sh3dLiveBridgeProtocol::IsSupportedSceneFormat(SceneFormatVersion)
         || !Scene.IsValid())
     {
         RequestRecovery(TEXT("complete scene identity or format was invalid"), ModelGeneration, MessageSequence);
@@ -3331,13 +3637,13 @@ bool FSh3dLiveBridge::ProcessCompleteScene(
     double SceneSequence = 0.0;
     double BaseSequence = 0.0;
     const TArray<TSharedPtr<FJsonValue>>* Retained = nullptr;
-    if (!Scene->TryGetNumberField(TEXT("protocol_version"), SceneProtocol) || SceneProtocol != 3.0
+    if (!Scene->TryGetNumberField(TEXT("protocol_version"), SceneProtocol) || SceneProtocol != SceneFormatVersion
         || !Scene->TryGetNumberField(TEXT("sequence"), SceneSequence)
         || !FMath::IsFinite(SceneSequence) || SceneSequence != static_cast<double>(ModelGeneration)
         || !Scene->TryGetNumberField(TEXT("base_sequence"), BaseSequence) || BaseSequence != 0.0
         || !Scene->TryGetArrayField(TEXT("retained_groups"), Retained) || !Retained || Retained->Num() != 0)
     {
-        RequestRecovery(TEXT("complete scene was not a full protocol-v3 snapshot"), ModelGeneration, MessageSequence);
+        RequestRecovery(TEXT("complete scene format did not match its full snapshot"), ModelGeneration, MessageSequence);
         return true;
     }
 
@@ -3355,6 +3661,7 @@ bool FSh3dLiveBridge::ProcessCompleteScene(
         return true;
     }
     FSh3dLiveSceneOffer Offer;
+    Offer.SceneFormatVersion = SceneFormatVersion;
     Offer.ModelGeneration = ModelGeneration;
     Offer.MessageSequence = MessageSequence;
     Offer.PublicationSha256 = PublicationSha;
@@ -3401,7 +3708,7 @@ bool FSh3dLiveBridge::ProcessCompleteScene(
         for (const TSharedPtr<FJsonValue>& Value : *VisualAssets)
         {
             FSh3dVisualAssetDescriptor Asset;
-            if (!ParseVisualAsset(Value.IsValid() ? Value->AsObject() : nullptr, Asset)
+            if (!ParseVisualAsset(Value.IsValid() ? Value->AsObject() : nullptr, Asset, SceneFormatVersion)
                 || Identities.Contains(Asset.VisualAssetId))
             {
                 RequestRecovery(TEXT("complete scene contained an invalid or duplicate Visual Asset"), ModelGeneration, MessageSequence);
@@ -3465,7 +3772,7 @@ bool FSh3dLiveBridge::ProcessCompleteScene(
         for (const TSharedPtr<FJsonValue>& Value : *MaterialBindings)
         {
             FSh3dMaterialBindingDescriptor Binding;
-            if (!ParseMaterialBinding(Value.IsValid() ? Value->AsObject() : nullptr, Binding)
+            if (!ParseMaterialBinding(Value.IsValid() ? Value->AsObject() : nullptr, Binding, SceneFormatVersion)
                 || Identities.Contains(Binding.MaterialBindingId))
             {
                 RequestRecovery(TEXT("complete scene contained an invalid or duplicate Material Binding"), ModelGeneration, MessageSequence);
@@ -3533,8 +3840,7 @@ bool FSh3dLiveBridge::ProcessCompleteScene(
             ? VisualAssetSectionCounts.Find(*VisualAssetId)
             : nullptr;
         if (!SectionCount || Binding.SectionIndex >= static_cast<uint32>(*SectionCount)
-            || (!Binding.State.TextureAssetId.IsEmpty()
-                && !TextureAssetIds.Contains(Binding.State.TextureAssetId)))
+            || !Sh3dMaterialRuntime::TexturesAvailable(Binding.State, TextureAssetIds))
         {
             RequestRecovery(TEXT("Material Binding referenced an unknown object, section, or texture"), ModelGeneration, MessageSequence);
             return true;
@@ -3759,7 +4065,7 @@ bool FSh3dLiveBridge::ValidateFileSnapshotReference(
         || !JsonUInt16(Manifest, TEXT("snapshot_format_version"), ManifestVersion)
         || ManifestVersion != Sh3dLiveBridgeProtocol::SnapshotFormatVersion
         || !JsonUInt32(Manifest, TEXT("scene_format_version"), SceneVersion)
-        || SceneVersion != Sh3dLiveBridgeProtocol::SceneFormatVersion)
+        || !Sh3dLiveBridgeProtocol::IsSupportedSceneFormat(SceneVersion))
     {
         OutError = TEXT("immutable snapshot manifest JSON or format was invalid");
         return false;
@@ -3856,7 +4162,7 @@ bool FSh3dLiveBridge::ValidateFileSnapshotReference(
     double BaseSequence = 0.0;
     const TArray<TSharedPtr<FJsonValue>>* Retained = nullptr;
     if (!Scene.IsValid()
-        || !Scene->TryGetNumberField(TEXT("protocol_version"), ProtocolVersion) || ProtocolVersion != 3.0
+        || !Scene->TryGetNumberField(TEXT("protocol_version"), ProtocolVersion) || ProtocolVersion != SceneVersion
         || !Scene->TryGetNumberField(TEXT("sequence"), Sequence) || Sequence != static_cast<double>(ModelGeneration)
         || !Scene->TryGetNumberField(TEXT("base_sequence"), BaseSequence) || BaseSequence != 0.0
         || !Scene->TryGetArrayField(TEXT("retained_groups"), Retained) || !Retained || Retained->Num() != 0
@@ -3917,7 +4223,7 @@ bool FSh3dLiveBridge::ValidateFileSnapshotReference(
     for (const TSharedPtr<FJsonValue>& Value : *VisualAssetValues)
     {
         FSh3dVisualAssetDescriptor Asset;
-        if (!ParseVisualAsset(Value.IsValid() ? Value->AsObject() : nullptr, Asset)
+        if (!ParseVisualAsset(Value.IsValid() ? Value->AsObject() : nullptr, Asset, SceneVersion)
             || VisualAssetIds.Contains(Asset.VisualAssetId))
         {
             OutError = TEXT("immutable snapshot Visual Asset was invalid or duplicated");
@@ -4000,7 +4306,7 @@ bool FSh3dLiveBridge::ValidateFileSnapshotReference(
     for (const TSharedPtr<FJsonValue>& Value : *MaterialBindingValues)
     {
         FSh3dMaterialBindingDescriptor Binding;
-        if (!ParseMaterialBinding(Value.IsValid() ? Value->AsObject() : nullptr, Binding)
+        if (!ParseMaterialBinding(Value.IsValid() ? Value->AsObject() : nullptr, Binding, SceneVersion)
             || MaterialBindingIds.Contains(Binding.MaterialBindingId))
         {
             OutError = TEXT("immutable snapshot Material Binding was invalid or duplicated");
@@ -4011,8 +4317,7 @@ bool FSh3dLiveBridge::ValidateFileSnapshotReference(
             ? AssetsById.Find((*Object)->VisualAssetId)
             : nullptr;
         if (!Asset || Binding.SectionIndex >= static_cast<uint32>((*Asset)->Sections.Num())
-            || (!Binding.State.TextureAssetId.IsEmpty()
-                && !TextureAssetIds.Contains(Binding.State.TextureAssetId)))
+            || !Sh3dMaterialRuntime::TexturesAvailable(Binding.State, TextureAssetIds))
         {
             OutError = TEXT("immutable snapshot Material Binding referenced an unknown object, section, or texture");
             return false;
@@ -4022,6 +4327,7 @@ bool FSh3dLiveBridge::ValidateFileSnapshotReference(
     }
     if (OutOffer)
     {
+        OutOffer->SceneFormatVersion = SceneVersion;
         OutOffer->VisualAssets = MoveTemp(VisualAssets);
         OutOffer->TextureAssets = MoveTemp(TextureAssets);
         OutOffer->SceneObjects = MoveTemp(SceneObjects);

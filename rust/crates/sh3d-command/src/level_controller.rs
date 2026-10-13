@@ -112,18 +112,27 @@ impl LevelController {
                 .as_ref()
                 .or(home.selected_level_id.as_ref())
                 .ok_or(LevelControllerError::NoSelectedLevel)?;
-            let referenced = home.levels
+            let referenced = home
+                .levels
                 .iter()
                 .find(|level| &level.id == selected_id)
                 .ok_or(LevelControllerError::NoSelectedLevel)?;
-            (referenced.elevation, referenced.floor_thickness, referenced.height)
+            (
+                referenced.elevation,
+                referenced.floor_thickness,
+                referenced.height,
+            )
         } else {
-            (home.levels
-                .last()
-                .expect("an initial level was created for an empty home")
-                .elevation
-                + addition.new_wall_height
-                + addition.new_floor_thickness, addition.new_floor_thickness, addition.new_wall_height)
+            (
+                home.levels
+                    .last()
+                    .expect("an initial level was created for an empty home")
+                    .elevation
+                    + addition.new_wall_height
+                    + addition.new_floor_thickness,
+                addition.new_floor_thickness,
+                addition.new_wall_height,
+            )
         };
         let id = addition.id;
         insert_level(

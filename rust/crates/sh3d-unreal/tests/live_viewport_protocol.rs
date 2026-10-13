@@ -41,6 +41,8 @@ fn viewport_state_updates_coalesce_to_the_newest_quality_and_surface_state() {
                 physical_size: [640, 360],
                 internal_size: [1280, 720],
                 convergence_gate: ModelGeneration(8),
+                cut_walls: Vec::new(),
+                hidden_objects: Vec::new(),
             },
         )
         .unwrap();
@@ -55,6 +57,8 @@ fn viewport_state_updates_coalesce_to_the_newest_quality_and_surface_state() {
                 physical_size: [640, 360],
                 internal_size: [1280, 720],
                 convergence_gate: ModelGeneration(8),
+                cut_walls: Vec::new(),
+                hidden_objects: Vec::new(),
             },
         )
         .unwrap();
